@@ -1,0 +1,13 @@
+
+config recorder 'main'
+	option enabled '1'
+	option listen '0.0.0.0'
+	option port '8090'
+	option data_dir '/etc/gundilnvr-recorder'
+	# HTTPS (optional): PEM files
+	option tls_cert ''
+	option tls_key ''
+	# Another ffmpeg program (optional), e.g. a static build on the USB disk:
+	# OpenWrt's own ffmpeg has no H.264/H.265 decoder, which some cameras need
+	# ("ffmpeg cannot read the video size of this stream").
+	option ffmpeg ''

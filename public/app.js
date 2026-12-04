@@ -1,0 +1,1639 @@
+'use strict';
+/* Gundil NVR front end: plain JS, no build step. */
+
+// ---------- tiny DOM + API helpers ----------
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k in el && k !== 'list') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
+  return el;
+}
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: { 'X-Requested-With': 'camwall', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && state.user) { state.user = null; render(); }
+  // The account must choose a new password before anything else works.
+  if (res.status === 403 && data.error === 'Password change required' && state.user && !state.user.mustChangePassword) {
+    state.user.mustChangePassword = true;
+    render();
+  }
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+function toast(msg, type = 'info', ms = 3500) {
+  const icon = { ok: '✓', err: '✕', warn: '!', info: 'i' }[type] || 'i';
+  const el = h('div', { class: 'toast ' + type, role: type === 'err' ? 'alert' : 'status' }, h('span', {}, icon), h('span', {}, msg));
+  document.getElementById('toasts').append(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 280); }, ms);
+  return el;
+}
+
+const brand = (cls) => h('div', { class: cls },
+  h('img', { class: 'brand-logo', src: '/img/gundil-logo.svg', alt: 'Gundil' }),
+  h('div', { class: 'brand-text' }, h('strong', {}, 'Gundil'), h('span', {}, state.settings.appName || 'NVR')));
+const pageHead = (title, sub, ...actions) => h('div', { class: 'page-head' },
+  h('div', {}, h('h1', {}, title), h('p', { class: 'sub' }, sub)),
+  h('div', { class: 'actions' }, actions));
+const STATE_CHIP = { online: ['ok', 'Online'], standby: ['warn', 'Standby'], offline: ['err', 'Offline'], disabled: ['dim', 'Disabled'], unknown: ['dim', 'Unknown'] };
+const roleChip = (role) => h('span', { class: 'chip ' + (role === 'admin' ? 'warn' : role === 'operator' ? 'info' : 'viewer') }, role);
+
+const prefs = {
+  get(k, d) { try { const v = localStorage.getItem('camwall.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('camwall.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
+};
+
+const state = { user: null, settings: {}, layouts: [], maxCams: 64 };
+const root = document.getElementById('app');
+let cleanup = null; // teardown for the current page (stop players, timers)
+const isAdmin = () => state.user && state.user.role === 'admin';
+const isViewer = () => state.user && state.user.role === 'viewer';
+const liveOk = () => !!state.user && state.user.canLive !== false;
+
+// ---------- WebRTC player (WHEP) ----------
+// One RTCPeerConnection per tile. The browser only decodes; the server never
+// transcodes. Reconnects by itself with backoff.
+class Player {
+  constructor(cam, stream, onState) {
+    this.cam = cam;
+    this.stream = stream;
+    this.onState = onState;
+    this.video = h('video', { autoplay: true, muted: true, playsInline: true });
+    this.video.addEventListener('playing', () => this.set('live'));
+    this.stopped = false;
+    this.retry = 0;
+    this.start();
+  }
+  set(s, msg) { if (!this.stopped) this.onState(s, msg || '', this); }
+  async start() {
+    if (this.stopped) return;
+    this.set('connecting', 'Connecting…');
+    const pc = (this.pc = new RTCPeerConnection());
+    const media = new MediaStream();
+    this.video.srcObject = media;
+    this.hasAudio = false;
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.ontrack = (e) => {
+      media.addTrack(e.track);
+      if (e.track.kind === 'audio') { this.hasAudio = true; this.set(this.video.paused ? 'connecting' : 'live', this.video.paused ? 'Connecting…' : ''); }
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc !== this.pc) return;
+      if (pc.connectionState === 'connected') this.retry = 0;
+      if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) this.fail('Connection lost');
+    };
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      // Non-trickle: wait briefly for local candidates so one POST is enough.
+      await new Promise((done) => {
+        if (pc.iceGatheringState === 'complete') return done();
+        const t = setTimeout(done, 1500);
+        pc.addEventListener('icegatheringstatechange', () => {
+          if (pc.iceGatheringState === 'complete') { clearTimeout(t); done(); }
+        });
+      });
+      const res = await fetch(`/api/whep/${this.cam.id}/${this.stream}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/sdp', 'X-Requested-With': 'camwall' },
+        body: pc.localDescription.sdp,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'No signal');
+      }
+      this.session = `${res.headers.get('x-whep-stream')}/${res.headers.get('x-whep-session')}`;
+      const answer = await res.text();
+      if (this.stopped || pc !== this.pc) return this.release();
+      await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+    } catch (e) {
+      if (pc === this.pc) this.fail(e.message);
+    }
+  }
+  fail(msg) {
+    if (this.stopped) return;
+    this.close();
+    this.retry++;
+    this.set('error', `${msg} — retrying`);
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.start(), Math.min(15000, 2000 * this.retry));
+  }
+  release() {
+    if (!this.session) return;
+    fetch(`/api/whep/${this.cam.id}/${this.session}`, { method: 'DELETE', headers: { 'X-Requested-With': 'camwall' }, keepalive: true }).catch(() => {});
+    this.session = null;
+  }
+  close() {
+    this.release();
+    if (this.pc) { const pc = this.pc; this.pc = null; pc.close(); }
+    this.video.srcObject = null;
+  }
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.close();
+  }
+}
+
+// A tile = video + name + status + mute button. Returns {el, player}.
+function makeTile(cam, stream, extraTools) {
+  const dot = h('span', { class: 'dot connecting' });
+  const note = h('div', { class: 'note' }, 'Connecting…');
+  const mute = h('button', { class: 'btn small', type: 'button', hidden: true, title: 'Toggle sound', 'aria-label': 'Toggle sound' }, '🔇');
+  const tools = h('div', { class: 'tools' }, mute, extraTools || []);
+  const player = new Player(cam, stream, (s, msg, p) => {
+    dot.className = 'dot ' + s;
+    note.textContent = msg;
+    mute.hidden = !p.hasAudio;
+  });
+  mute.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const unmute = player.video.muted;
+    // Only one camera audible at a time.
+    document.querySelectorAll('.tile video').forEach((v) => { v.muted = true; });
+    document.querySelectorAll('.tile .tools .mute-on').forEach((b) => { b.textContent = '🔇'; b.classList.remove('mute-on'); b.parentNode.classList.remove('keep'); });
+    if (unmute) { player.video.muted = false; mute.textContent = '🔊'; mute.classList.add('mute-on'); tools.classList.add('keep'); }
+  });
+  const el = h('div', { class: 'tile' }, player.video, h('div', { class: 'label' }, dot, h('b', {}, cam.name)), tools, note);
+  return { el, player };
+}
+
+// ---------- dialogs ----------
+function formDialog(title, fields, values, onSubmit, submitLabel = 'Save') {
+  const error = h('div', { class: 'form-error', role: 'alert' });
+  const inputs = {};
+  const rows = fields.map((f) => {
+    const v = values[f.name];
+    let input;
+    if (f.type === 'select') {
+      input = h('select', {}, f.options.map((o) => h('option', { value: o.value, selected: o.value === v }, o.label)));
+    } else if (f.type === 'checkbox') {
+      input = h('input', { type: 'checkbox', checked: !!v });
+      inputs[f.name] = input;
+      const box = h('label', { class: 'check' }, input, h('span', {}, f.label));
+      return f.hint ? h('div', { class: 'field' }, box, h('small', {}, f.hint)) : box;
+    } else if (f.type === 'checks') {
+      const boxes = f.options.map((o) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: o.value, checked: (v || []).includes(o.value) }), o.label));
+      input = h('div', { class: 'checks' }, boxes.length ? boxes : h('span', { class: 'muted' }, 'No sites yet'));
+    } else {
+      input = h('input', { type: f.type || 'text', value: v == null ? '' : v, required: !!f.required, placeholder: f.placeholder || '', autocomplete: f.type === 'password' ? 'new-password' : 'off', spellcheck: false });
+    }
+    inputs[f.name] = input;
+    return h('label', { class: 'field' }, h('span', {}, f.label), input, f.hint && h('small', {}, f.hint));
+  });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, submitLabel);
+  const dlg = h('dialog', {},
+    h('form', {
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const out = {};
+        for (const f of fields) {
+          const el = inputs[f.name];
+          out[f.name] = f.type === 'checkbox' ? el.checked
+            : f.type === 'checks' ? [...el.querySelectorAll('input:checked')].map((i) => i.value)
+            : el.value;
+        }
+        submit.disabled = true;
+        error.textContent = '';
+        try { await onSubmit(out); dlg.close(); } catch (err) { error.textContent = err.message; } finally { submit.disabled = false; }
+      },
+    },
+    h('h2', {}, title), rows, error,
+    h('div', { class: 'form-actions' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), submit)));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  return inputs;
+}
+
+function confirmDialog(title, message, actionLabel, onConfirm) {
+  const inputs = formDialog(title, [], {}, onConfirm, actionLabel);
+  const dlg = [...document.querySelectorAll('dialog')].pop();
+  dlg.querySelector('h2').after(h('div', { class: 'muted' }, message));
+  return inputs;
+}
+
+const PASSWORD_HINT = 'At least 8 characters, not your username';
+function checkNewPassword(pw, repeat) {
+  if (pw.length < 8) throw new Error('Password must be at least 8 characters');
+  if (pw.trim().toLowerCase() === state.user.username.toLowerCase()) throw new Error('Password cannot be the same as the username');
+  if (pw !== repeat) throw new Error('The two new passwords do not match');
+}
+
+function changePassword() {
+  formDialog('Change password', [
+    { name: 'current', label: 'Current password', type: 'password', required: true },
+    { name: 'password', label: 'New password', type: 'password', required: true, hint: PASSWORD_HINT },
+    { name: 'repeat', label: 'Repeat new password', type: 'password', required: true },
+  ], {}, async (v) => {
+    checkNewPassword(v.password, v.repeat);
+    const r = await api('PUT', '/api/me/password', { current: v.current, password: v.password });
+    state.user = r.user;
+    toast('Password changed. Your other sessions were signed out.', 'ok');
+  });
+}
+
+// Shown instead of the app while the account must choose a new password
+// (first admin, or a password that is still the username). The server refuses
+// everything else until this is done.
+function forcedPasswordView() {
+  const error = h('div', { class: 'form-error', role: 'alert' });
+  const pass = h('input', { type: 'password', required: true, autocomplete: 'new-password' });
+  const repeat = h('input', { type: 'password', required: true, autocomplete: 'new-password' });
+  const submit = h('button', { class: 'btn primary wide', type: 'submit' }, 'Save password');
+  root.replaceChildren(h('main', { class: 'content' }, h('div', { class: 'login-wrap' },
+    h('div', { class: 'login-card' },
+      brand('login-brand'),
+      h('form', {
+        onsubmit: async (e) => {
+          e.preventDefault();
+          error.textContent = '';
+          submit.disabled = true;
+          try {
+            checkNewPassword(pass.value, repeat.value);
+            const r = await api('PUT', '/api/me/password', { password: pass.value });
+            state.user = r.user;
+            render();
+            toast('Password changed.', 'ok');
+          } catch (err) { error.textContent = err.message; } finally { submit.disabled = false; }
+        },
+      },
+      h('div', {}, h('h2', { class: 'forced-title' }, 'Choose a new password'),
+        h('p', { class: 'muted' }, 'Signed in as ', h('strong', {}, state.user.username),
+          '. This account still uses its initial password. Choose a new one to continue.')),
+      h('label', { class: 'field' }, h('span', {}, 'New password'), pass, h('small', {}, PASSWORD_HINT)),
+      h('label', { class: 'field' }, h('span', {}, 'Repeat new password'), repeat),
+      error,
+      submit,
+      h('button', { class: 'btn wide', type: 'button', onclick: () => signOut() }, 'Logout'))))));
+  pass.focus();
+}
+
+// ---------- shell ----------
+const PAGES = [
+  { hash: '#/dashboard', label: 'Dashboard', view: dashboardView },
+  { hash: '#/live', label: 'Live View', view: liveView, live: true },
+  { hash: '#/recordings', label: 'Recordings', view: recordingsView, rec: true },
+  { hash: '#/sites', label: 'Sites', view: sitesView, staff: true },
+  { hash: '#/cameras', label: 'Cameras', view: camerasView, staff: true },
+  { hash: '#/settings', label: 'Settings', view: settingsView, admin: true },
+  { hash: '#/users', label: 'Users', view: usersView, admin: true },
+  { hash: '#/activity', label: 'Activity Log', view: activityView, admin: true },
+];
+
+function render() {
+  if (cleanup) { cleanup(); cleanup = null; }
+  document.querySelectorAll('dialog').forEach((d) => d.close());
+  document.title = `Gundil ${state.settings.appName || 'NVR'}`;
+  document.body.classList.toggle('auth-none', !state.user || !!state.user.mustChangePassword);
+  if (!state.user) return loginView();
+  if (state.user.mustChangePassword) return forcedPasswordView();
+  const pages = PAGES.filter((p) => (!p.admin || isAdmin()) && (!p.staff || !isViewer()) && (!p.rec || state.user.canRecordings)
+    && (!p.live || state.user.canLive !== false));
+  const page = pages.find((p) => p.hash === location.hash) || pages[0];
+  const main = h('main', { class: 'content' + (page.view === liveView ? ' flush' : '') });
+  root.replaceChildren(
+    h('aside', { class: 'sidebar' },
+      brand('brand'),
+      h('nav', { class: 'nav' }, pages.map((p) => h('a', { href: p.hash, class: p === page ? 'active' : '' }, p.label))),
+      h('div', { class: 'sidebar-foot' },
+        h('div', { class: 'user-chip' },
+          h('span', { class: 'user-name', title: state.user.username }, state.user.username), roleChip(state.user.role)),
+        h('div', { class: 'user-chip' },
+          h('button', { class: 'btn small', onclick: changePassword }, 'Change password'),
+          h('button', { class: 'btn small danger', onclick: () => signOut() }, 'Logout')),
+        h('div', { class: 'conn pending', id: 'conn', title: 'Streaming gateway status' }, h('span', { class: 'conn-dot' }), h('span', {}, 'checking…')))),
+    main);
+  if (lastGateway == null) getStatus().catch(() => setConn(false));
+  else setConn(lastGateway);
+  page.view(main).catch((e) => main.replaceChildren(h('div', {}, h('div', { class: 'banner' }, e.message))));
+}
+
+// Sidebar indicator: is the streaming gateway (MediaMTX) reachable?
+let lastGateway = null;
+function setConn(ok) {
+  lastGateway = ok;
+  const el = document.getElementById('conn');
+  if (!el || ok == null) return;
+  el.className = 'conn ' + (ok ? 'online' : 'offline');
+  el.lastChild.textContent = ok ? 'gateway online' : 'gateway offline';
+}
+async function getStatus() {
+  const st = await api('GET', '/api/status');
+  setConn(st.gateway);
+  return st;
+}
+setInterval(() => { if (state.user && !document.hidden) getStatus().catch(() => setConn(false)); }, 10000);
+
+async function signOut(idle = false) {
+  await api('POST', '/api/logout' + (idle ? '?idle=1' : '')).catch(() => {});
+  state.user = null;
+  render();
+}
+
+// ---------- idle sign-out ----------
+// Mouse, keyboard and touch count as activity; video playing and background
+// polling do not. The last input time is shared between tabs so one busy tab
+// keeps the others signed in, and reported to the server (which enforces the
+// same limit for closed tabs) at most once a minute.
+const idle = { last: Date.now(), touched: 0, warning: null };
+function sharedLastInput() {
+  try { return Math.max(idle.last, Number(localStorage.getItem('lastInput')) || 0); } catch { return idle.last; }
+}
+function noteInput() {
+  idle.last = Date.now();
+  if (idle.warning) { idle.warning.remove(); idle.warning = null; }
+}
+let storeTimer = null;
+for (const ev of ['mousemove', 'mousedown', 'keydown', 'touchstart', 'wheel']) {
+  window.addEventListener(ev, () => {
+    noteInput();
+    if (!storeTimer) storeTimer = setTimeout(() => { storeTimer = null; try { localStorage.setItem('lastInput', String(idle.last)); } catch { /* private mode */ } }, 1000);
+  }, { passive: true, capture: true });
+}
+window.addEventListener('storage', (e) => { if (e.key === 'lastInput' && idle.warning) { idle.warning.remove(); idle.warning = null; } });
+function idleTick() {
+  const mins = Number(state.settings.idleMinutes) || 0;
+  if (!state.user || !mins) return;
+  const last = sharedLastInput();
+  const quiet = Date.now() - last;
+  if (quiet >= mins * 60000) {
+    if (idle.warning) { idle.warning.remove(); idle.warning = null; }
+    signOut(true).then(() => toast(`Signed out after ${mins} minutes without activity.`, 'warn', 10000));
+  } else if (quiet >= mins * 60000 - 60000) {
+    if (!idle.warning) idle.warning = toast('No activity detected. You will be signed out in 1 minute. Move the mouse or press a key to stay signed in.', 'warn', 70000);
+  } else if (last > idle.touched + 60000 || !idle.touched) {
+    idle.touched = Date.now();
+    api('POST', '/api/session/touch').catch(() => {});
+  }
+}
+setInterval(idleTick, 5000);
+
+function loginView() {
+  const error = h('div', { class: 'form-error', role: 'alert' });
+  const user = h('input', { type: 'text', required: true, autocomplete: 'username', autocapitalize: 'none', spellcheck: false });
+  const pass = h('input', { type: 'password', required: true, autocomplete: 'current-password' });
+  root.replaceChildren(h('main', { class: 'content' }, h('div', { class: 'login-wrap' },
+    h('div', { class: 'login-card' },
+      brand('login-brand'),
+      h('form', {
+        onsubmit: async (e) => {
+          e.preventDefault();
+          error.textContent = '';
+          try {
+            await api('POST', '/api/login', { username: user.value, password: pass.value });
+            await boot();
+            if (state.user) toast(`Welcome, ${state.user.username}.`, 'ok');
+          } catch (err) { error.textContent = err.message; }
+        },
+      },
+      h('label', { class: 'field' }, h('span', {}, 'Username'), user),
+      h('label', { class: 'field' }, h('span', {}, 'Password'), pass),
+      error,
+      h('button', { class: 'btn primary wide', type: 'submit' }, 'Sign in'))))));
+  user.focus();
+}
+
+// ---------- dashboard ----------
+async function dashboardView(main) {
+  const body = h('div', {});
+  main.replaceChildren(body);
+  let timer = null;
+  cleanup = () => clearInterval(timer);
+  async function load() {
+    const [groups, cams, status] = await Promise.all([api('GET', '/api/groups'), api('GET', '/api/cameras'), getStatus()]);
+    if (!main.isConnected) return;
+    const st = (c) => status.cameras[c.id] || { state: 'unknown', viewers: 0 };
+    const count = (list, s) => list.filter((c) => st(c).state === s).length;
+    const viewers = (list) => list.reduce((n, c) => n + st(c).viewers, 0);
+    const stat = (label, value, cls) => h('div', { class: 'stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value ' + cls }, String(value)));
+    body.replaceChildren(
+      pageHead('Dashboard', 'NVR overview'),
+      status.gateway ? '' : h('div', { class: 'banner' }, 'The streaming gateway (MediaMTX) is not reachable. Cameras cannot be played until it is running.'),
+      h('div', { class: 'stat-grid' },
+        stat('Sites', groups.length, 'info'),
+        stat('Cameras', cams.length, 'info'),
+        stat('Online', count(cams, 'online'), 'ok'),
+        stat('Standby', count(cams, 'standby'), 'warn'),
+        stat('Offline', count(cams, 'offline'), 'bad'),
+        stat('Disabled', count(cams, 'disabled'), ''),
+        stat('Live viewers', viewers(cams), 'info')),
+      h('div', { class: 'card' },
+        h('h2', {}, 'Sites'),
+        h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
+          h('thead', {}, h('tr', {}, ['Site', 'Cameras', 'Online', 'Standby', 'Offline', 'Viewers', ''].map((t) => h('th', {}, t)))),
+          h('tbody', {}, groups.length ? groups.map((g) => {
+            const list = cams.filter((c) => c.groupId === g.id);
+            return h('tr', {},
+              h('td', {}, g.name),
+              h('td', { class: 'mono' }, `${list.length} / ${state.maxCams}`),
+              h('td', {}, h('span', { class: 'chip ok' }, String(count(list, 'online')))),
+              h('td', {}, h('span', { class: 'chip warn' }, String(count(list, 'standby')))),
+              h('td', {}, h('span', { class: 'chip ' + (count(list, 'offline') ? 'err' : 'dim') }, String(count(list, 'offline')))),
+              h('td', { class: 'mono' }, String(viewers(list))),
+              h('td', { class: 'actions' }, liveOk() && h('button', { class: 'btn small', onclick: () => { prefs.set('group', g.id); location.hash = '#/live'; } }, 'Live view')));
+          }) : h('tr', {}, h('td', { colSpan: 8, class: 'table-empty' }, 'No sites yet.')))))));
+  }
+  await load();
+  if (!main.isConnected) return;
+  timer = setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 5000);
+}
+
+// ---------- live wall ----------
+async function liveView(main) {
+  const groups = await api('GET', '/api/groups');
+  if (!main.isConnected) return; // navigated away while loading
+  if (!groups.length) {
+    main.replaceChildren(h('div', {}, h('div', { class: 'card table-empty' },
+      isAdmin() ? ['No sites yet. ', h('a', { href: '#/sites', class: 'btn small' }, 'Create a site')] : 'No sites are assigned to you yet.')));
+    return;
+  }
+  const s = {
+    groupId: groups.some((g) => g.id === prefs.get('group')) ? prefs.get('group') : groups[0].id,
+    layout: state.layouts.includes(prefs.get('layout')) ? prefs.get('layout') : state.settings.defaultLayout,
+    page: 0,
+    rotate: prefs.get('rotate', state.settings.rotateSeconds),
+    focus: null, // camera id shown alone after a double-click
+    cams: [],
+  };
+  let players = [];
+  let rotateTimer = null;
+
+  const grid = h('div', { class: 'grid' });
+  const pageLabel = h('span', {});
+  const prev = h('button', { class: 'btn', title: 'Previous page (←)', onclick: () => go(-1) }, '‹ Prev');
+  const next = h('button', { class: 'btn', title: 'Next page (→)', onclick: () => go(1) }, 'Next ›');
+  const layoutBtns = state.layouts.map((l) => h('button', { class: 'btn', onclick: () => { s.layout = l; s.page = 0; s.focus = null; prefs.set('layout', l); draw(); } }, l));
+  const siteSel = h('select', { 'aria-label': 'Site', onchange: async () => { s.groupId = siteSel.value; prefs.set('group', s.groupId); s.page = 0; s.focus = null; await loadCams(); draw(); } },
+    groups.map((g) => h('option', { value: g.id, selected: g.id === s.groupId }, g.name)));
+  const rotateSel = h('select', { 'aria-label': 'Auto-rotate pages', title: 'Auto-rotate pages', onchange: () => { s.rotate = Number(rotateSel.value); prefs.set('rotate', s.rotate); schedule(); } },
+    [...new Set([0, 10, 15, 30, 60, s.rotate])].sort((a, b) => a - b).map((n) => h('option', { value: n, selected: n === s.rotate }, n ? `Rotate ${n}s` : 'Rotate off')));
+  const wall = h('div', { class: 'live' },
+    h('div', { class: 'toolbar' },
+      siteSel,
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Layout' }, layoutBtns),
+      h('div', { class: 'spacer' }),
+      h('div', { class: 'pager' }, prev, pageLabel, next),
+      rotateSel,
+      h('button', { class: 'btn', onclick: () => (document.fullscreenElement ? document.exitFullscreen() : wall.requestFullscreen().catch(() => {})) }, 'Fullscreen')),
+    grid);
+  main.replaceChildren(wall);
+
+  const dims = () => (s.focus ? [1, 1] : s.layout.split('x').map(Number)); // columns x rows
+  const pageCount = () => { const [c, r] = dims(); return Math.max(1, Math.ceil(s.cams.length / (c * r))); };
+
+  async function loadCams() {
+    s.cams = (await api('GET', '/api/cameras?groupId=' + s.groupId)).filter((c) => c.enabled);
+  }
+  function go(d) {
+    const n = pageCount();
+    s.page = (s.page + d + n) % n;
+    draw();
+  }
+  function schedule() {
+    clearInterval(rotateTimer);
+    if (s.rotate > 0) rotateTimer = setInterval(() => { if (!s.focus && pageCount() > 1 && !document.hidden && !document.querySelector('dialog[open]')) go(1); }, s.rotate * 1000);
+  }
+  function draw() {
+    players.forEach((p) => p.stop());
+    players = [];
+    const [cols, rows] = dims();
+    const per = cols * rows;
+    const n = pageCount();
+    s.page = Math.min(s.page, n - 1);
+    grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    grid.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+    layoutBtns.forEach((b) => b.classList.toggle('on', !s.focus && b.textContent === s.layout));
+    pageLabel.textContent = s.focus ? 'Single view' : `Page ${s.page + 1} / ${n}`;
+    prev.disabled = next.disabled = !!s.focus || n < 2;
+    if (!s.cams.length) {
+      grid.style.gridTemplateColumns = grid.style.gridTemplateRows = '1fr';
+      grid.replaceChildren(h('div', { class: 'tile blank' }, h('div', { class: 'note' }, 'No enabled cameras in this site.')));
+      return;
+    }
+    const shown = s.focus ? s.cams.filter((c) => c.id === s.focus) : s.cams.slice(s.page * per, s.page * per + per);
+    const tiles = shown.map((cam) => {
+      // Dense grids use the low-resolution sub-stream when the camera has one.
+      const t = makeTile(cam, per > 4 && cam.hasSub ? 'sub' : 'main');
+      t.el.title = s.focus ? 'Double-click to return to the grid' : 'Double-click to enlarge';
+      t.el.addEventListener('dblclick', () => { s.focus = s.focus ? null : cam.id; draw(); });
+      players.push(t.player);
+      return t.el;
+    });
+    while (tiles.length < per) tiles.push(h('div', { class: 'tile blank' }));
+    grid.replaceChildren(...tiles);
+  }
+  const onKey = (e) => {
+    if (document.querySelector('dialog[open]') || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+    if (e.key === 'ArrowLeft' && !prev.disabled) go(-1);
+    if (e.key === 'ArrowRight' && !next.disabled) go(1);
+    if (e.key === 'Escape' && s.focus) { s.focus = null; draw(); }
+  };
+  document.addEventListener('keydown', onKey);
+  cleanup = () => {
+    players.forEach((p) => p.stop());
+    clearInterval(rotateTimer);
+    document.removeEventListener('keydown', onKey);
+  };
+  await loadCams();
+  if (!main.isConnected) return;
+  draw();
+  schedule();
+}
+
+// ---------- cameras ----------
+async function camerasView(main) {
+  const groups = await api('GET', '/api/groups');
+  if (!main.isConnected) return;
+  let groupId = groups.some((g) => g.id === prefs.get('group')) ? prefs.get('group') : groups[0] && groups[0].id;
+  let cams = [];
+  let status = { gateway: true, cameras: {} };
+  let timer = null;
+  let previewPlayer = null;
+  const body = h('div', {});
+  const page = h('div', {}, body);
+  main.replaceChildren(page);
+  cleanup = () => { clearInterval(timer); if (previewPlayer) previewPlayer.stop(); };
+
+  if (!groups.length) {
+    body.replaceChildren(h('div', { class: 'card table-empty' }, isAdmin() ? ['Create a site first. ', h('a', { href: '#/sites', class: 'btn small' }, 'Sites')] : 'No sites are assigned to you yet.'));
+    return;
+  }
+  const siteOptions = groups.map((g) => ({ value: g.id, label: g.name }));
+  const fields = [
+    { name: 'name', label: 'Name', required: true, placeholder: 'Gate A' },
+    { name: 'groupId', label: 'Site', type: 'select', options: siteOptions },
+    { name: 'url', label: 'RTSP URL (main stream)', required: true, placeholder: 'rtsp://user:pass@192.168.1.10:554/stream1', hint: 'Video must be H.264 (or VP8/VP9/AV1). Audio is passed through only if it is G.711 or Opus.' },
+    { name: 'subUrl', label: 'RTSP URL (sub-stream, optional)', placeholder: 'rtsp://user:pass@192.168.1.10:554/stream2', hint: 'Low-resolution stream used in 3x2 and larger grids.' },
+    { name: 'enabled', label: 'Enabled', type: 'checkbox' },
+    // Admins only: whether the site's recorder records this camera.
+    isAdmin() && { name: 'record', label: 'Record on the site\'s recorder (Gundil Recorder records the main stream)', type: 'checkbox' },
+  ].filter(Boolean);
+  async function reload() {
+    [cams, status] = await Promise.all([api('GET', '/api/cameras?groupId=' + groupId), getStatus()]);
+    draw();
+  }
+  const act = (fn) => async () => { try { await fn(); await reload(); } catch (e) { toast(e.message, 'err'); } };
+
+  function preview(cam) {
+    const t = makeTile(cam, 'main');
+    previewPlayer = t.player;
+    const dlg = h('dialog', { class: 'preview' }, t.el,
+      h('div', { class: 'bar' }, h('b', {}, cam.name), h('div', { class: 'spacer' }), h('button', { class: 'btn', onclick: () => dlg.close() }, 'Close')));
+    dlg.addEventListener('close', () => { t.player.stop(); previewPlayer = null; dlg.remove(); });
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+  function statusCell(cam) {
+    const st = status.cameras[cam.id] || { state: 'unknown', tracks: [], viewers: 0 };
+    const [cls, label] = STATE_CHIP[st.state];
+    const title = st.state === 'standby' ? 'Connects when someone opens it' : '';
+    return h('td', {}, h('span', { class: 'chip ' + cls, title }, label), ' ',
+      h('span', { class: 'subtext' }, [st.tracks.join(' + '), st.viewers ? `${st.viewers} watching` : ''].filter(Boolean).join(' · ')));
+  }
+  function draw() {
+    const full = cams.length >= state.maxCams;
+    body.replaceChildren(
+      pageHead('Cameras', `${cams.length} of ${state.maxCams} cameras used in this site`,
+        h('select', { 'aria-label': 'Site', onchange: (e) => { groupId = e.target.value; prefs.set('group', groupId); reload(); } },
+          groups.map((g) => h('option', { value: g.id, selected: g.id === groupId }, g.name))),
+        h('button', {
+          class: 'btn primary', disabled: full, title: full ? 'This site is full' : '',
+          onclick: () => formDialog('Add camera', fields, { groupId, enabled: true, record: true }, async (v) => { await api('POST', '/api/cameras', v); toast('Camera added.', 'ok'); await reload(); }, 'Add camera'),
+        }, '+ Add camera')),
+      status.gateway ? '' : h('div', { class: 'banner' }, 'The streaming gateway (MediaMTX) is not reachable. Cameras cannot be played until it is running.'),
+      h('div', { class: 'table-wrap' }, cams.length
+        ? h('table', { class: 'data-table' },
+          h('thead', {}, h('tr', {}, ['#', 'Name', 'Status', 'RTSP URL', ''].map((t) => h('th', {}, t)))),
+          h('tbody', {}, cams.map((cam, i) => h('tr', {},
+            h('td', { class: 'muted' }, String(i + 1)),
+            h('td', {}, cam.name, cam.subUrl ? h('span', { class: 'muted' }, '  + sub') : '', cam.record === false ? h('span', { class: 'muted', title: 'Not recorded by the site\'s recorder' }, '  · not recorded') : ''),
+            statusCell(cam),
+            h('td', { class: 'url', title: maskUrl(cam.url) }, maskUrl(cam.url)),
+            h('td', { class: 'actions' },
+              h('button', { class: 'btn small', title: 'Move up', 'aria-label': 'Move up', disabled: i === 0, onclick: act(() => api('POST', `/api/cameras/${cam.id}/move`, { dir: -1 })) }, '↑'),
+              h('button', { class: 'btn small', title: 'Move down', 'aria-label': 'Move down', disabled: i === cams.length - 1, onclick: act(() => api('POST', `/api/cameras/${cam.id}/move`, { dir: 1 })) }, '↓'),
+              h('button', { class: 'btn small', disabled: !cam.enabled, onclick: () => preview(cam) }, 'Preview'),
+              h('button', { class: 'btn small', onclick: () => formDialog('Edit camera', fields, { ...cam, record: cam.record !== false }, async (v) => { await api('PUT', '/api/cameras/' + cam.id, v); await reload(); }) }, 'Edit'),
+              h('button', { class: 'btn small danger', onclick: () => confirmDialog('Delete camera', `Delete "${cam.name}"? This cannot be undone.`, 'Delete', async () => { await api('DELETE', '/api/cameras/' + cam.id); await reload(); }) }, 'Delete'))))))
+        : h('div', { class: 'table-empty' }, 'No cameras in this site yet.')));
+  }
+  await reload();
+  if (!main.isConnected) return;
+  timer = setInterval(async () => {
+    if (document.hidden || document.querySelector('dialog[open]')) return;
+    try { status = await getStatus(); draw(); } catch { /* next tick */ }
+  }, 5000);
+}
+
+function maskUrl(url) {
+  try { const u = new URL(url); if (u.password) u.password = '••••'; return decodeURI(u.href); } catch { return url; }
+}
+
+// ---------- sites ----------
+async function sitesView(main) {
+  const body = h('div', {});
+  main.replaceChildren(body);
+  const fields = [
+    { name: 'name', label: 'Site name', required: true, placeholder: 'Car Park A' },
+  ];
+  async function reload() {
+    const groups = await api('GET', '/api/groups');
+    body.replaceChildren(
+      pageHead('Sites', `A site groups up to ${state.maxCams} cameras at one location`,
+        isAdmin() && h('button', { class: 'btn primary', onclick: () => formDialog('Add site', fields, {}, async (v) => { await api('POST', '/api/groups', v); toast('Site added.', 'ok'); await reload(); }, 'Add site') }, '+ Add site')),
+      h('div', { class: 'table-wrap' }, groups.length
+        ? h('table', { class: 'data-table' },
+          h('thead', {}, h('tr', {}, ['Name', 'Cameras', ...(isAdmin() ? [''] : [])].map((t) => h('th', {}, t)))),
+          h('tbody', {}, groups.map((g) => h('tr', {},
+            h('td', {}, g.name),
+            h('td', {}, `${g.cameraCount} / ${state.maxCams}`),
+            isAdmin() && h('td', { class: 'actions' },
+              h('button', { class: 'btn small', onclick: () => formDialog('Edit site', fields, g, async (v) => { await api('PUT', '/api/groups/' + g.id, v); await reload(); }) }, 'Edit'),
+              h('button', { class: 'btn small danger', onclick: () => confirmDialog('Delete site', `Delete "${g.name}" and its ${g.cameraCount} camera(s)? This cannot be undone.`, 'Delete', async () => { await api('DELETE', '/api/groups/' + g.id); await reload(); }) }, 'Delete'))))))
+        : h('div', { class: 'table-empty' }, isAdmin() ? `No sites yet. A site groups up to ${state.maxCams} cameras at one location.` : 'No sites are assigned to you yet.')));
+  }
+  await reload();
+}
+
+// ---------- users ----------
+// The Access choices depend on the role. Values: live | recordings | both.
+const ACCESS_OPTIONS = {
+  viewer: [
+    { value: 'live', label: 'Dashboard, live view' },
+    { value: 'recordings', label: 'Dashboard, recordings' },
+    { value: 'both', label: 'Dashboard, live view, recordings' },
+  ],
+  operator: [
+    { value: 'live', label: 'Dashboard, live view, sites, cameras' },
+    { value: 'both', label: 'Dashboard, live view, recordings, sites, cameras' },
+  ],
+  admin: [{ value: 'both', label: 'Everything (admins always have full access)' }],
+};
+// formDialog with the Access list following the chosen role.
+function userDialog(title, fields, values, onSubmit, label) {
+  const inputs = formDialog(title, fields, values, onSubmit, label);
+  const role = inputs.role; const access = inputs.access;
+  const sync = () => {
+    const opts = ACCESS_OPTIONS[role.value] || ACCESS_OPTIONS.viewer;
+    const prev = access.value;
+    access.replaceChildren(...opts.map((o) => h('option', { value: o.value }, o.label)));
+    // Keep the choice where it exists; recordings-only becomes "with recordings" for operators.
+    access.value = opts.some((o) => o.value === prev) ? prev : prev === 'recordings' ? 'both' : opts[0].value;
+    access.disabled = role.value === 'admin';
+  };
+  role.addEventListener('change', sync);
+  sync();
+  return inputs;
+}
+// What a non-admin may use: live view, recordings, or both.
+function accessChip(u) {
+  if (u.role === 'admin') return '';
+  const style = 'margin-left:6px; white-space:nowrap';
+  if (u.role === 'operator') return u.canRecordings ? h('span', { class: 'chip rec', style, title: 'Can play recordings from remote recorders' }, 'recordings') : '';
+  const label = { live: 'live view', recordings: 'recordings', both: 'live view & recordings' }[u.access || (u.canRecordings ? 'both' : 'live')];
+  return h('span', { class: `chip ${u.access === 'live' ? '' : 'rec'}`.trim(), style, title: 'What this viewer can use' }, label);
+}
+
+async function usersView(main) {
+  const body = h('div', {});
+  main.replaceChildren(body);
+  async function reload() {
+    const [users, groups] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/groups')]);
+    const fields = (isNew, rename) => [
+      ...(isNew || rename ? [{ name: 'username', label: 'Username', required: true }] : []),
+      { name: 'role', label: 'Role', type: 'select', options: [{ value: 'viewer', label: 'Viewer: watches only (live view and/or recordings, see Access)' }, { value: 'operator', label: 'Operator: also manages sites and cameras (see Access)' }, { value: 'admin', label: 'Admin: everything' }] },
+      { name: 'access', label: 'Access', type: 'select', options: ACCESS_OPTIONS.viewer },
+      { name: 'password', label: isNew ? 'Password' : 'New password (leave empty to keep)', type: 'password', required: isNew, hint: 'At least 8 characters' },
+      { name: 'groupIds', label: 'Sites this user can access', type: 'checks', options: groups.map((g) => ({ value: g.id, label: g.name })), hint: 'Tick none to allow all sites. Admins always see all sites.' },
+    ];
+    const siteNames = (u) => (u.role === 'admin' || !u.groupIds.length ? 'All sites' : u.groupIds.map((id) => (groups.find((g) => g.id === id) || {}).name).filter(Boolean).join(', '));
+    body.replaceChildren(
+      pageHead('Users', 'Admins manage everything; operators also manage cameras; viewers only watch',
+        h('button', { class: 'btn primary', onclick: () => userDialog('Add user', fields(true), { role: 'viewer', access: 'live' }, async (v) => { await api('POST', '/api/users', v); toast('User added.', 'ok'); await reload(); }, 'Add user') }, '+ Add user')),
+      h('div', { class: 'table-wrap' },
+        h('table', { class: 'data-table' },
+          h('thead', {}, h('tr', {}, ['Username', 'Role', 'Sites', ''].map((t) => h('th', {}, t)))),
+          h('tbody', {}, users.map((u) => h('tr', {},
+            h('td', {}, u.username, u.id === state.user.id ? h('span', { class: 'muted' }, '  (you)') : ''),
+            h('td', {}, roleChip(u.role), accessChip(u), u.mustChangePassword && h('span', { class: 'chip warn', style: 'margin-left:6px; white-space:nowrap', title: 'Must choose a new password at next sign-in' }, 'must change password')),
+            h('td', { class: 'muted' }, siteNames(u)),
+            h('td', { class: 'actions' },
+              u.id !== state.user.id && h('button', { class: 'btn small', onclick: () => formDialog(`Reset password for ${u.username}`,
+                [{ name: 'password', label: 'New password', type: 'password', required: true, hint: 'At least 8 characters. The user is signed out everywhere.' }], {},
+                async (v) => { await api('PUT', '/api/users/' + u.id, { role: u.role, groupIds: u.groupIds, password: v.password }); toast(`Password changed for ${u.username}.`, 'ok'); },
+                'Reset password') }, 'Reset password'),
+              h('button', { class: 'btn small', onclick: () => userDialog(`Edit ${u.username}`, fields(false, u.id !== state.user.id), u, async (v) => { await api('PUT', '/api/users/' + u.id, v); await reload(); }) }, 'Edit'),
+              h('button', { class: 'btn small danger', disabled: u.id === state.user.id, onclick: () => confirmDialog('Delete user', `Delete "${u.username}"?`, 'Delete', async () => { await api('DELETE', '/api/users/' + u.id); await reload(); }) }, 'Delete'))))))));
+  }
+  await reload();
+}
+
+// ---------- recordings (remote Gundil Recorders) ----------
+const fmtBytes = (n) => {
+  if (n == null) return '';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
+};
+
+// Open a recorder's web page in a new tab, signed in through the portal
+// (one-time link). The tab is opened first so pop-up blockers allow it.
+async function openRecorder(r) {
+  const w = window.open('about:blank', '_blank');
+  try {
+    const { url } = await api('POST', `/api/recorders/${r.id}/sso`);
+    if (w) { w.opener = null; w.location.href = url; } else location.href = url;
+  } catch (e) {
+    if (w) w.close();
+    toast(e.message, 'err');
+  }
+}
+
+// The recorder's own admin password (for signing in on the recorder
+// directly); set here, it needs no change at first sign-in.
+function recorderAdminPassword(r) {
+  formDialog(`Change admin password: ${r.name}`, [
+    { name: 'password', label: 'New password for the recorder\'s admin account', type: 'password', required: true, hint: 'At least 8 characters. Used to sign in on the recorder directly (web page or command line); from the portal, Open recorder needs no password.' },
+    { name: 'repeat', label: 'Repeat', type: 'password', required: true },
+  ], {}, async (v) => {
+    if (v.password.length < 8) throw new Error('Password must be at least 8 characters');
+    if (v.password !== v.repeat) throw new Error('The two passwords do not match');
+    await api('PUT', `/api/recorders/${r.id}/admin-password`, { password: v.password });
+    toast(`${r.name}: admin password set.`, 'ok');
+  }, 'Set password');
+}
+
+// One new admin password for every recorder in the list, set one by one;
+// the dialog shows how each went.
+function allAdminPasswordsDialog(recs) {
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true });
+  const repeat = h('input', { type: 'password', autocomplete: 'new-password', required: true });
+  const rows = recs.map((r) => ({ rec: r, cell: h('td', {}, h('span', { class: 'muted' }, '-')) }));
+  const err = h('div', { class: 'form-error', hidden: true });
+  const go = h('button', { class: 'btn primary', type: 'submit' }, `Set on ${recs.length} recorder${recs.length > 1 ? 's' : ''}`);
+  const close = h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close');
+  let running = false;
+  const chip = (cls, text) => h('span', { class: `chip ${cls}` }, text);
+  const dlg = h('dialog', { class: 'wide' }, h('form', { method: 'dialog', onsubmit: async (e) => {
+    e.preventDefault();
+    err.hidden = true;
+    const fail = (m) => { err.textContent = m; err.hidden = false; };
+    if (pw.value.length < 8) return fail('Password must be at least 8 characters');
+    if (pw.value !== repeat.value) return fail('The two passwords do not match');
+    running = true; go.disabled = true; close.disabled = true; pw.disabled = true; repeat.disabled = true;
+    let ok = 0;
+    for (const row of rows) {
+      row.cell.replaceChildren(h('span', { class: 'muted' }, 'Setting…'));
+      try {
+        await api('PUT', `/api/recorders/${row.rec.id}/admin-password`, { password: pw.value });
+        ok++; row.cell.replaceChildren(chip('ok', 'set'));
+      } catch (e2) { row.cell.replaceChildren(chip('err', 'failed'), ' ', h('small', { class: 'muted' }, e2.message)); }
+    }
+    pw.value = ''; repeat.value = '';
+    running = false; close.disabled = false; go.hidden = true;
+    toast(`Admin password set on ${ok} of ${rows.length} recorder${rows.length > 1 ? 's' : ''}.`, ok === rows.length ? 'ok' : 'err');
+  } },
+    h('h2', {}, 'Change admin password of all recorders'),
+    h('p', { class: 'muted small' }, 'Sets the same new password for the admin account of every recorder below. It is used to sign in on a recorder directly (web page or command line); from the portal, Open recorder needs no password. A recorder that is offline keeps its old password: run this again when it is back.'),
+    h('label', {}, 'New password', pw, h('small', { class: 'muted block' }, 'At least 8 characters.')),
+    h('label', {}, 'Repeat', repeat),
+    err,
+    h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Recorder'), h('th', {}, 'Address'), h('th', {}, 'Result'))),
+      h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, r.rec.name), h('td', { class: 'muted' }, maskUrl(r.rec.url || '')), r.cell))))),
+    h('div', { class: 'form-actions' }, close, go)));
+  dlg.addEventListener('cancel', (e) => { if (running) e.preventDefault(); });
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  pw.focus();
+}
+
+// Windows: the setup program, served by the portal (admins only).
+async function downloadWindowsSetup(btn) {
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/recorder-windows-setup');
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Download failed (${res.status})`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = h('a', { href: url, download: 'Gundil-Recorder-Setup.exe' });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast('Run Gundil-Recorder-Setup.exe on the Windows PC, then add it here with the address it shows.', 'ok');
+  } catch (e) { toast(e.message, 'err'); } finally { btn.disabled = false; }
+}
+
+// Windows: after the setup ran on the PC, add it by its address (pairing).
+function addWindowsRecorderDialog(groups, onDone) {
+  const inputs = formDialog('Add Windows recorder', [
+    { name: 'groupId', label: 'Site', type: 'select', options: [{ value: '', label: 'Choose the site…' }, ...groups.map((g) => ({ value: g.id, label: g.name }))], hint: 'Only users with access to this site see its recordings. The recorder takes this site\'s cameras and name.' },
+    { name: 'address', label: 'IP address of the Windows PC', required: true, placeholder: '192.168.1.50', hint: 'As shown at the end of the setup. Port 8090 is used unless you add another (192.168.1.50:8091).' },
+  ], { groupId: '' }, async (v) => {
+    const out = await api('POST', '/api/recorders/windows', v);
+    toast(out.repaired ? `${out.name}: paired again; the portal uses its new access key.` : `${out.name} added. It takes this site's cameras within seconds.`, 'ok');
+    if (out.warning) toast(out.warning, 'err');
+    onDone(out);
+  }, 'Check and add');
+  inputs.address.inputMode = 'decimal';
+}
+
+// Edit an existing recorder (recorders are added with Install recorder).
+function recorderDialog(rec, groups, onSaved) {
+  const fields = [
+    { name: 'groupId', label: 'Site', type: 'select', options: [{ value: '', label: 'Choose the site…' }, ...groups.map((g) => ({ value: g.id, label: g.name }))], hint: 'Every recorder belongs to one site: only users with access to that site see its recordings. The recorder is shown under the site\'s name, and its own site name (sign-in and Storage pages) is set to it.' },
+    { name: 'url', label: 'Recorder address', required: true, placeholder: '192.168.10.20', hint: 'IP address or host name of the recorder at the site. Port 8090 is used unless you add another (192.168.10.20:8091), and https:// if the recorder serves HTTPS.' },
+    { name: 'insecureTls', label: 'HTTPS with a self-signed certificate (do not check the certificate)', type: 'checkbox' },
+    { name: 'skipCheck', label: 'Save even if the recorder cannot be reached right now', type: 'checkbox' },
+  ];
+  formDialog(`Edit ${rec.name}`, fields, { ...rec, key: '' }, async (v) => {
+    const out = await api('PUT', `/api/recorders/${rec.id}`, v);
+    toast('Recorder saved.', 'ok');
+    if (out.warning) toast(out.warning, 'err');
+    await onSaved();
+  }, 'Save');
+}
+
+// Admins: install Gundil Recorder on a new site machine over SSH. The
+// password goes to the portal server for this installation only.
+function installRecorderDialog(groups, onDone) {
+  const inputs = formDialog('Install recorder (Linux, Raspberry Pi, Orange Pi, OpenWrt)', [
+    { name: 'groupId', label: 'Site', type: 'select', options: [{ value: '', label: 'Choose the site…' }, ...groups.map((g) => ({ value: g.id, label: g.name }))], hint: 'Every recorder belongs to one site: only users with access to that site see its recordings. The recorder is shown under the site\'s name, and its own site name (sign-in and Storage pages) is set to it.' },
+    { name: 'target', label: 'SSH sign-in', required: true, placeholder: 'pi@192.168.10.20', hint: 'user@address of the site machine: Linux (also Raspberry Pi, Orange Pi; a user who may use sudo, or root) or OpenWrt (root). The portal server must reach it over SSH, for example over the site\'s VPN. For a Windows PC, use the Windows installer instead.' },
+    { name: 'password', label: 'SSH password', type: 'password', required: true, hint: 'Used once for this installation (and for sudo on Linux). It is not saved.' },
+    { name: 'sshPort', label: 'SSH port', type: 'number', placeholder: '22' },
+    { name: 'recordingsDir', label: 'Recordings folder (optional)', placeholder: '/mnt/usb/recordings or D:\\Recordings', hint: 'Usually a USB disk, SD card or second disk. Empty: a folder in the recorder\'s data folder; you can change it later.' },
+    { name: 'port', label: 'Recorder port', type: 'number', placeholder: '8090' },
+  ], { groupId: '' }, async (v) => {
+    const job = await api('POST', '/api/recorder-installs', v);
+    inputs.password.value = '';
+    const site = groups.find((g) => g.id === v.groupId);
+    installProgress(job, site ? site.name : v.target.split('@').pop(), onDone);
+  }, 'Install');
+  inputs.password.autocomplete = 'off';
+}
+
+function installProgress(job, name, onDone) {
+  const state = h('div', {}, h('span', { class: 'chip warn' }, 'installing'), ` on ${job.target}. Installing Python and ffmpeg can take several minutes.`);
+  const log = h('pre', { class: 'install-log' }, '');
+  const result = h('div', {});
+  const close = h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close');
+  const dlg = h('dialog', { class: 'wide' }, h('form', { onsubmit: (e) => e.preventDefault() },
+    h('h2', {}, `Installing ${name}`), state, log, result, h('div', { class: 'form-actions' }, close)));
+  let open = true;
+  let added = null;
+  dlg.addEventListener('close', () => { open = false; dlg.remove(); onDone(added); });
+  document.body.append(dlg);
+  dlg.showModal();
+  const show = (j) => {
+    const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+    log.textContent = j.log || 'Connecting…';
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  };
+  (async () => {
+    let j = job;
+    while (open && j.state === 'running') {
+      show(j);
+      await new Promise((ok) => setTimeout(ok, 2000));
+      try { j = await api('GET', `/api/recorder-installs/${job.id}`); } catch (e) { state.replaceChildren(h('span', { class: 'chip err' }, 'error'), ' ', e.message); }
+    }
+    if (!open) return;
+    show(j);
+    if (j.state === 'done') {
+      added = j.result.recorder;
+      state.replaceChildren(h('span', { class: 'chip ok' }, j.result.reinstalled ? 'reinstalled' : 'installed'),
+        j.result.reinstalled
+          ? ` ${name} is reinstalled. The portal now uses the new access key${j.result.oldKeyRevoked ? ', and the old key was revoked on the recorder' : ''}.`
+          : ` ${name} is installed and added to the portal.`);
+      result.replaceChildren(
+        j.result.warning ? h('div', { class: 'form-error' }, j.result.warning) : '',
+        h('div', { class: 'card-note' },
+          h('strong', {}, 'Next: '), 'the recorder records this site\'s cameras from the Cameras page; it takes them over within seconds. ',
+          'Open recorder signs you in to its web page from here, without a password. ',
+          'To sign in on the recorder directly, set its admin password in Settings → Recorders (Change admin password).',
+          h('div', { class: 'card-note-actions' },
+            h('button', { class: 'btn primary', type: 'button', onclick: () => openRecorder(added) }, 'Open recorder ↗'))));
+      toast(`${name} installed.`, 'ok');
+    } else {
+      state.replaceChildren(h('span', { class: 'chip err' }, 'failed'), ' ', j.error || 'The installation failed.');
+      toast(`Installing ${name} failed.`, 'err');
+    }
+  })();
+}
+
+// After a recorder accepted an update: wait until it runs the new build.
+// 'ok' | 'rolled_back' | 'timeout' | 'cancelled'.
+async function waitForRecorderBuild(id, build, isAlive = () => true) {
+  const until = Date.now() + 180000;
+  while (Date.now() < until) {
+    await new Promise((ok) => setTimeout(ok, 3000));
+    if (!isAlive()) return 'cancelled';
+    let info;
+    try { info = await api('GET', `/api/recorders/${id}/info`); } catch { continue; }
+    if (info.build === build) return 'ok';
+    if (info.update && info.update.state === 'rolled_back' && info.update.build === build) return 'rolled_back';
+  }
+  return 'timeout';
+}
+
+// Why a recorder cannot be updated from the portal, or '' if it can.
+function updateProblem(info) {
+  if (!info.build) return 'Runs a version that cannot be updated from the portal: update it once with recorder/deploy.sh.';
+  if (!info.can_update) return 'Its access key may not install software updates (on the recorder: Portal access, tick "Can update software").';
+  if (!info.self_update) return 'Not started by its service: update it with recorder/deploy.sh.';
+  return '';
+}
+
+// After an update: the recorder keeps only the portal's key. Returns how
+// many old keys were revoked (0 when it cannot: shown as a toast).
+async function revokeOldKeys(r) {
+  try { return (await api('POST', `/api/recorders/${r.id}/revoke-other-keys`)).revoked || 0; } catch (e) {
+    toast(`${r.name}: old access keys were not revoked. ${e.message}`, 'err');
+    return 0;
+  }
+}
+
+// Admins: check every recorder and update all that run another build.
+async function updateAllDialog(recs, onDone) {
+  const sw = await api('GET', '/api/recorder-software');
+  if (sw.error) throw new Error(sw.error);
+  const rows = recs.map((r) => ({ rec: r, info: null, cell: h('td', {}, h('span', { class: 'muted' }, 'Checking…')), version: h('td', { class: 'muted' }, '…') }));
+  const chip = (cls, text) => h('span', { class: `chip ${cls}` }, text);
+  const set = (row, ...kids) => row.cell.replaceChildren(...kids.filter(Boolean));
+  const summary = h('div', { class: 'muted' }, `The portal has recorder version ${sw.version} (build ${sw.build}). Each recorder checks the new version, then restarts: recording pauses for about 10 seconds. A recorder whose new version does not start goes back to its current one by itself.`);
+  const go = h('button', { class: 'btn primary', type: 'button', disabled: true }, 'Update');
+  const close = h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close');
+  let running = false;
+  let open = true;
+  const dlg = h('dialog', { class: 'wide' }, h('form', { method: 'dialog', onsubmit: (e) => e.preventDefault() },
+    h('h2', {}, 'Update all recorders'), summary,
+    h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Recorder'), h('th', {}, 'Version'), h('th', {}, 'Status'))),
+      h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, r.rec.name), r.version, r.cell))))),
+    h('div', { class: 'form-actions' }, close, go)));
+  dlg.addEventListener('cancel', (e) => { if (running) e.preventDefault(); });
+  dlg.addEventListener('close', () => { open = false; dlg.remove(); onDone(); });
+  document.body.append(dlg);
+  dlg.showModal();
+
+  await Promise.all(rows.map(async (row) => {
+    try { row.info = await api('GET', `/api/recorders/${row.rec.id}/info`); } catch (e) { set(row, chip('err', 'offline'), ' ', e.message); return; }
+    row.version.textContent = row.info.build ? `${row.info.version} (${row.info.build})` : row.info.version || '?';
+    if (row.info.build === sw.build) return set(row, chip('ok', 'up to date'));
+    const problem = updateProblem(row.info);
+    if (problem) return set(row, chip('warn', 'cannot update'), ' ', h('small', { class: 'muted' }, problem));
+    row.todo = true;
+    set(row, chip('warn', 'update available'));
+  }));
+  const todo = rows.filter((r) => r.todo);
+  if (!todo.length) { go.hidden = true; return; }
+  go.disabled = false;
+  go.textContent = `Update ${todo.length} recorder${todo.length > 1 ? 's' : ''}`;
+  go.onclick = async () => {
+    running = true;
+    go.disabled = true; close.disabled = true;
+    let ok = 0;
+    // A few at a time; each upload is the whole program (about 50 kB).
+    const queue = [...todo];
+    const worker = async () => {
+      for (let row = queue.shift(); row; row = queue.shift()) {
+        set(row, h('span', { class: 'muted' }, 'Installing…'));
+        try {
+          const r = await api('POST', `/api/recorders/${row.rec.id}/update`);
+          if (!r.restarting) {
+            ok++;
+            const n = await revokeOldKeys(row.rec);
+            set(row, chip('ok', 'up to date'), n ? h('small', { class: 'muted' }, ` ${n} old access key(s) revoked`) : '');
+            continue;
+          }
+          set(row, h('span', { class: 'muted' }, 'Restarting…'));
+          const result = await waitForRecorderBuild(row.rec.id, sw.build, () => open);
+          if (result === 'ok') {
+            ok++; row.version.textContent = `${sw.version} (${sw.build})`;
+            const n = await revokeOldKeys(row.rec);
+            set(row, chip('ok', 'updated'), n ? h('small', { class: 'muted' }, ` ${n} old access key(s) revoked`) : '');
+          }
+          else if (result === 'rolled_back') set(row, chip('err', 'failed'), ' ', h('small', { class: 'muted' }, 'The new version did not start; the recorder went back to its previous version.'));
+          else if (result === 'timeout') set(row, chip('err', 'no answer'), ' ', h('small', { class: 'muted' }, 'Did not come back with the new version within 3 minutes. Check the recorder.'));
+        } catch (e) { set(row, chip('err', 'failed'), ' ', h('small', { class: 'muted' }, e.message)); }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    running = false;
+    close.disabled = false;
+    go.hidden = true;
+    toast(`Updated ${ok} of ${todo.length} recorder(s).`, ok === todo.length ? 'ok' : 'err');
+  };
+}
+
+async function recordingsView(main) {
+  const body = h('div', {});
+  main.replaceChildren(body);
+  let recs = [];
+  let alive = true;
+  let statusTimer = null;
+  cleanup = () => { alive = false; clearInterval(statusTimer); const v = body.querySelector('video'); if (v) { v.pause(); v.removeAttribute('src'); v.load(); } };
+
+  async function reload() {
+    recs = await api('GET', '/api/recorders');
+    if (!alive) return;
+    clearInterval(statusTimer);
+    let recId = prefs.get('recorder', '');
+    if (!recs.some((r) => r.id === recId)) recId = recs.length ? recs[0].id : '';
+    const rec = recs.find((r) => r.id === recId);
+    // Adding, editing and removing recorders: Settings → Recorders.
+    const adminButtons = isAdmin() ? [h('a', { class: 'btn', href: '#/settings' }, 'Manage recorders')] : [];
+    // Site (recorder), with the camera and day selectors on the right.
+    const recSel = h('select', { 'aria-label': 'Site', disabled: recs.length < 2, onchange: (e) => { prefs.set('recorder', e.target.value); reload(); } },
+      recs.map((r) => h('option', { value: r.id, selected: r.id === recId }, r.name)));
+    if (!rec) {
+      body.replaceChildren(pageHead('Recordings', 'Recorded at remote sites by Gundil Recorder', ...adminButtons),
+        h('div', { class: 'table-empty rec-side' }, isAdmin()
+          ? 'No recorders yet. Set one up in Settings → Recorders → Install recorder: it installs Gundil Recorder at a site over SSH and adds it here.'
+          : 'No recorders are available to you.'));
+      return;
+    }
+    const statusLine = h('div', { class: 'rec-status muted' }, 'Connecting to the recorder…');
+    const showStatus = (st) => {
+      const recording = st.cameras.filter((c) => c.status.state === 'recording').length;
+      statusLine.replaceChildren(h('span', { class: 'chip ok' }, 'online'), ` ${st.site_name} · ${recording} of ${st.cameras.filter((c) => c.enabled).length} cameras recording`,
+        st.disk ? ` · ${st.disk.free_percent}% disk free (${fmtBytes(st.disk.free)})` : '',
+        st.storage_error ? h('span', { class: 'chip warn', style: 'margin-left:8px' }, st.storage_error) : '');
+    };
+    const camSel = h('select', { 'aria-label': 'Camera' });
+    const daySel = h('select', { 'aria-label': 'Day' });
+    const list = h('div', { class: 'rec-list' });
+    const video = h('video', { controls: true, playsInline: true, preload: 'metadata' });
+    const caption = h('div', { class: 'muted' }, 'Pick a recording on the right.');
+    const dl = h('a', { class: 'btn small', hidden: true }, 'Download');
+    let files = []; let current = -1;
+    const base = `/api/recorders/${rec.id}`;
+    const camName = () => (camSel.selectedOptions[0] || {}).textContent || '';
+    const play = (i) => {
+      current = i; const f = files[i];
+      const src = `${base}/video/${encodeURIComponent(camSel.value)}/${encodeURIComponent(f.file)}`;
+      video.src = src; video.play().catch(() => {});
+      caption.textContent = `${camName()} · ${f.start.replace('T', ' ')} – ${f.end.slice(11)}${f.in_progress ? ' (still recording)' : ''}`;
+      dl.href = `${src}?download=1`; dl.hidden = false;
+      list.querySelectorAll('button').forEach((b, j) => b.classList.toggle('active', j === i));
+    };
+    video.addEventListener('ended', () => { if (current + 1 < files.length) play(current + 1); });
+    const loadFiles = async () => {
+      files = daySel.value ? await api('GET', `${base}/files/${encodeURIComponent(camSel.value)}?date=${daySel.value}`) : [];
+      current = -1;
+      list.replaceChildren(...(files.length ? files.map((f, i) => h('button', { onclick: () => play(i) },
+        h('span', {}, `${f.start.slice(11, 16)} – ${f.end.slice(11, 16)}`),
+        h('span', { class: 'muted' }, f.in_progress ? 'recording' : fmtBytes(f.size)))) : [h('p', { class: 'muted' }, 'No recordings on this day.')]));
+    };
+    const loadDays = async () => {
+      prefs.set('recCamera', camSel.value);
+      const days = camSel.value ? await api('GET', `${base}/days/${encodeURIComponent(camSel.value)}`) : [];
+      daySel.replaceChildren(...days.map((d) => h('option', { value: d.date }, `${d.date} (${d.count} files)`)));
+      await loadFiles();
+    };
+    camSel.onchange = () => loadDays().catch((e) => toast(e.message, 'err'));
+    daySel.onchange = () => loadFiles().catch((e) => toast(e.message, 'err'));
+    body.replaceChildren(
+      pageHead('Recordings', 'Recorded at remote sites by Gundil Recorder'),
+      statusLine,
+      h('div', { class: 'rec-player' },
+        h('div', {}, video, h('div', { class: 'rec-caption' }, caption, dl)),
+        h('div', { class: 'rec-side' }, h('div', { class: 'rec-filters' }, ...adminButtons, recSel, camSel, daySel), list)));
+    try {
+      const [st, info] = await Promise.all([api('GET', `${base}/status`), api('GET', `${base}/info`)]);
+      if (!alive) return;
+      showStatus(st);
+      // Keep the status line (online, cameras recording, disk free) current.
+      statusTimer = setInterval(() => {
+        if (document.hidden) return;
+        api('GET', `${base}/status`).then((s) => { if (alive) showStatus(s); })
+          .catch((e) => { if (alive) statusLine.replaceChildren(h('span', { class: 'chip err' }, 'offline'), ' ', e.message); });
+      }, 10000);
+      const wanted = prefs.get('recCamera', '');
+      // Recordings are addressed by folder (older recorders: the camera id).
+      camSel.replaceChildren(...info.cameras.map((c) => { const v = c.folder || c.id; return h('option', { value: v, selected: v === wanted }, c.name); }));
+      if (!info.cameras.length) list.replaceChildren(h('p', { class: 'muted' }, 'This recorder has no cameras yet.'));
+      else await loadDays();
+    } catch (e) {
+      if (!alive) return;
+      statusLine.replaceChildren(h('span', { class: 'chip err' }, 'offline'), ' ', e.message);
+    }
+  }
+  await reload();
+}
+
+// ---------- activity log ----------
+async function activityView(main) {
+  const PAGE = 100;
+  let user = '';
+  let rows = [];
+  let total = 0;
+  const body = h('div', {});
+  main.replaceChildren(body);
+  const when = (t) => new Date(t).toLocaleString([], { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  async function load(more) {
+    const r = await api('GET', `/api/activity?limit=${PAGE}&offset=${more ? rows.length : 0}&user=${encodeURIComponent(user)}`);
+    if (!main.isConnected) return;
+    rows = more ? rows.concat(r.entries) : r.entries;
+    total = r.total;
+    const names = r.users.includes(user) || !user ? r.users : [user, ...r.users];
+    body.replaceChildren(
+      pageHead('Activity Log', 'Sign-ins, live viewing and every change, newest first',
+        h('select', { 'aria-label': 'Filter by user', onchange: (e) => { user = e.target.value; load(false); } },
+          h('option', { value: '' }, 'All users'), names.map((n) => h('option', { value: n, selected: n === user }, n))),
+        h('button', { class: 'btn', onclick: () => load(false) }, 'Refresh'),
+        h('button', { class: 'btn danger', onclick: () => confirmDialog('Clear activity log', 'Delete every entry in the activity log, for all users? This cannot be undone.', 'Clear log', async () => { await api('DELETE', '/api/activity'); user = ''; toast('Activity log cleared'); await load(false); }) }, 'Clear log')),
+      h('div', { class: 'table-wrap' }, rows.length
+        ? h('table', { class: 'data-table log' },
+          h('thead', {}, h('tr', {}, ['Time', 'User', 'Activity', 'Details'].map((t) => h('th', {}, t)))),
+          h('tbody', {}, rows.map((e) => h('tr', {},
+            h('td', { class: 'muted' }, when(e.t)),
+            h('td', {}, e.user, e.role ? [' ', roleChip(e.role)] : ''),
+            h('td', {}, e.action === 'Failed sign-in' ? h('span', { class: 'chip err' }, e.action) : e.action),
+            h('td', { class: 'muted detail' }, e.detail || '')))))
+        : h('div', { class: 'table-empty' }, 'No activity recorded yet.')),
+      h('div', { class: 'log-foot' },
+        h('span', { class: 'muted' }, `Showing ${rows.length} of ${total}`),
+        rows.length < total && h('button', { class: 'btn small', onclick: () => load(true) }, 'Load more')));
+  }
+  await load(false);
+}
+
+// ---------- settings ----------
+async function settingsView(main) {
+  const st = state.settings;
+  const msg = h('span', { class: 'muted', role: 'status' });
+  const f = {
+    appName: h('input', { type: 'text', value: st.appName, required: true, maxLength: 40 }),
+    defaultLayout: h('select', {}, state.layouts.map((l) => h('option', { value: l, selected: l === st.defaultLayout }, l))),
+    rotateSeconds: h('input', { type: 'number', min: 0, max: 3600, value: st.rotateSeconds }),
+    rtspTransport: h('select', {}, [['tcp', 'TCP (most reliable)'], ['udp', 'UDP (lowest latency)'], ['automatic', 'Automatic']].map(([v, l]) => h('option', { value: v, selected: v === st.rtspTransport }, l))),
+    onDemand: h('input', { type: 'checkbox', checked: st.onDemand }),
+    sessionHours: h('input', { type: 'number', min: 1, max: 720, value: st.sessionHours }),
+    idleMinutes: h('input', { type: 'number', min: 0, max: 1440, value: st.idleMinutes }),
+  };
+  const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
+  main.replaceChildren(h('div', {},
+    pageHead('Settings', 'Defaults for the live view and camera connections'),
+    h('form', {
+      class: 'card settings-form',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        msg.textContent = '';
+        try {
+          state.settings = await api('PUT', '/api/settings', {
+            appName: f.appName.value, defaultLayout: f.defaultLayout.value, rotateSeconds: Number(f.rotateSeconds.value),
+            rtspTransport: f.rtspTransport.value, onDemand: f.onDemand.checked, sessionHours: Number(f.sessionHours.value),
+            idleMinutes: Number(f.idleMinutes.value),
+          });
+          render();
+          toast('Settings saved.', 'ok');
+        } catch (err) { msg.textContent = err.message; }
+      },
+    },
+    field('Dashboard name', f.appName),
+    field('Default live layout', f.defaultLayout, 'Columns x rows. Each user can still switch layouts on the Live page.'),
+    field('Auto-rotate pages (seconds)', f.rotateSeconds, '0 turns it off. Default for the Live page.'),
+    field('RTSP transport to cameras', f.rtspTransport),
+    h('label', { class: 'check' }, f.onDemand, h('span', {}, 'Connect to a camera only while someone is watching it')),
+    h('small', { class: 'muted' }, 'Saves bandwidth. When off, every enabled camera stays connected and opens faster.'),
+    field('Sign-in session length (hours)', f.sessionHours, 'Users must sign in again after this long, active or not.'),
+    field('Sign out after inactivity (minutes)', f.idleMinutes, 'Signs users out when there is no mouse, keyboard or touch input. 0 turns it off; use 0 for unattended wall displays. Otherwise 5-1440.'),
+    h('div', { class: 'form-actions' }, msg, h('button', { class: 'btn primary', type: 'submit' }, 'Save settings'))),
+    recorderSection,
+    backupSection()));
+  loadRecorderSection();
+}
+
+// ---------- Settings → Backup ----------
+function backupSection() {
+  const dl = h('button', { class: 'btn primary', type: 'button', onclick: () => backupDownloadDialog() }, 'Download backup');
+  const restore = h('button', { class: 'btn danger', type: 'button', onclick: () => restoreDialog() }, 'Restore backup');
+  return h('section', { class: 'card settings-section' },
+    h('h2', {}, 'Backup'),
+    h('p', { class: 'muted small' }, 'Everything in this portal in one file: users, sites, cameras, settings, recorders with their access keys, the activity log, and each recorder\'s own settings (cameras, storage, admin account, portal keys). Not the recordings: they stay on the recorders. The file is encrypted with a password you choose; without it the file cannot be opened, and it is not stored anywhere.'),
+    h('div', { class: 'settings-actions' }, dl, restore));
+}
+
+function backupDownloadDialog() {
+  formDialog('Download backup', [
+    { name: 'password', label: 'Backup password', type: 'password', required: true, hint: 'At least 8 characters. You need it to restore this backup: keep it safe, it cannot be recovered.' },
+    { name: 'repeat', label: 'Repeat', type: 'password', required: true },
+  ], {}, async (v) => {
+    if (v.password.length < 8) throw new Error('The backup password must be at least 8 characters');
+    if (v.password !== v.repeat) throw new Error('The two passwords do not match');
+    const res = await fetch('/api/backup', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'camwall' }, body: JSON.stringify({ password: v.password }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Backup failed (${res.status})`);
+    const name = (/filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '') || [])[1] || 'gundil-backup.spbak';
+    let missing = [];
+    try { missing = JSON.parse(decodeURIComponent(res.headers.get('x-backup-missing') || '%5B%5D')); } catch { /* none */ }
+    const url = URL.createObjectURL(await res.blob());
+    const a = h('a', { href: url, download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(`Backup downloaded: ${name}.`, 'ok');
+    if (missing.length) toast(`Without these recorders' own settings: ${missing.join('; ')}`, 'err');
+  }, 'Download');
+}
+
+function restoreDialog() {
+  const file = h('input', { type: 'file', accept: '.spbak' });
+  const password = h('input', { type: 'password', autocomplete: 'off' });
+  const withRecorders = h('input', { type: 'checkbox' });
+  const confirmInput = h('input', { type: 'text', autocomplete: 'off', spellcheck: false });
+  const info = h('div', {});
+  const error = h('div', { class: 'form-error', role: 'alert' });
+  const check = h('button', { class: 'btn', type: 'button' }, 'Check backup');
+  const go = h('button', { class: 'btn danger', type: 'submit', disabled: true }, 'Restore');
+  let data = null; let summary = null;
+  const readFile = () => new Promise((resolve, reject) => {
+    const f = file.files[0];
+    if (!f) return reject(new Error('Choose a backup file'));
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] || '');
+    r.onerror = () => reject(new Error('Could not read the file'));
+    r.readAsDataURL(f);
+  });
+  const reset = () => { summary = null; go.disabled = true; info.replaceChildren(); };
+  file.onchange = reset; password.oninput = reset;
+  check.onclick = async () => {
+    error.textContent = ''; reset(); check.disabled = true;
+    try {
+      data = await readFile();
+      summary = await api('POST', '/api/backup/inspect', { password: password.value, file: data });
+      info.replaceChildren(h('div', { class: 'card', style: 'padding:10px 12px' },
+        h('div', {}, h('b', {}, 'Made '), new Date(summary.created).toLocaleString()),
+        h('div', {}, `${summary.users} users · ${summary.sites} sites · ${summary.cameras} cameras · ${summary.recorders} recorders · ${summary.activity} activity entries`),
+        h('div', { class: 'muted small' }, `Recorder settings in it: ${summary.recorderConfigs} of ${summary.recorders}${summary.recordersMissing.length ? ` (missing: ${summary.recordersMissing.map((m) => m.name).join(', ')})` : ''}`)));
+      go.disabled = false;
+    } catch (e) { error.textContent = e.message; } finally { check.disabled = false; }
+  };
+  const dlg = h('dialog', { class: 'wide' }, h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault(); error.textContent = '';
+      if (!summary) return;
+      if (confirmInput.value.trim() !== 'RESTORE') { error.textContent = 'Type RESTORE to confirm'; return; }
+      go.disabled = true; check.disabled = true;
+      try {
+        const out = await api('POST', '/api/backup/restore', { password: password.value, file: data, restoreRecorders: withRecorders.checked });
+        const failed = (out.recorders || []).filter((r) => !r.ok);
+        dlg.close();
+        alert(`Backup restored. The data it replaced is kept on the server (${out.safety}).${failed.length ? `\n\nRecorder settings not restored on: ${failed.map((r) => `${r.name} (${r.error})`).join('; ')}` : ''}\n\nEveryone signs in again now.`);
+        location.reload();
+      } catch (err) { error.textContent = err.message; go.disabled = false; check.disabled = false; }
+    },
+  },
+    h('h2', {}, 'Restore backup'),
+    h('p', { class: 'muted small' }, 'Replaces all users, sites, cameras, settings, recorders and the activity log of this portal with the backup\'s. The current data is kept on the server first. Everyone, including you, signs in again afterwards (with the passwords from the backup).'),
+    h('label', { class: 'field' }, h('span', {}, 'Backup file (.spbak)'), file),
+    h('label', { class: 'field' }, h('span', {}, 'Backup password'), password),
+    h('div', { class: 'form-actions', style: 'justify-content:flex-start' }, check),
+    info,
+    h('div', { class: 'field' },
+      h('label', { class: 'check' }, withRecorders, h('span', {}, 'Also restore each recorder\'s own settings')),
+      h('small', {}, 'Cameras, storage settings, admin password and portal keys on each recorder, e.g. after reinstalling one. Recordings are not touched.')),
+    h('label', { class: 'field' }, h('span', {}, 'Type RESTORE to confirm'), confirmInput),
+    error,
+    h('div', { class: 'form-actions' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), go)));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+// Settings → Recorders, per row: the recorder's version, and an Update button
+// when it runs another build than the portal has and may be updated.
+const recorderRowState = new Map();
+// The machine a recorder runs on (from its /api/info, read with the version).
+const recorderSystemEls = new Map();
+function recorderSystemCell(r) {
+  const td = h('td', { class: 'rec-version rec-system' }, h('span', { class: 'muted' }, '…'));
+  recorderSystemEls.set(r.id, td);
+  return td;
+}
+function showRecorderSystem(r, info) {
+  const td = recorderSystemEls.get(r.id);
+  if (!td) return;
+  const s = info && info.system;
+  if (!s) { td.replaceChildren(h('span', { class: 'muted', title: 'Update the recorder to see its system' }, '-')); return; }
+  td.replaceChildren(
+    h('div', {}, s.os || '?'),
+    s.model ? h('small', { class: 'muted block' }, s.model) : '',
+    s.arch ? h('small', { class: 'muted block' }, s.arch) : '');
+  td.title = `Python ${s.python}${s.kernel ? ` · kernel ${s.kernel}` : ''}`;
+}
+function recorderVersionCell(r, sw) {
+  const cell = h('td', { class: 'rec-version' }, h('span', { class: 'muted' }, 'Checking…'));
+  const st = { cell, info: null, btn: null };
+  recorderRowState.set(r.id, st);
+  api('GET', `/api/recorders/${r.id}/info`).then((info) => {
+    st.info = info;
+    showRecorderSystem(r, info);
+    const up = info.update || {};
+    const failed = ['failed', 'rolled_back'].includes(up.state) && up.build !== info.build;
+    const same = sw.build && info.build === sw.build;
+    const problem = !same && sw.build ? updateProblem(info) : '';
+    cell.replaceChildren(
+      h('div', {}, info.build ? `${info.version} (${info.build})` : info.version || '?'),
+      same ? h('span', { class: 'chip ok' }, 'up to date') : sw.build ? h('span', { class: 'chip warn' }, 'update available') : '',
+      failed ? h('small', { class: 'muted block' }, `Last update failed: ${up.error || 'unknown error'}`) : '',
+      problem ? h('small', { class: 'muted block' }, problem) : '');
+    if (st.btn) st.btn.hidden = !(sw.build && !same && !problem);
+  }).catch((e) => {
+    cell.replaceChildren(h('span', { class: 'chip err' }, 'offline'), h('small', { class: 'muted block' }, e.message));
+    const sysTd = recorderSystemEls.get(r.id);
+    if (sysTd) sysTd.replaceChildren(h('span', { class: 'muted' }, '-'));
+  });
+  return cell;
+}
+function recorderUpdateButton(r, sw) {
+  const btn = h('button', { class: 'btn small primary', type: 'button', hidden: true }, 'Update');
+  const st = recorderRowState.get(r.id);
+  if (st) st.btn = btn;
+  btn.onclick = () => confirmDialog('Update recorder', `Install recorder version ${sw.version} (build ${sw.build}) on "${r.name}"? The recorder checks the new version, then restarts: recording pauses for about 10 seconds. If the new version does not start properly, the recorder goes back to the current one by itself.`, 'Update', async () => {
+    const res = await api('POST', `/api/recorders/${r.id}/update`);
+    if (!res.restarting) {
+      const n = await revokeOldKeys(r);
+      toast(`${r.name} is already up to date.${n ? ` ${n} old access key(s) revoked.` : ''}`, 'ok');
+      loadRecorderSection();
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Updating…';
+    (async () => {
+      const result = await waitForRecorderBuild(r.id, sw.build, () => recorderSection.isConnected);
+      if (result === 'cancelled') return;
+      if (result === 'ok') {
+        toast(`${r.name} now runs version ${sw.version} (build ${sw.build}).`, 'ok');
+        const n = await revokeOldKeys(r);
+        if (n) toast(`${r.name}: ${n} old access key(s) revoked.`, 'ok');
+      }
+      else toast(result === 'rolled_back'
+        ? `${r.name}: the new version did not start properly, so the recorder went back to the previous version.`
+        : `${r.name} did not come back with the new version within 3 minutes. Check the recorder.`, 'err');
+      loadRecorderSection();
+    })().catch((e) => toast(e.message, 'err'));
+  });
+  return btn;
+}
+
+// Settings → Recorders, per row: the maximum number of files per camera
+// (5-minute files) and deleting recordings. Both need a recorder key with
+// "Allow managing recordings".
+const NOT_MANAGE_HINT = 'The access key of this recorder may not manage recordings. On the recorder, open Portal access and tick "Can manage recordings" for this key.';
+const limitHint = (n) => (n ? `Keeps about ${n >= 288 ? `${(n / 288).toFixed(n % 288 ? 1 : 0)} day(s)` : `${(n / 12).toFixed(1)} hour(s)`} per camera.` : 'No limit: only the free-space rule deletes old recordings.');
+function recorderLimitCell(r) {
+  const cell = h('td', { class: 'rec-version' }, h('span', { class: 'muted' }, '…'));
+  api('GET', `/api/recorders/${r.id}/status`).then((st) => {
+    const n = st.max_files_per_camera || 0;
+    const info = (recorderRowState.get(r.id) || {}).info;
+    const change = h('button', { class: 'btn small', type: 'button' }, 'Change');
+    cell.replaceChildren(h('div', {}, n ? String(n) : 'No limit'), h('small', { class: 'muted block' }, n ? limitHint(n) : ''), change);
+    change.onclick = () => {
+      const can = info ? (info.can_manage || info.can_delete) : true;
+      if (!can) return toast(NOT_MANAGE_HINT, 'err');
+      const inputs = formDialog(`Maximum files per camera: ${r.name}`, [
+        { name: 'n', label: 'Maximum files per camera', type: 'number', hint: 'Each file is 5 minutes: 288 files is about one day. 0 = no limit (only the free-space rule deletes old recordings). Older files above the limit are deleted.' },
+      ], { n }, async (v) => {
+        const m = Number(v.n);
+        if (!Number.isInteger(m) || m < 0) throw new Error('Enter a whole number, 0 for no limit.');
+        await api('PUT', `/api/recorders/${r.id}/limits`, { maxFilesPerCamera: m });
+        toast(m ? `${r.name}: at most ${m} files per camera.` : `${r.name}: no file limit per camera.`, 'ok');
+        loadRecorderSection();
+      });
+      const hint = h('small', { class: 'muted' }, limitHint(n));
+      inputs.n.min = 0; inputs.n.step = 1;
+      inputs.n.closest('label').append(hint);
+      inputs.n.addEventListener('input', () => { hint.textContent = limitHint(Number(inputs.n.value) || 0); });
+    };
+  }).catch(() => cell.replaceChildren(h('span', { class: 'muted' }, '-')));
+  return cell;
+}
+// Settings → Recorders → Cameras: a recorder records the cameras of its
+// portal site (Cameras page: name and RTSP main stream). This shows them
+// next to what the recorder has, with Sync now. Cameras added on the
+// recorder itself are listed separately and can be removed.
+const NOT_CAMERAS_HINT = 'The access key of this recorder may not manage cameras. On the recorder, open Portal access and tick "Can manage cameras" for this key.';
+const ago = (t) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+async function recorderCamerasDialog(r) {
+  const body = h('div', {}, h('div', { class: 'muted' }, 'Loading…'));
+  const syncBtn = h('button', { class: 'btn primary', type: 'button' }, 'Sync now');
+  const dlg = h('dialog', { class: 'wide' }, h('form', { onsubmit: (e) => e.preventDefault() },
+    h('h2', {}, `Cameras at ${r.name}`),
+    h('div', { class: 'muted small' }, 'The recorder records the cameras of its site on the Cameras page (name and main-stream RTSP address). Add, edit or remove cameras there: the recorder follows within seconds. Untick "Record on the site\'s recorder" on a camera to leave it out.'),
+    body,
+    h('div', { class: 'form-actions' }, h('a', { class: 'btn', href: '#/cameras', onclick: () => { if (r.groupId) prefs.set('group', r.groupId); dlg.close(); } }, 'Open Cameras page'),
+      h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close'), syncBtn)));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  const stateChip = (st, fallback) => {
+    const s = (st && st.state) || fallback;
+    const cls = { recording: 'ok', connecting: 'warn', starting: 'warn', error: 'err', disabled: 'dim', stopped: 'dim' }[s] || 'dim';
+    return h('span', { class: `chip ${cls}`, title: (st && st.message) || '' }, s);
+  };
+  const show = (v) => {
+    const sync = v.sync;
+    const syncLine = sync
+      ? (sync.error ? h('div', { class: 'form-error' }, `Last sync ${ago(sync.at)} failed: ${sync.error}`)
+        : h('div', { class: 'muted small' }, `Last sync ${ago(sync.at)}: ${[sync.added && `${sync.added} added`, sync.updated && `${sync.updated} updated`, sync.removed && `${sync.removed} removed`].filter(Boolean).join(', ') || 'up to date'}.`))
+      : '';
+    body.replaceChildren(
+      v.error ? h('div', { class: 'form-error' }, /may not manage cameras/.test(v.error) ? NOT_CAMERAS_HINT : v.error) : '',
+      syncLine,
+      h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
+        h('thead', {}, h('tr', {}, ['Camera (portal)', 'On the recorder'].map((t) => h('th', {}, t)))),
+        h('tbody', {}, v.portal.length ? v.portal.map((c) => h('tr', {},
+          h('td', {}, c.name, !c.enabled ? h('span', { class: 'muted' }, ' (disabled)') : ''),
+          h('td', {}, !c.record ? h('span', { class: 'muted' }, 'not recorded (ticked off on the Cameras page)')
+            : c.recorder ? stateChip(c.recorder.status, c.recorder.enabled ? 'starting' : 'disabled')
+              : h('span', { class: 'chip warn' }, 'not on the recorder yet'))))
+          : h('tr', {}, h('td', { colspan: 2, class: 'muted' }, v.site ? `Site ${v.site} has no cameras yet: add them on the Cameras page.` : 'This recorder has no site: choose its site (Edit).'))))),
+      v.others.length ? h('div', {},
+        h('div', { style: 'margin:14px 0 6px; font-weight:600; font-size:13px' }, 'Added on the recorder itself (not from the portal)'),
+        h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
+          h('tbody', {}, v.others.map((c) => h('tr', {},
+            h('td', {}, c.name), h('td', {}, stateChip(c.status, c.enabled ? 'starting' : 'disabled')),
+            h('td', { class: 'actions' }, h('button', { class: 'btn small danger', type: 'button', onclick: () => removeOther(c) }, 'Remove')))))))) : '');
+  };
+  const load = async () => { try { show(await api('GET', `/api/recorders/${r.id}/camera-sync`)); } catch (e) { body.replaceChildren(h('div', { class: 'form-error' }, e.message)); } };
+  const removeOther = (cam) => {
+    const inputs = formDialog(`Remove ${cam.name} from ${r.name}`, [
+      { name: 'wipe', label: 'Also delete its recordings now', type: 'checkbox' },
+    ], {}, async (v) => {
+      await api('DELETE', `/api/recorders/${r.id}/cameras/${cam.id}?name=${encodeURIComponent(cam.name)}${v.wipe ? '&deleteRecordings=1' : ''}`);
+      toast(`${cam.name} removed from ${r.name}.`, 'ok');
+      await load();
+    }, 'Remove');
+    const form = inputs.wipe.closest('form');
+    form.querySelector('h2').after(h('div', { class: 'muted' }, 'The recorder stops recording this camera. Without the tick its recordings stay and can still be played.'));
+    form.querySelector('button[type=submit]').className = 'btn danger';
+  };
+  syncBtn.onclick = async () => {
+    syncBtn.disabled = true;
+    try {
+      const v = await api('POST', `/api/recorders/${r.id}/camera-sync`);
+      show(v);
+      if (v.sync && !v.sync.error) toast(`${r.name}: cameras in sync.`, 'ok');
+    } catch (e) { toast(e.message, 'err'); } finally { syncBtn.disabled = false; }
+  };
+  await load();
+}
+
+// Uninstall: the recorder removes itself from its machine (any platform)
+// with its recordings, settings and accounts, then the portal forgets it.
+// When the recorder cannot do it (offline, too old), the dialog offers to
+// remove it from the portal only.
+function recorderUninstallDialog(r) {
+  const confirmInput = h('input', { type: 'text', autocomplete: 'off', spellcheck: false, required: true });
+  const error = h('div', { class: 'form-error', role: 'alert' });
+  const go = h('button', { class: 'btn danger', type: 'submit' }, 'Uninstall');
+  const forget = h('button', { class: 'btn', type: 'button', hidden: true }, 'Remove from portal only');
+  const close = () => dlg.close();
+  const dlg = h('dialog', {}, h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      error.textContent = '';
+      if (confirmInput.value.trim() !== r.url) { error.textContent = 'The address does not match'; return; }
+      go.disabled = true;
+      try {
+        await api('POST', `/api/recorders/${r.id}/uninstall`, { deleteData: true });
+        close();
+        toast(`${r.name}: uninstalling. Its recordings, settings and accounts are deleted, and it is removed from the portal.`, 'ok');
+        await loadRecorderSection();
+      } catch (err) {
+        error.textContent = `${err.message} You can remove it from the portal only: nothing is deleted on the machine.`;
+        forget.hidden = false;
+      } finally { go.disabled = false; }
+    },
+  },
+    h('h2', {}, `Uninstall ${r.name}`),
+    h('p', { class: 'muted small' }, 'Removes Gundil Recorder from its machine (Linux, Raspberry Pi, Orange Pi, OpenWrt or Windows) and deletes its recordings, settings and accounts there. Recording stops, and the recorder is removed from this portal. This cannot be undone. To use the machine again, install it again (Install recorder or the Windows setup).'),
+    h('label', { class: 'field' }, h('span', {}, `Type the address to confirm: ${r.url}`), confirmInput),
+    error,
+    h('div', { class: 'form-actions' },
+      forget,
+      h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'),
+      go)));
+  forget.onclick = async () => {
+    try {
+      await api('DELETE', `/api/recorders/${r.id}`);
+      close();
+      toast(`${r.name} removed from the portal. Nothing was changed on the machine.`, 'ok');
+      await loadRecorderSection();
+    } catch (err) { error.textContent = err.message; }
+  };
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  confirmInput.focus();
+}
+
+function recorderDeleteButton(r) {
+  const btn = h('button', { class: 'btn small danger', type: 'button' }, 'Delete recordings');
+  btn.onclick = async () => {
+    let info;
+    try { info = await api('GET', `/api/recorders/${r.id}/info`); } catch (e) { return toast(e.message, 'err'); }
+    if (!(info.can_manage || info.can_delete)) return toast(NOT_MANAGE_HINT, 'err');
+    if (!info.cameras.length) return toast(`${r.name} has no recordings.`, 'ok');
+    const inputs = formDialog(`Delete recordings at ${r.name}`, [
+      { name: 'camera', label: 'Delete', type: 'select', options: [{ value: '', label: 'All recordings of all cameras' }, ...info.cameras.map((c) => ({ value: c.folder || c.id, label: `All recordings of ${c.name}` }))] },
+      { name: 'confirm', label: 'Type DELETE to confirm', required: true },
+    ], { camera: '' }, async (v) => {
+      if (v.confirm.trim() !== 'DELETE') throw new Error('Type DELETE to confirm');
+      const res = await api('DELETE', `/api/recorders/${r.id}/recordings${v.camera ? `?camera=${encodeURIComponent(v.camera)}` : ''}`);
+      toast(`Deleted ${res.deleted} recording(s) (${fmtBytes(res.bytes)}) at ${r.name}.`, 'ok');
+    }, 'Delete');
+    const form = inputs.camera.closest('form');
+    form.querySelector('h2').after(h('div', { class: 'muted' }, 'The recordings are deleted on the recorder at the site. This cannot be undone. Files being recorded right now are kept, and recording continues.'));
+    form.querySelector('button[type=submit]').className = 'btn danger';
+  };
+  return btn;
+}
+
+// Settings → Recorders: install Gundil Recorder at new sites, and update
+// the program on all recorders.
+const recorderSection = h('section', { class: 'card settings-section' });
+async function loadRecorderSection() {
+  const sec = recorderSection;
+  const list = h('div', { class: 'muted' }, 'Loading…');
+  const swLine = h('small', { class: 'muted' });
+  const installBtn = h('button', { class: 'btn primary', type: 'button' }, 'Install recorder');
+  const winDownload = h('button', { class: 'btn', type: 'button' }, 'Download Windows installer');
+  const winAdd = h('button', { class: 'btn primary', type: 'button' }, 'Add Windows recorder');
+  const updateBtn = h('button', { class: 'btn', type: 'button' }, 'Update all recorders');
+  const allPwBtn = h('button', { class: 'btn', type: 'button' }, 'Change all admin passwords');
+  sec.replaceChildren(
+    h('h2', {}, 'Recorders'),
+    h('p', { class: 'muted small' }, 'Gundil Recorder records the cameras of each site, taken from the Cameras page. Recordings are played on the Recordings page.'),
+    h('div', { class: 'install-grid' },
+      h('div', { class: 'install-box' },
+        h('h3', {}, 'Linux, Raspberry Pi, Orange Pi, OpenWrt'),
+        h('p', { class: 'muted small' }, 'Machines with SSH. The portal signs in and installs the recorder; the SSH password is used once and not saved. Installing again on the same machine updates it, keeps its data and replaces its access key.'),
+        h('div', { class: 'settings-actions' }, installBtn)),
+      h('div', { class: 'install-box' },
+        h('h3', {}, 'Windows'),
+        h('ol', { class: 'muted small' },
+          h('li', {}, 'Download the installer and run it on the Windows PC (it asks for administrator rights). It ends by showing the PC\'s address.'),
+          h('li', {}, 'Within 24 hours, add the PC here with that address. The portal checks that the recorder runs and pairs with it.')),
+        h('div', { class: 'settings-actions' }, winDownload, winAdd))),
+    // Just above the list, on the right: Update all recorders.
+    h('div', { class: 'section-head' }, swLine, h('div', { class: 'settings-actions' }, updateBtn, allPwBtn)),
+    list);
+  let recs = []; let groups = [];
+  try {
+    [recs, groups] = await Promise.all([api('GET', '/api/recorders'), api('GET', '/api/groups')]);
+  } catch (e) { list.textContent = e.message; return; }
+  const sw = await api('GET', '/api/recorder-software').catch((e) => ({ error: e.message }));
+  swLine.textContent = sw.error || `Recorder program included with this portal: version ${sw.version} (build ${sw.build}).`;
+  const site = (id) => (groups.find((g) => g.id === id) || {}).name
+    || h('span', { class: 'chip warn', title: 'Visible to admins only until it gets a site' }, 'no site: choose one (Edit)');
+  list.replaceChildren(recs.length
+    ? h('div', { class: 'table-wrap rec-scroll' }, h('table', { class: 'data-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Site'), h('th', {}, 'Address'), h('th', {}, 'System'), h('th', {}, 'Version'), h('th', {}, 'Max files per camera'), h('th', {}))),
+      h('tbody', {}, recs.map((r) => h('tr', {}, h('td', {}, site(r.groupId)),
+        h('td', { class: 'url', title: r.url ? 'Open the recorder\'s web page, signed in, in a new tab' : '' }, r.url ? h('a', { class: 'rec-link', href: `${r.url}/`, onclick: (e) => { e.preventDefault(); openRecorder(r); } }, `${r.url} ↗`) : ''),
+        recorderSystemCell(r),
+        recorderVersionCell(r, sw),
+        recorderLimitCell(r),
+        // Two lines: everyday actions, then the destructive ones.
+        h('td', { class: 'actions rec-actions' },
+          h('div', {},
+            recorderUpdateButton(r, sw),
+            h('button', { class: 'btn small', type: 'button', onclick: () => recorderCamerasDialog(r) }, 'Cameras'),
+            h('button', { class: 'btn small', type: 'button', onclick: () => recorderDialog(r, groups, loadRecorderSection) }, 'Edit'),
+            h('button', { class: 'btn small', type: 'button', onclick: () => recorderAdminPassword(r) }, 'Change admin password')),
+          h('div', {},
+            recorderDeleteButton(r),
+            h('button', { class: 'btn small danger', type: 'button', onclick: () => recorderUninstallDialog(r) }, 'Uninstall'))))))))
+    : h('span', { class: 'muted' }, 'No recorders yet.'));
+  const needSite = () => { if (groups.length) return false; toast('Create a site first (Sites page): every recorder belongs to a site.', 'err'); return true; };
+  installBtn.onclick = () => needSite() || installRecorderDialog(groups, (added) => { if (added) prefs.set('recorder', added.id); loadRecorderSection(); });
+  winAdd.onclick = () => needSite() || addWindowsRecorderDialog(groups, (added) => { if (added) prefs.set('recorder', added.id); loadRecorderSection(); });
+  winDownload.onclick = () => downloadWindowsSetup(winDownload);
+  updateBtn.disabled = !recs.length;
+  allPwBtn.disabled = !recs.length;
+  allPwBtn.onclick = () => allAdminPasswordsDialog(recs);
+  updateBtn.onclick = () => updateAllDialog(recs, () => loadRecorderSection()).catch((e) => toast(e.message, 'err'));
+}
+
+// ---------- boot ----------
+async function boot() {
+  try {
+    const me = await fetch('/api/me').then((r) => (r.ok ? r.json() : null));
+    if (me) Object.assign(state, { user: me.user, settings: me.settings, layouts: me.layouts, maxCams: me.maxCamerasPerGroup });
+  } catch { /* offline: fall through to login */ }
+  render();
+}
+window.addEventListener('hashchange', render);
+boot();

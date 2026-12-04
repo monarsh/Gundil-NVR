@@ -1,0 +1,32 @@
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:1.15.3
+    restart: unless-stopped
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+    environment:
+      MTX_APIADDRESS: ":9997"      # reachable only on the compose network
+      MTX_WEBRTCADDRESS: ":8889"   # reachable only on the compose network
+      MTX_WEBRTCADDITIONALHOSTS: "${PUBLIC_HOST:?Set PUBLIC_HOST in .env to the IP or DNS name browsers use to reach this server}"
+    ports:
+      - "8189:8189/udp"            # WebRTC media
+      - "8189:8189/tcp"            # WebRTC media, TCP fallback
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on: [mediamtx]
+    environment:
+      MTX_API: http://mediamtx:9997
+      MTX_WHEP: http://mediamtx:8889
+      ADMIN_USER: "${ADMIN_USER:-admin}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-0}"
+      TRUST_PROXY: "${TRUST_PROXY:-0}"
+    volumes:
+      - data:/data
+    ports:
+      - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-3000}:3000"   # localhost only: put nginx/HTTPS in front
+
+volumes:
+  data:

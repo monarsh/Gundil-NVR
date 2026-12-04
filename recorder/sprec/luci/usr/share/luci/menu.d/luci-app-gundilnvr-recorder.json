@@ -1,0 +1,38 @@
+{
+	"admin/services/gundilnvr-recorder": {
+		"title": "Gundil Recorder",
+		"order": 60,
+		"action": {
+			"type": "alias",
+			"path": "admin/services/gundilnvr-recorder/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-gundilnvr-recorder" ]
+		}
+	},
+	"admin/services/gundilnvr-recorder/overview": {
+		"title": "Overview",
+		"order": 10,
+		"action": { "type": "view", "path": "gundilnvr-recorder/overview" }
+	},
+	"admin/services/gundilnvr-recorder/cameras": {
+		"title": "Cameras",
+		"order": 20,
+		"action": { "type": "view", "path": "gundilnvr-recorder/cameras" }
+	},
+	"admin/services/gundilnvr-recorder/storage": {
+		"title": "Storage",
+		"order": 30,
+		"action": { "type": "view", "path": "gundilnvr-recorder/storage" }
+	},
+	"admin/services/gundilnvr-recorder/access": {
+		"title": "Accounts & portal access",
+		"order": 40,
+		"action": { "type": "view", "path": "gundilnvr-recorder/access" }
+	},
+	"admin/services/gundilnvr-recorder/service": {
+		"title": "Service",
+		"order": 50,
+		"action": { "type": "view", "path": "gundilnvr-recorder/service" }
+	}
+}

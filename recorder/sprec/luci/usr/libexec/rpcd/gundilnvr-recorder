@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""rpcd plugin: lets LuCI (signed in as root) manage Gundil Recorder.
+
+rpcd runs this as root. It calls the recorder's HTTP API on this router with
+the recorder's local token (a root-only file), so LuCI's own sign-in is the
+gate. Methods are exposed as ubus object "gundilnvr-recorder"; the ACL in
+/usr/share/rpcd/acl.d decides which LuCI users may call which.
+"""
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+METHODS = {
+    "status": {},
+    "cameras": {},
+    "camera_add": {"name": "str", "url": "str", "transport": "str", "enabled": True},
+    "camera_update": {"id": "str", "name": "str", "url": "str", "transport": "str", "enabled": True},
+    "camera_delete": {"id": "str", "delete_recordings": False},
+    "settings": {},
+    "settings_set": {"site_name": "str", "recordings_dir": "str", "move_recordings": False, "min_free_percent": 10, "max_files_per_camera": 0, "idle_minutes": 30},
+    "cleanup": {},
+    "mounts": {},
+    "keys": {},
+    "key_add": {"name": "str", "allow_delete": False, "allow_update": False, "allow_cameras": False, "allow_signin": False},
+    "key_set": {"id": "str", "allow_delete": False, "allow_update": False, "allow_cameras": False, "allow_signin": False},
+    "key_delete": {"id": "str"},
+    "users": {},
+    "user_password": {"username": "str", "password": "str"},
+}
+
+
+def uci(option, default):
+    try:
+        out = subprocess.run(["uci", "-q", "get", "gundilnvr-recorder.main." + option],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+        return out or default
+    except (OSError, subprocess.SubprocessError):
+        return default
+
+
+def api(method, path, body=None):
+    data_dir = os.environ.get("SPREC_DATA") or uci("data_dir", "/etc/gundilnvr-recorder")
+    port = os.environ.get("SPREC_PORT") or uci("port", "8090")
+    scheme = "https" if uci("tls_cert", "") else "http"
+    try:
+        with open(os.path.join(data_dir, "local.token")) as fh:
+            token = fh.read().strip()
+    except OSError:
+        return {"error": "The recorder service is not running (no local token yet). Start it on the Overview tab."}
+    req = urllib.request.Request("%s://127.0.0.1:%s%s" % (scheme, port, path), method=method,
+                                 data=json.dumps(body).encode() if body is not None else None)
+    req.add_header("Authorization", "Bearer " + token)
+    req.add_header("Content-Type", "application/json")
+    ctx = None
+    if scheme == "https":
+        import ssl
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE   # our own certificate, on localhost
+    try:
+        with urllib.request.urlopen(req, timeout=20, context=ctx) as res:
+            out = json.loads(res.read().decode() or "null")
+    except urllib.error.HTTPError as e:
+        try:
+            return {"error": json.loads(e.read().decode()).get("error") or str(e)}
+        except ValueError:
+            return {"error": str(e)}
+    except urllib.error.URLError as e:
+        return {"error": "The recorder service is not reachable (%s). Is it running?" % e.reason}
+    # ubus replies must be objects.
+    return out if isinstance(out, dict) else {"items": out}
+
+
+def mounts():
+    """Mounted disks a recordings folder could go on (not the router's flash)."""
+    out = []
+    try:
+        with open("/proc/mounts") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        dev, mnt, fstype = parts[0], parts[1].replace("\\040", " "), parts[2]
+        options = parts[3].split(",") if len(parts) > 3 else []
+        if not dev.startswith("/dev/") or not (mnt.startswith("/mnt/") or mnt.startswith("/media/")):
+            continue
+        if "ro" in options or fstype in ("squashfs", "iso9660"):
+            continue
+        try:
+            st = os.statvfs(mnt)
+        except OSError:
+            continue
+        out.append({"device": dev, "mount": mnt, "fstype": fstype,
+                    "total": st.f_blocks * st.f_frsize, "free": st.f_bavail * st.f_frsize})
+    return {"items": out}
+
+
+def call(method, args):
+    a = args or {}
+    q = lambda s: urllib.request.quote(str(s), safe="")
+    if method == "status":
+        return api("GET", "/api/status")
+    if method == "cameras":
+        return api("GET", "/api/cameras")
+    if method == "camera_add":
+        return api("POST", "/api/cameras", {k: a[k] for k in ("name", "url", "transport", "enabled") if k in a})
+    if method == "camera_update":
+        return api("PUT", "/api/cameras/" + q(a.get("id", "")),
+                   {k: a[k] for k in ("name", "url", "transport", "enabled") if k in a})
+    if method == "camera_delete":
+        return api("DELETE", "/api/cameras/%s%s" % (q(a.get("id", "")), "?delete_recordings=1" if a.get("delete_recordings") else ""))
+    if method == "settings":
+        return api("GET", "/api/settings")
+    if method == "settings_set":
+        folder = str(a.get("recordings_dir") or "").strip()
+        if folder.startswith("/") and not os.path.isdir(folder):
+            try:
+                os.makedirs(folder, 0o750)   # e.g. /mnt/sda1/recordings
+            except OSError as e:
+                return {"error": "Cannot create %s: %s" % (folder, e.strerror)}
+        return api("PUT", "/api/settings", {k: a[k] for k in ("site_name", "recordings_dir", "move_recordings", "min_free_percent", "max_files_per_camera", "idle_minutes") if k in a})
+    if method == "cleanup":
+        return api("POST", "/api/storage/cleanup", {})
+    if method == "mounts":
+        return mounts()
+    if method == "keys":
+        return api("GET", "/api/keys")
+    if method == "key_add":
+        return api("POST", "/api/keys", {"name": a.get("name", ""), "allow_delete": a.get("allow_delete") is True,
+                                         "allow_update": a.get("allow_update") is True,
+                                         "allow_cameras": a.get("allow_cameras") is True,
+                                         "allow_signin": a.get("allow_signin") is True})
+    if method == "key_set":
+        return api("PUT", "/api/keys/" + q(a.get("id", "")),
+                   {k: a[k] is True for k in ("allow_delete", "allow_update", "allow_cameras", "allow_signin") if k in a})
+    if method == "key_delete":
+        return api("DELETE", "/api/keys/" + q(a.get("id", "")))
+    if method == "users":
+        return api("GET", "/api/users")
+    if method == "user_password":
+        return api("PUT", "/api/users/%s/password" % q(a.get("username", "")), {"password": a.get("password", "")})
+    return {"error": "unknown method"}
+
+
+def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "list":
+        print(json.dumps(METHODS))
+        return 0
+    if len(sys.argv) >= 3 and sys.argv[1] == "call":
+        raw = sys.stdin.read()
+        try:
+            args = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            args = {}
+        print(json.dumps(call(sys.argv[2], args)))
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

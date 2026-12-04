@@ -1,0 +1,7 @@
+[Unit]
+Description=Gundil Recorder: uninstall (started by gundilnvr-recorder-uninstall.path)
+
+[Service]
+Type=oneshot
+# Only the root-owned copy in /opt runs, never one from the data folder.
+ExecStart=/bin/sh /opt/gundilnvr-recorder/sprec/uninstallers/linux.sh --from-request
