@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Launcher: finds the sprec package next to this script (bin/../sprec).
+
+For `serve`, a newer version installed by a portal update in <data>/app is
+used instead (see sprec/update.py). Its first start turns the marker
+".pending" into ".trying"; finding ".trying" means the version stopped before
+it confirmed itself, so the previous one is put back.
+"""
+import json
+import os
+import shutil
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+INSTALLED = os.path.dirname(HERE)
+
+
+def data_dir(argv):
+    for i, a in enumerate(argv):
+        if a == "--data" and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith("--data="):
+            return a[7:]
+    if os.environ.get("SPREC_DATA"):
+        return os.environ["SPREC_DATA"]
+    if os.path.exists("/etc/openwrt_release"):
+        return "/etc/gundilnvr-recorder"
+    if os.name == "nt":
+        return os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Gundil Recorder")
+    return "/var/lib/gundilnvr-recorder"
+
+
+def trusted(path):
+    """Only code the service account itself owns, writable by nobody else."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if os.path.islink(path) or not os.path.isdir(path):
+        return False
+    if os.name == "nt":
+        return True   # the data folder is limited to SYSTEM and Administrators
+    return st.st_uid == os.geteuid() and not (st.st_mode & 0o022)
+
+
+def note(data, **state):
+    state["time"] = int(time.time())
+    try:
+        with open(os.path.join(data, "update-state.json"), "w") as fh:
+            json.dump(state, fh)
+    except OSError:
+        pass
+
+
+def pick_overlay(data):
+    app = os.path.join(data, "app")
+    if not trusted(app) or not os.path.isfile(os.path.join(app, "sprec", "__init__.py")):
+        return None
+    if os.path.exists(os.path.join(app, ".trying")):
+        # Last start of this version did not confirm it: go back.
+        failed = os.path.join(data, "app.failed")
+        prev = os.path.join(data, "app.prev")
+        try:
+            with open(os.path.join(data, "update-state.json")) as fh:
+                old = json.load(fh)
+        except (OSError, ValueError):
+            old = {}
+        try:
+            shutil.rmtree(failed, ignore_errors=True)
+            os.rename(app, failed)
+            if trusted(prev):
+                os.rename(prev, app)
+        except OSError as e:
+            print("gundilnvr-recorder: could not undo the failed update: %s" % e, file=sys.stderr)
+            return None
+        print("gundilnvr-recorder: the updated version %s did not start properly; went back to the previous version"
+              % (old.get("version") or "?"), file=sys.stderr, flush=True)
+        note(data, state="rolled_back", version=old.get("version"), build=old.get("build"),
+             error="The new version did not start properly, so the recorder went back to the previous version.")
+        if not trusted(app) or not os.path.isfile(os.path.join(app, "sprec", "__init__.py")):
+            return None
+    elif os.path.exists(os.path.join(app, ".pending")):
+        try:
+            os.rename(os.path.join(app, ".pending"), os.path.join(app, ".trying"))
+        except OSError as e:
+            print("gundilnvr-recorder: cannot start the updated version: %s" % e, file=sys.stderr)
+            return None
+    return app
+
+
+argv = sys.argv[1:]
+root = INSTALLED
+if "serve" in argv:
+    data = data_dir(argv)
+    root = pick_overlay(data) or INSTALLED
+    # Tells the service that portal updates will be picked up at restart.
+    os.environ["SPREC_LAUNCHER"] = "1"
+sys.path.insert(0, root)
+
+from sprec.cli import main  # noqa: E402
+
+sys.exit(main())

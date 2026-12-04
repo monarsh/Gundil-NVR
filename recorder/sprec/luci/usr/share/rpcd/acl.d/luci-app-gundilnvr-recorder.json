@@ -1,0 +1,20 @@
+{
+	"luci-app-gundilnvr-recorder": {
+		"description": "Grant access to Gundil Recorder",
+		"read": {
+			"ubus": {
+				"gundilnvr-recorder": [ "status", "cameras", "settings", "mounts", "keys", "users" ],
+				"service": [ "list" ]
+			},
+			"uci": [ "gundilnvr-recorder" ]
+		},
+		"write": {
+			"ubus": {
+				"gundilnvr-recorder": [ "camera_add", "camera_update", "camera_delete", "settings_set", "cleanup",
+					"key_add", "key_set", "key_delete", "user_password" ],
+				"luci": [ "setInitAction" ]
+			},
+			"uci": [ "gundilnvr-recorder" ]
+		}
+	}
+}

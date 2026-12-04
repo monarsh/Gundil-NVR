@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="64 64 400 384" role="img" aria-label="Gundil">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff04d"/>
+      <stop offset="0.55" stop-color="#ffe30a"/>
+      <stop offset="1" stop-color="#ffb800"/>
+    </linearGradient>
+    <radialGradient id="glass" cx="0.38" cy="0.34" r="0.75">
+      <stop offset="0" stop-color="#4a5a6e"/>
+      <stop offset="0.45" stop-color="#1d2733"/>
+      <stop offset="1" stop-color="#0b0f14"/>
+    </radialGradient>
+    <radialGradient id="rec" cx="0.35" cy="0.3" r="0.8">
+      <stop offset="0" stop-color="#ff7a6e"/>
+      <stop offset="1" stop-color="#e0201a"/>
+    </radialGradient>
+  </defs>
+  <!-- The G: an open ring with a bar that runs into the lens -->
+  <path d="M352.4 141.1 A150 150 0 1 0 406 256 L336 256" fill="none" stroke="url(#g)" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- The lens -->
+  <circle cx="256" cy="256" r="74" fill="url(#g)"/>
+  <circle cx="256" cy="256" r="58" fill="url(#glass)"/>
+  <circle cx="256" cy="256" r="22" fill="#05080b"/>
+  <circle cx="237" cy="236" r="11" fill="#ffffff" opacity="0.9"/>
+  <circle cx="276" cy="276" r="5" fill="#ffffff" opacity="0.45"/>
+  <!-- Recording -->
+  <circle cx="394" cy="190" r="25" fill="url(#rec)"/>
+</svg>

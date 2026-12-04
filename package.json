@@ -1,0 +1,9 @@
+{
+  "name": "camwall",
+  "version": "1.0.0",
+  "description": "Multi-camera RTSP to WebRTC wall with a management dashboard (no transcoding)",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node server/index.js" }
+}

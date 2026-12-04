@@ -1,0 +1,71 @@
+# Build and release Gundil Recorder for Linux, OpenWrt and Windows on a self-hosted runner.
+#
+# Start it in one of two ways:
+#   - push a tag recorder-v<version>, for example recorder-v1.0.0;
+#   - Actions -> Recorder release -> Run workflow (it then makes the tag).
+# The version must match __version__ in recorder/sprec/__init__.py.
+#
+# The runner needs the labels self-hosted, Linux and X64, and bash, git,
+# python3, tar and sha256sum. For the Windows setup it needs makensis, curl and
+# unzip, or Docker.
+name: Recorder release
+
+on:
+  push:
+    tags: ['recorder-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: recorder-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version
+        id: version
+        run: |
+          version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' recorder/sprec/__init__.py)"
+          [ -n "$version" ] || { echo "No __version__ in recorder/sprec/__init__.py"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "recorder-v$version" ]; then
+            echo "The tag ${GITHUB_REF_NAME} does not match the recorder version $version."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: scripts/build-recorder-release.sh
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: recorder-v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Gundil Recorder ${{ steps.version.outputs.version }}
+          body: |
+            Gundil Recorder ${{ steps.version.outputs.version }}
+
+            - **Linux** (x86_64, Raspberry Pi, Orange Pi): unpack
+              `gundilnvr-recorder-${{ steps.version.outputs.version }}-linux.tar.gz`, then in its folder run
+              `sudo sh linux/install.sh --recordings-dir /mnt/usb/recordings`.
+            - **OpenWrt**: copy `gundilnvr-recorder-${{ steps.version.outputs.version }}-openwrt.tar.gz` to the
+              router (`scp -O`), unpack it in `/tmp`, then in its folder run
+              `sh openwrt/install.sh --recordings-dir /mnt/sda1/recordings`.
+            - **Windows** (64-bit): run `Gundil-Recorder-Setup-${{ steps.version.outputs.version }}.exe` as
+              administrator. Python, ffmpeg and WinSW are inside.
+            - `SHA256SUMS` holds the checksums of the files.
+
+            The portal also installs and updates recorders (Settings → Recorders).
+          files: |
+            recorder-dist/release/gundilnvr-recorder-${{ steps.version.outputs.version }}-linux.tar.gz
+            recorder-dist/release/gundilnvr-recorder-${{ steps.version.outputs.version }}-openwrt.tar.gz
+            recorder-dist/release/Gundil-Recorder-Setup-${{ steps.version.outputs.version }}.exe
+            recorder-dist/release/SHA256SUMS
+          fail_on_unmatched_files: true

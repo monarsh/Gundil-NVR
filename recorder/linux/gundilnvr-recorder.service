@@ -1,0 +1,22 @@
+[Unit]
+Description=Gundil Recorder (RTSP cameras to 5-minute MP4, no re-encoding)
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sprec
+Group=sprec
+EnvironmentFile=-/etc/default/gundilnvr-recorder
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/env python3 /opt/gundilnvr-recorder/bin/gundilnvr-recorder --data /var/lib/gundilnvr-recorder serve --listen ${SPREC_LISTEN} $SPREC_EXTRA_ARGS
+Restart=always
+RestartSec=5
+# ffmpeg gets a moment to close the files it is writing.
+TimeoutStopSec=20
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,218 @@
+<img src="public/img/gundil-icon.svg" alt="Gundil" width="96">
+
+# Gundil NVR
+
+Watch many RTSP cameras in a web browser over WebRTC, with a dashboard for
+admins, operators and viewers.
+
+- **RTSP in, WebRTC out, no transcoding.** [MediaMTX](https://github.com/bluenviron/mediamtx)
+  pulls each camera over RTSP and forwards the same encoded video and audio
+  packets over WebRTC. The server never decodes or encodes, so CPU use stays
+  low and no GPU is needed.
+- **Sites (groups).** Each site holds up to 64 cameras.
+- **Live wall.** 1x1, 2x2, 3x2, 3x3, 4x3, 4x4, 5x5, 6x6 and 7x7 layouts (columns x rows) with
+  paging, auto-rotate, fullscreen, and double-click to enlarge one camera.
+- **Activity log.** Sign-ins (including failed ones), live viewing and every
+  change to sites, cameras, users and settings are recorded with the user
+  and time. Only admins can read or clear it. The newest 5000 entries are
+  kept in `data/activity.log`.
+- **Idle sign-out.** Users are signed out after 30 minutes without mouse,
+  keyboard or touch input (changeable in Settings; 0 turns it off for
+  unattended wall displays).
+- **Forced password change.** The first admin, and any account whose password
+  is still its username, must choose a new password right after signing in.
+  Until then they see only that screen and the server refuses every other
+  request. New passwords need at least 8 characters and cannot be the
+  username; existing passwords keep working. Anyone can change their own
+  password with **Change password** in the sidebar.
+- **Recordings at remote sites.** Each site runs
+  [Gundil Recorder](recorder/README.md), which records its RTSP cameras to
+  5-minute MP4 files on local storage, without re-encoding. Admins add
+  recorders in **Settings → Recorders**. Linux, Raspberry Pi, Orange Pi and
+  OpenWrt: **Install recorder**, where the portal server signs in over SSH
+  with a password that is used once and not saved, installs it and adds it.
+  Windows: **Download Windows installer**, run it on the PC, then **Add
+  Windows recorder** with the address it shows; the portal checks that the
+  recorder runs and pairs with it (pairing is open for 24 hours after the
+  setup, once). No recorder password is needed: the recorder's address in Settings →
+  Recorders opens its web page already signed in (one-time link), and its
+  admin password can be set from there too (Change admin password, or Change all admin passwords for every recorder at once). Then play or
+  download any recording from the portal. Admins always have access;
+  operators and viewers only when their **Access** includes recordings
+  (see Roles). Every recorder belongs to one site, and only users with access
+  to that site see it. Recorders have no name of their own: the portal
+  shows the site they belong to (with the address when a site has
+  several). The recorder's own site name
+  (its sign-in page) is set to its portal site, and changes when you edit
+  the recorder or rename the site. Admins can also delete a site's recordings
+  (all, or one camera's) and change its maximum number of files per camera
+  (**Settings → Recorders**, on the recorder's row),
+  if the recorder's access key has **Allow managing
+  recordings**, and install a new version of the recorder program
+  (**Settings → Recorders**: **Update** on a recorder's row, or **Update
+  all recorders** at once) if the
+  key has **Allow software updates**.
+  The recorder goes back to its previous version by itself if the new one
+  does not start. A first installation still uses `recorder/deploy.sh`.
+  Release files for Linux and Windows are on GitHub (see
+  [Release files](recorder/README.md#release-files)).
+  Every play, download, deletion and update goes in the activity log.
+- **Recorders take their cameras from the portal.** A site's recorder
+  records the cameras of that site on the Cameras page: their name and
+  main-stream RTSP address. Adding, editing, moving or removing a camera
+  updates the recorder within seconds (and the portal checks every 15
+  minutes, for recorders that were offline). Admins can untick **Record on the
+  site's recorder** on a camera to leave it out (operators do not see this
+  setting; cameras they add are recorded). **Settings → Recorders →
+  Cameras** shows what each recorder records, with **Sync now**. Needs a
+  recorder key with **Allow managing cameras** (keys made by Install
+  recorder have it). Cameras added on the recorder itself are left alone.
+- **Roles.** Admins manage users, sites, cameras and settings. Operators see
+  the dashboard, live view and sites, and manage cameras. Viewers only
+  watch; an admin chooses their **Access** (Users → Edit): **Live view**,
+  **Recordings**, or **Live view & recordings**. Every viewer also sees the
+  dashboard (camera counts and status, no video). A viewer limited to
+  recordings does not get the live view, and the server refuses them live
+  video too. Operators get one of two
+  Access choices: **dashboard, live view, sites, cameras**, or the same
+  **with recordings**. Operators and viewers
+  can be limited to chosen sites.
+
+## Deploy
+
+Deploy from your computer (Linux, macOS, or Windows with WSL or Git Bash) to
+the server over SSH, from the repository folder (`Gundil-NVR`):
+
+```bash
+scripts/deploy.sh user@server
+```
+
+It copies the repository files to `~/Gundil-NVR` on the server (not
+`.git`, `.env`, data or backups), then builds and restarts the containers
+there (`scripts/remote-deploy.sh`). The first time, it creates `.env` on the
+server, asks for `PUBLIC_HOST` (the IP or DNS name browsers use to reach the
+server) and prints the first admin password. Every deployment prints it again
+until the admin changes it (the portal keeps it in `initial-admin-password` in
+its data folder until then). Later deployments keep the
+server's `.env` and all data (users, sites, cameras, recorders, activity
+log). The server needs Docker and Docker Compose, but not git.
+
+Options: `--dir <folder on the server>`, `--public-host <name>`, `--sudo`
+(when your server user is not in the `docker` group), `--ssh-port <port>`.
+Use an SSH key so you are not asked for the password twice.
+
+To deploy by hand on the server instead, copy the files there and run
+`scripts/remote-deploy.sh` in that folder, or copy `.env.example` to `.env`,
+set `PUBLIC_HOST`, and run `docker compose up -d --build`.
+
+### Reset the portal
+
+From your computer, like a deployment:
+
+```bash
+scripts/reset-portal.sh user@server
+```
+
+Deletes every user, site, camera, recorder, setting and the activity log on
+the server, and prints the new admin account. It asks you to type `RESET`
+first (`--yes` skips that). A backup is saved on the server first, as
+`backups/camera-data-<time>.tgz` in the Gundil-NVR folder;
+`--download-backup` also copies it to `backups/` on your computer. The backup
+contains camera passwords; keep it private or delete it. Recordings on the
+site recorders are not touched. The other options (`--dir`, `--sudo`,
+`--ssh-port`) work as for deploying. On the server itself, run
+`scripts/remote-reset-portal.sh` instead.
+
+## Run without Docker
+
+Needs Node.js 20+ and the MediaMTX binary. In one terminal:
+
+```bash
+mediamtx mediamtx.yml
+```
+
+In another:
+
+```bash
+npm start
+```
+
+## Backup and restore
+
+**Settings → Backup** (admins):
+
+- **Download backup** saves everything in one file: users, sites, cameras,
+  settings, recorders with their access keys, the activity log, the
+  remembered SSH host keys, and each recorder's own settings (cameras,
+  storage, admin account, portal keys). Not the recordings, which stay on the
+  recorders. The file (`.spbak`) is encrypted (AES-256-GCM, key from the
+  password with scrypt) with a password you type; it is not stored anywhere,
+  and without it the file cannot be opened. A recorder that is offline is
+  left out, and the download says which.
+- **Restore backup** checks the file and its password and shows what is in it
+  before anything changes. The current data is first kept on the server
+  (`backups/before-restore-<time>.json` in the data folder, the last 5).
+  Ticking **Also restore each recorder's own settings** puts each recorder's
+  configuration back too (e.g. after reinstalling it). Everyone signs in
+  again afterwards, with the passwords from the backup.
+
+## Camera requirements
+
+Because nothing is transcoded, the camera must send codecs browsers can play
+over WebRTC:
+
+| | Works | Does not work |
+|---|---|---|
+| Video | H.264 (also VP8, VP9, AV1; H.265 only in browsers that support it) | — |
+| Audio | G.711 (PCMU/PCMA), Opus, G.722 | AAC: the video plays without sound |
+
+Set this in the camera's own encoder settings. H.264 B-frames should be off
+(most cameras never use them). For 3x2 and larger grids, give each camera a
+sub-stream URL: 16 full-resolution streams are heavy for the *viewer's*
+browser and network.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HTTP_BIND` | `127.0.0.1` | Docker only: address the dashboard port is published on |
+| `HTTP_PORT` | `3000` | Docker only: published dashboard port |
+| `PORT` | `3000` | Dashboard port inside the container / without Docker |
+| `DATA_DIR` | `./data` | Where `db.json` (users, sites, cameras) is stored |
+| `ADMIN_USER`, `ADMIN_PASSWORD` | `admin`, random | First-run admin account |
+| `MTX_API` | `http://127.0.0.1:9997` | MediaMTX control API |
+| `MTX_WHEP` | `http://127.0.0.1:8889` | MediaMTX WebRTC signalling |
+| `COOKIE_SECURE` | `0` | Set `1` behind HTTPS |
+| `TRUST_PROXY` | `0` | Set `1` behind a reverse proxy (uses `X-Forwarded-For`) |
+| `COMPOSE_PROJECT_NAME` | `gundil-nvr` | Docker only: names of the containers and the data volume |
+
+## Security notes
+
+- Serve the dashboard over HTTPS (reverse proxy) outside a trusted LAN, and
+  set `COOKIE_SECURE=1` and `TRUST_PROXY=1`. A minimal nginx site:
+
+  ```nginx
+  server {
+      listen 80;
+      server_name cams.example.com;
+      return 301 https://$host$request_uri;
+  }
+  server {
+      listen 443 ssl;
+      server_name cams.example.com;
+      ssl_certificate     /etc/letsencrypt/live/cams.example.com/fullchain.pem;
+      ssl_certificate_key /etc/letsencrypt/live/cams.example.com/privkey.pem;
+      location / {
+          proxy_pass http://127.0.0.1:3000;
+          proxy_http_version 1.1;
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-For $remote_addr;
+          proxy_set_header X-Forwarded-Proto $scheme;
+      }
+  }
+  ```
+- Never expose MediaMTX ports 9997 and 8889; they have no password. Only the
+  app talks to them. Browsers reach video only after the app checks their
+  session and site access.
+- RTSP URLs (with camera passwords) are stored in `data/db.json`; protect that
+  file. Only admins and operators can see or change them.

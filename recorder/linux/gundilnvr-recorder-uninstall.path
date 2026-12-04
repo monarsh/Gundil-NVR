@@ -1,0 +1,10 @@
+# Uninstall from the portal: the service (unprivileged) writes this file,
+# and the root unit gundilnvr-recorder-uninstall.service removes the recorder.
+[Unit]
+Description=Gundil Recorder: uninstall when asked by the service
+
+[Path]
+PathExists=/var/lib/gundilnvr-recorder/uninstall-request
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,37 @@
+# MediaMTX = the media gateway. It pulls RTSP from cameras and serves the SAME
+# encoded video/audio over WebRTC. Nothing is decoded or re-encoded.
+# Camera paths are added at runtime by the Gundil NVR portal through the API.
+logLevel: info
+
+# Control API and WHEP signalling: only the Gundil NVR portal talks to these.
+# Keep them on localhost / a private Docker network - never publish them.
+api: yes
+apiAddress: 127.0.0.1:9997
+webrtc: yes
+webrtcAddress: 127.0.0.1:8889
+
+# Media port: the ONLY port browsers must reach (UDP, with TCP fallback).
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+webrtcIPsFromInterfaces: yes
+# Public IP / DNS name of this server when behind NAT or in Docker
+# (set with env MTX_WEBRTCADDITIONALHOSTS).
+webrtcAdditionalHosts: []
+
+# Everything else is off.
+rtsp: no
+rtmp: no
+hls: no
+srt: no
+
+# No passwords here: access control is done by the Gundil NVR portal, and the two HTTP
+# listeners above are private. Publishing into the gateway is not allowed.
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: api
+      - action: read
+
+paths: {}
