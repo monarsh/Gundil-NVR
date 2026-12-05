@@ -182,6 +182,9 @@ scripts/deploy.sh user@server
 
 - It copies the files to `~/Gundil-NVR` over SSH and runs `scripts/remote-deploy.sh` on the server.
 - `remote-deploy.sh` prunes old Docker images.
+- It builds the images one at a time (`app`, then `detector`); together they need twice the
+  memory. It warns when RAM + swap free is under 1000 MB. A build that ends with "Killed"
+  (exit code 137) ran out of memory: add swap. The owner's server hit this on 2026-12-05.
 - It stops when the server has less than 1000 MB free. The detector image needs about 650 MB
   (about 2 GB more with `DETECTOR_GPU=1`).
 - It creates `DETECTOR_TOKEN` in `.env` once. With `DETECTOR_GPU=1` it sets `COMPOSE_FILE` to

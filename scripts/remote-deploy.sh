@@ -98,8 +98,18 @@ if [ -n "$FREE" ] && [ "$FREE" -lt 1500 ]; then
 fi
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "Building and starting the containers..."
+# Memory: pip in the detector build needs about 1 GB (RAM + swap).
+MEM_MB="$(awk '/^(MemAvailable|SwapFree):/ {s += $2} END {print int(s / 1024)}' /proc/meminfo 2>/dev/null || true)"
+if [ -n "$MEM_MB" ] && [ "$MEM_MB" -lt 1000 ]; then
+  echo "WARNING: only ${MEM_MB} MB of memory free (RAM + swap). The build can be killed (exit code 137)."
+  echo "         Add swap, for example: sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile"
+fi
 compose pull --quiet mediamtx
-compose up -d --build --remove-orphans
+# One image at a time: building them together needs twice the memory.
+for svc in app detector; do
+  compose build "$svc" || die "Building the $svc image failed. Exit code 137 or \"Killed\" means the server ran out of memory: add swap (see the warning above) and deploy again. The running containers are not changed."
+done
+compose up -d --remove-orphans
 docker image prune -f >/dev/null 2>&1 || true
 
 # 3. Wait until the dashboard answers (401 "please sign in" means it is up).
