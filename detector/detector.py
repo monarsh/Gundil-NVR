@@ -4,7 +4,7 @@ Runs next to the portal (docker compose service "detector"). It asks the
 portal which cameras to watch, reads each camera's stream from MediaMTX,
 and reports "a person is moving on camera X" back to the portal, with a
 snapshot. It knows no secrets and no rules: the portal decides what to do
-(switch a Tuya light on, log, ...).
+(switch a Tuya device on, log, ...).
 
 Per camera, a few frames per second:
   1. Motion check (frame difference, cheap). No motion: nothing else runs.

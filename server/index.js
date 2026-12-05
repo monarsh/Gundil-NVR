@@ -1063,9 +1063,9 @@ route('POST', '/api/backup/restore', 'admin', async (req, res, { user }) => {
   const safety = backup.safetyCopy(store.DATA_DIR, { portal: { db: current, activity: activity.all(), knownHosts: readText(KNOWN_HOSTS) } });
   db.users = d.users; db.groups = d.groups; db.cameras = d.cameras; db.recorders = d.recorders;
   db.settings = { ...store.DEFAULT_SETTINGS, ...(d.settings || {}) };
-  const lightsOn = db.meta.lights; // lights switched on now must still go off
+  const devicesOn = db.meta.devicesOn; // devices switched on now must still go off
   db.meta = d.meta && typeof d.meta === 'object' ? d.meta : {};
-  if (lightsOn) db.meta.lights = lightsOn; else delete db.meta.lights;
+  if (devicesOn) db.meta.devicesOn = devicesOn; else delete db.meta.devicesOn;
   Object.assign(db, store.withDefaults(d));
   tuyaClient = null; deviceCache = null;
   db.sessions = [];
@@ -1096,7 +1096,7 @@ route('DELETE', '/api/activity', 'admin', async (req, res, { user }) => {
   send(res, 200, { ok: true });
 });
 
-// ---------- person detection and smart lights (Tuya) ----------
+// ---------- person detection and smart devices (Tuya) ----------
 const tuya = require('./tuya');
 const detections = require('./detections');
 const makeAutomations = require('./automations');
@@ -1104,7 +1104,7 @@ const makeAutomations = require('./automations');
 let tuyaClient = null;
 function tuyaApi() {
   const t = db.integrations.tuya;
-  if (!t.accessId || !t.accessSecret) throw new tuya.TuyaError('Smart lights are not set up: enter the Tuya project in Settings');
+  if (!t.accessId || !t.accessSecret) throw new tuya.TuyaError('Smart devices are not set up: enter the Tuya project in Settings');
   if (!tuyaClient) tuyaClient = tuya.createClient(t);
   return tuyaClient;
 }
@@ -1143,7 +1143,7 @@ route('PUT', '/api/tuya', 'admin', async (req, res, { user }) => {
   db.integrations.tuya = { region, accessId, accessSecret, uid };
   tuyaClient = null; deviceCache = null;
   store.save();
-  logActivity(req, user, 'Changed smart light settings', `Tuya project ${accessId} (${tuya.REGIONS[region].label})`);
+  logActivity(req, user, 'Changed smart device settings', `Tuya project ${accessId} (${tuya.REGIONS[region].label})`);
   send(res, 200, tuyaPublic());
 });
 route('POST', '/api/tuya/test', 'admin', async (req, res) => {
@@ -1159,7 +1159,7 @@ route('POST', '/api/tuya/devices/:id/test', 'admin', async (req, res, { user, pa
   if (!/^[a-z0-9_]{1,40}$/.test(code)) throw new HttpError(400, 'Choose the switch to test');
   await tuyaCall(() => tuyaApi().setSwitch(params.id, code, true));
   setTimeout(() => tuyaApi().setSwitch(params.id, code, false).catch(() => {}), 5000).unref();
-  logActivity(req, user, 'Tested light', `${text(body.name, 'Name', { max: 120, required: false }) || params.id}`);
+  logActivity(req, user, 'Tested device', `${text(body.name, 'Name', { max: 120, required: false }) || params.id}`);
   send(res, 200, { ok: true });
 });
 
@@ -1171,7 +1171,7 @@ const detectorPublic = () => {
   return { online, lastSeen: s ? new Date(s.at).toISOString() : null, device: online ? s.device : '', gpuAvailable: online && !!s.gpuAvailable, gpuName: online ? s.gpuName || '' : '', gpuError: online ? s.gpuError || '' : '', cameras: online ? s.cameras || {} : {} };
 };
 route('GET', '/api/detection', 'admin', async (req, res) => {
-  send(res, 200, { ...db.detection, status: detectorPublic(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, lightsOn: automations.lightsOn().map((l) => ({ name: l.name, offAt: new Date(l.offAt).toISOString() })) });
+  send(res, 200, { ...db.detection, status: detectorPublic(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, devicesOn: automations.devicesOn().map((l) => ({ name: l.name, offAt: new Date(l.offAt).toISOString() })) });
 });
 route('PUT', '/api/detection', 'admin', async (req, res, { user }) => {
   const body = await readJson(req);
@@ -1200,16 +1200,16 @@ function automationFields(body) {
   const name = text(body.name, 'Name', { max: 60 });
   const cam = db.cameras.find((c) => c.id === body.cameraId);
   if (!cam) throw new HttpError(400, 'Choose a camera');
-  const deviceId = text(body.deviceId, 'Light', { max: 64 });
-  if (!/^[A-Za-z0-9_-]+$/.test(deviceId)) throw new HttpError(400, 'Choose a light');
+  const deviceId = text(body.deviceId, 'Device', { max: 64 });
+  if (!/^[A-Za-z0-9_-]+$/.test(deviceId)) throw new HttpError(400, 'Choose a device');
   const switchCode = String(body.switchCode || '');
-  if (!/^[a-z0-9_]{1,40}$/.test(switchCode)) throw new HttpError(400, 'Choose the light\'s switch');
+  if (!/^[a-z0-9_]{1,40}$/.test(switchCode)) throw new HttpError(400, 'Choose the device\'s switch');
   if (!HHMM.test(body.from || '') || !HHMM.test(body.to || '')) throw new HttpError(400, 'Hours must be like 19:00');
   const offAfterMin = Number(body.offAfterMin);
   if (!Number.isInteger(offAfterMin) || offAfterMin < 1 || offAfterMin > 240) throw new HttpError(400, 'Switch off after must be 1-240 minutes');
   const minConfidence = Number(body.minConfidence);
   if (!(minConfidence >= 0.3 && minConfidence <= 0.95)) throw new HttpError(400, 'Minimum confidence must be 30-95%');
-  return { name, cameraId: cam.id, deviceId, deviceName: text(body.deviceName, 'Light name', { max: 120, required: false }) || deviceId, switchCode, from: body.from, to: body.to, offAfterMin, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
+  return { name, cameraId: cam.id, deviceId, deviceName: text(body.deviceName, 'Device name', { max: 120, required: false }) || deviceId, switchCode, from: body.from, to: body.to, offAfterMin, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
 }
 const automationPublic = (a) => ({ ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)' });
 const automationText = (a) => `${a.name}: ${automationPublic(a).camera} -> ${a.deviceName}, ${a.from}-${a.to}, off after ${a.offAfterMin} min${a.enabled ? '' : ' (off)'}`;

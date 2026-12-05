@@ -36,7 +36,7 @@ function setup({ enabled = true, from = '00:00', to = '00:00', fail = false } = 
   return { db, calls, logs, eps, auto };
 }
 
-test('person switches the light on once, then off after the time', async () => {
+test('person switches the device on once, then off after the time', async () => {
   const s = setup();
   await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.8 });
   await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
@@ -45,10 +45,10 @@ test('person switches the light on once, then off after the time', async () => {
   assert.deepStrictEqual(s.eps[0].actions, ['Gate lamp switched on']);
   await s.auto.tick(); // not yet
   assert.strictEqual(s.calls.length, 1);
-  s.db.meta.lights['dev1|switch_led'].offAt = Date.now() - 1;
+  s.db.meta.devicesOn['dev1|switch_led'].offAt = Date.now() - 1;
   await s.auto.tick();
   assert.deepStrictEqual(s.calls[1], ['dev1', 'switch_led', false]);
-  assert.deepStrictEqual(s.db.meta.lights, {});
+  assert.deepStrictEqual(s.db.meta.devicesOn, {});
 });
 
 test('detection off: nothing happens', async () => {
@@ -65,7 +65,7 @@ test('low confidence: nothing happens', async () => {
   assert.strictEqual(s.calls.length, 0);
 });
 
-test('outside the hours: logged, light not switched', async () => {
+test('outside the hours: logged, device not switched', async () => {
   const now = new Date();
   const h = (n) => String((now.getHours() + n + 24) % 24).padStart(2, '0') + ':00';
   const s = setup({ from: h(2), to: h(3) }); // a window that excludes now
@@ -85,5 +85,5 @@ test('Tuya failure is logged', async () => {
   const s = setup({ fail: true });
   await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
   assert.match(s.eps[0].actions[0], /could not switch on \(offline\)/);
-  assert.ok(s.logs.some((l) => l.action === 'Light switch failed'));
+  assert.ok(s.logs.some((l) => l.action === 'Device switch failed'));
 });

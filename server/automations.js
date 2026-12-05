@@ -1,10 +1,11 @@
 'use strict';
-// Automations: a person seen on a camera switches on a Tuya light, only within
+// Automations: a person seen on a camera switches on a Tuya device (a light,
+// a plug, a fan, ...), only within
 // the automation's hours, and switches it off again after N minutes without a
 // person. The detector container only reports "person on camera X"; every
 // rule and every secret lives here.
 //
-// Lights this feature switched on are kept in db.meta.lights, keyed by
+// Devices this feature switched on are kept in db.meta.devicesOn, keyed by
 // "<deviceId>|<switch code>", with the time they go off, so a portal restart
 // still switches them off.
 const EPISODE_GAP_MS = 60 * 1000; // no person for this long ends an episode
@@ -26,10 +27,10 @@ function inHours(from, to, date = new Date()) {
 
 function create({ db, store, activity, detections, tuya }) {
   const episodes = new Map(); // cameraId -> { id, lastAt, noted:Set }
-  const busy = new Set(); // light keys with a command in flight
-  const lights = () => (db.meta.lights = db.meta.lights && typeof db.meta.lights === 'object' ? db.meta.lights : {});
+  const busy = new Set(); // device keys with a command in flight
+  const devicesOn = () => (db.meta.devicesOn = db.meta.devicesOn && typeof db.meta.devicesOn === 'object' ? db.meta.devicesOn : {});
   const log = (action, detail) => activity.add({ user: 'portal', role: '', action, detail });
-  const lightName = (a) => a.deviceName || a.deviceId;
+  const deviceName = (a) => a.deviceName || a.deviceId;
 
   async function handleEvent({ cameraId, confidence, jpeg }) {
     if (!db.detection.enabled) return { ignored: 'person detection is off' };
@@ -54,13 +55,13 @@ function create({ db, store, activity, detections, tuya }) {
       if (!inHours(a.from, a.to)) {
         if (!ep.noted.has(a.id)) {
           ep.noted.add(a.id);
-          detections.addAction(ep.id, `${lightName(a)}: not switched (outside ${a.from}-${a.to})`);
+          detections.addAction(ep.id, `${deviceName(a)}: not switched (outside ${a.from}-${a.to})`);
         }
         continue;
       }
       const key = `${a.deviceId}|${a.switchCode}`;
       const offAt = now + a.offAfterMin * 60000;
-      const st = lights()[key];
+      const st = devicesOn()[key];
       if (st) { // already on (by this feature): keep it on longer
         if (offAt > st.offAt) { st.offAt = offAt; st.offAfterMin = a.offAfterMin; store.save(); }
         continue;
@@ -69,13 +70,13 @@ function create({ db, store, activity, detections, tuya }) {
       busy.add(key);
       try {
         await tuya().setSwitch(a.deviceId, a.switchCode, true);
-        lights()[key] = { deviceId: a.deviceId, code: a.switchCode, name: lightName(a), onAt: now, offAt, offAfterMin: a.offAfterMin, fails: 0 };
+        devicesOn()[key] = { deviceId: a.deviceId, code: a.switchCode, name: deviceName(a), onAt: now, offAt, offAfterMin: a.offAfterMin, fails: 0 };
         store.save();
-        detections.addAction(ep.id, `${lightName(a)} switched on`);
-        log('Light switched on', `${lightName(a)}: person on ${cam.name}`);
+        detections.addAction(ep.id, `${deviceName(a)} switched on`);
+        log('Device switched on', `${deviceName(a)}: person on ${cam.name}`);
       } catch (e) {
-        detections.addAction(ep.id, `${lightName(a)}: could not switch on (${e.message})`);
-        log('Light switch failed', `${lightName(a)}: ${e.message}`);
+        detections.addAction(ep.id, `${deviceName(a)}: could not switch on (${e.message})`);
+        log('Device switch failed', `${deviceName(a)}: ${e.message}`);
       } finally {
         busy.delete(key);
       }
@@ -84,27 +85,27 @@ function create({ db, store, activity, detections, tuya }) {
   }
 
   async function switchOff(key, reason) {
-    const st = lights()[key];
+    const st = devicesOn()[key];
     if (!st || busy.has(key)) return;
     busy.add(key);
     try {
       await tuya().setSwitch(st.deviceId, st.code, false);
-      delete lights()[key];
+      delete devicesOn()[key];
       store.save();
-      log('Light switched off', `${st.name}: ${reason}`);
+      log('Device switched off', `${st.name}: ${reason}`);
     } catch (e) {
       st.fails = (st.fails || 0) + 1;
       store.save();
-      if (st.fails % OFF_RETRY_LOG_EVERY === 1) log('Light switch failed', `${st.name}: could not switch off (${e.message}); trying again`);
+      if (st.fails % OFF_RETRY_LOG_EVERY === 1) log('Device switch failed', `${st.name}: could not switch off (${e.message}); trying again`);
     } finally {
       busy.delete(key);
     }
   }
 
-  // Every 15 s: switch off the lights whose time is up.
+  // Every 15 s: switch off the devices whose time is up.
   async function tick() {
     const now = Date.now();
-    for (const [key, st] of Object.entries(lights())) {
+    for (const [key, st] of Object.entries(devicesOn())) {
       if (st.offAt <= now) await switchOff(key, `no person for ${st.offAfterMin} min`);
     }
   }
@@ -112,10 +113,10 @@ function create({ db, store, activity, detections, tuya }) {
   // Person detection turned off: switch off what this feature switched on.
   async function allOff(reason) {
     episodes.clear();
-    for (const key of Object.keys(lights())) await switchOff(key, reason);
+    for (const key of Object.keys(devicesOn())) await switchOff(key, reason);
   }
 
-  return { handleEvent, tick, allOff, lightsOn: () => Object.values(lights()) };
+  return { handleEvent, tick, allOff, devicesOn: () => Object.values(devicesOn()) };
 }
 
 module.exports = { create, inHours, minutes };

@@ -42,7 +42,7 @@ Two programs:
    - It runs in Docker (`docker-compose.yml`: `app` + `mediamtx` + `detector`).
    - Person detection: the `detector` container (`detector/`, Python 3.12, ONNX Runtime,
      YOLOX-Nano) watches cameras and reports people to the portal. The portal switches Tuya
-     lights. Off by default.
+     devices (lights, plugs, fans and other appliances). Off by default.
 2. **Gundil Recorder** (`recorder/`)
    - Python 3, standard library only, version 1.0.0 in `recorder/sprec/__init__.py`.
    - It runs at each site, records cameras to 5-minute MP4 files with ffmpeg (no
@@ -62,7 +62,7 @@ Two programs:
 | `server/recorders.js`, `recorder-sync.js` | Calls the recorder APIs; pushes the camera list to recorders |
 | `server/recorder-install.js`, `recorder-package.js` | Installs recorders over SSH (`recorder/deploy.sh`); builds the update tarball |
 | `server/tuya.js` | Tuya Cloud API client (token, HMAC-SHA256 signing, devices, switch commands) |
-| `server/automations.js` | Rules: person on camera → light on within the hours; off after N minutes without a person |
+| `server/automations.js` | Rules: person on camera → device on within the hours; off after N minutes without a person |
 | `server/detections.js` | Detections with snapshots, `DATA_DIR/detections.json` + `DATA_DIR/snapshots/` (newest 500) |
 | `detector/detector.py` | The detector container: reads cameras over RTSP from MediaMTX, motion check, person model, events |
 | `public/app.js`, `style.css`, `index.html` | Single-page web interface, plain JavaScript |
@@ -73,13 +73,13 @@ Two programs:
   `recorder/windows/gundil.ico`. The mark is a "G" made from a camera lens, with a red record
   dot. To change it, edit the SVG files, then render the PNG and ICO files again.
 - **Person detection.**
-  - Settings cards: **Smart lights** (field **Service**; one choice today, Tuya / Smart Life)
+  - Settings cards: **Smart devices** (field **Service**; one choice today, Tuya / Smart Life)
     and **Automations**. Admin page **Detections**.
   - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second
     (`DEFAULT_DETECTION` in `server/store.js`). A restored backup without these keys gets the
     defaults.
   - Data: `db.integrations.tuya` (Access Secret never sent to the browser; only its last 4
-    characters), `db.detection`, `db.automations`, and lights switched on in `db.meta.lights`
+    characters), `db.detection`, `db.automations`, and devices switched on in `db.meta.devicesOn`
     (so a restart still switches them off). All of it is in the backup; the snapshots are not.
   - The detector knows no rules or keys. It polls `POST /api/internal/detector/config` every
     5 s and sends `POST /api/internal/detector/events` (person + JPEG). Both need
@@ -210,13 +210,14 @@ Everything requested is done and pushed to `main`.
 - A cloud session cannot create or delete releases or tags (the GitHub proxy refuses). It can
   read releases and workflow runs.
 
-**Person detection and Tuya lights (2026-12-05):** done.
+**Person detection and Tuya devices (2026-12-05):** done. Any Tuya device with an on/off
+switch works (light, plug, fan, ...).
 - Tested in a cloud session: the detector image builds; with MediaMTX serving a video of
-  people walking, it reported people, the portal switched a light on and off through a fake
+  people walking, it reported people, the portal switched a device on and off through a fake
   Tuya server, and the Detections page showed the snapshot. Turning detection off stopped the
-  camera and switched the light off. Tuya signing matches Tuya's documented examples.
-- Not tested: a real Tuya account and light, a real camera, an NVIDIA GPU. The owner sets up
-  the Tuya project (README, section Person detection and smart lights).
+  camera and switched the device off. Tuya signing matches Tuya's documented examples.
+- Not tested: a real Tuya account and device, a real camera, an NVIDIA GPU. The owner sets up
+  the Tuya project (README, section Person detection and smart devices).
 
 **Portal deploy:** the portal on the owner's server does not run this version yet. The owner
 runs `scripts/deploy.sh user@server`.

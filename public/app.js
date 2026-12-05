@@ -1212,12 +1212,12 @@ async function settingsView(main) {
     field('Sign-in session length (hours)', f.sessionHours, 'Users must sign in again after this long, active or not.'),
     field('Sign out after inactivity (minutes)', f.idleMinutes, 'Signs users out when there is no mouse, keyboard or touch input. 0 turns it off; use 0 for unattended wall displays. Otherwise 5-1440.'),
     h('div', { class: 'form-actions' }, msg, h('button', { class: 'btn primary', type: 'submit' }, 'Save settings'))),
-    lightsSection,
+    devicesSection,
     automationSection,
     recorderSection,
     backupSection()));
   cleanup = () => clearTimeout(automationTimer);
-  loadLightsSection();
+  loadDevicesSection();
   automationSection.replaceChildren();
   loadAutomationSection();
   loadRecorderSection();
@@ -1634,12 +1634,12 @@ async function loadRecorderSection() {
   updateBtn.onclick = () => updateAllDialog(recs, () => loadRecorderSection()).catch((e) => toast(e.message, 'err'));
 }
 
-// ---------- Settings → Smart lights ----------
-// The service that switches the lights. Today: Tuya Cloud (Smart Life / Tuya Smart app).
-const lightsSection = h('section', { class: 'card settings-section' });
-async function loadLightsSection() {
-  const sec = lightsSection;
-  sec.replaceChildren(h('h2', {}, 'Smart lights'), h('span', { class: 'muted' }, 'Loading…'));
+// ---------- Settings → Smart devices ----------
+// The service that switches the devices (lights, plugs, fans, ...). Today: Tuya Cloud (Smart Life / Tuya Smart app).
+const devicesSection = h('section', { class: 'card settings-section' });
+async function loadDevicesSection() {
+  const sec = devicesSection;
+  sec.replaceChildren(h('h2', {}, 'Smart devices'), h('span', { class: 'muted' }, 'Loading…'));
   let t;
   try { t = await api('GET', '/api/tuya'); } catch (e) { sec.lastChild.textContent = e.message; return; }
   const msg = h('span', { class: 'muted', role: 'status' });
@@ -1653,7 +1653,7 @@ async function loadLightsSection() {
   const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
   const devices = h('div', {});
   const testBtn = h('button', { class: 'btn', type: 'button', disabled: !t.configured }, 'Test connection');
-  const listBtn = h('button', { class: 'btn', type: 'button', disabled: !t.configured }, 'Show lights');
+  const listBtn = h('button', { class: 'btn', type: 'button', disabled: !t.configured }, 'Show devices');
   testBtn.onclick = async () => {
     testBtn.disabled = true;
     try { const r = await api('POST', '/api/tuya/test'); toast(`Connected to Tuya: ${r.devices} device(s).`, 'ok'); } catch (e) { toast(e.message, 'err', 8000); } finally { testBtn.disabled = false; }
@@ -1680,8 +1680,8 @@ async function loadLightsSection() {
       : h('span', { class: 'muted' }, 'No devices in this Tuya project. Link the Smart Life app account to the project (see the README).'));
   }
   sec.replaceChildren(
-    h('h2', {}, 'Smart lights'),
-    h('p', { class: 'muted small' }, 'The lights that the automations switch on and off.'),
+    h('h2', {}, 'Smart devices'),
+    h('p', { class: 'muted small' }, 'Lights, plugs, fans and other electrical appliances that the automations switch on and off.'),
     h('form', {
       class: 'settings-form',
       onsubmit: async (e) => {
@@ -1689,13 +1689,13 @@ async function loadLightsSection() {
         msg.textContent = '';
         try {
           await api('PUT', '/api/tuya', { region: f.region.value, accessId: f.accessId.value, accessSecret: f.accessSecret.value, uid: f.uid.value });
-          toast('Smart light settings saved.', 'ok');
-          loadLightsSection();
+          toast('Smart device settings saved.', 'ok');
+          loadDevicesSection();
         } catch (err) { msg.textContent = err.message; }
       },
     },
     field('Service', f.service),
-    h('small', { class: 'muted' }, 'Tuya / Smart Life: lights in the Smart Life or Tuya Smart app, switched through a Tuya Cloud project (iot.tuya.com). Make a Cloud project, link your app account to it, and enter its Access ID and Access Secret here. The secret is never shown again.'),
+    h('small', { class: 'muted' }, 'Tuya / Smart Life: devices in the Smart Life or Tuya Smart app, switched through a Tuya Cloud project (iot.tuya.com). Make a Cloud project, link your app account to it, and enter its Access ID and Access Secret here. The secret is never shown again.'),
     field('Data centre', f.region, 'The data centre of the Cloud project (Overview page of the project).'),
     field('Access ID', f.accessId),
     field('Access Secret', f.accessSecret),
@@ -1731,23 +1731,23 @@ async function loadAutomationSection() {
     if (!cams.length) return toast('Add a camera first (Cameras page).', 'err');
     let devs;
     try { devs = await api('GET', '/api/tuya/devices'); } catch (e) { return toast(e.message, 'err', 8000); }
-    const lights = devs.flatMap((d) => d.switchCodes.map((code) => ({ value: `${d.id}|${code}`, label: d.switchCodes.length > 1 ? `${d.name} (${code})` : d.name, name: d.name })));
-    if (a && !lights.some((l) => l.value === `${a.deviceId}|${a.switchCode}`)) lights.unshift({ value: `${a.deviceId}|${a.switchCode}`, label: `${a.deviceName} (not found)`, name: a.deviceName });
-    if (!lights.length) return toast('No lights with an on/off switch in the Tuya project.', 'err');
-    const v = a ? { ...a, light: `${a.deviceId}|${a.switchCode}`, minConfidence: Math.round(a.minConfidence * 100) }
-      : { name: '', cameraId: cams[0].id, light: lights[0].value, from: '19:00', to: '07:00', offAfterMin: 5, minConfidence: 60, enabled: true };
+    const choices = devs.flatMap((d) => d.switchCodes.map((code) => ({ value: `${d.id}|${code}`, label: d.switchCodes.length > 1 ? `${d.name} (${code})` : d.name, name: d.name })));
+    if (a && !choices.some((l) => l.value === `${a.deviceId}|${a.switchCode}`)) choices.unshift({ value: `${a.deviceId}|${a.switchCode}`, label: `${a.deviceName} (not found)`, name: a.deviceName });
+    if (!choices.length) return toast('No devices with an on/off switch in the Tuya project.', 'err');
+    const v = a ? { ...a, device: `${a.deviceId}|${a.switchCode}`, minConfidence: Math.round(a.minConfidence * 100) }
+      : { name: '', cameraId: cams[0].id, device: choices[0].value, from: '19:00', to: '07:00', offAfterMin: 5, minConfidence: 60, enabled: true };
     formDialog(a ? 'Edit automation' : 'Add automation', [
       { name: 'name', label: 'Name', required: true, placeholder: 'Gate light at night' },
       { name: 'cameraId', label: 'When a person moves on camera', type: 'select', options: camOptions },
-      { name: 'light', label: 'Switch on light', type: 'select', options: lights },
+      { name: 'device', label: 'Switch on device', type: 'select', options: choices },
       { name: 'from', label: 'From', type: 'time', required: true, hint: `Server time (${det.timeZone}). From 19:00 to 07:00 crosses midnight. Same From and To: all day.` },
       { name: 'to', label: 'To', type: 'time', required: true },
       { name: 'offAfterMin', label: 'Switch off after (minutes without a person)', type: 'number', required: true },
       { name: 'minConfidence', label: 'Minimum confidence (%)', type: 'number', required: true, hint: '30-95. Higher: fewer false alarms, but people far away can be missed.' },
       { name: 'enabled', label: 'Enabled', type: 'checkbox' },
     ], v, async (out) => {
-      const l = lights.find((x) => x.value === out.light);
-      const [deviceId, switchCode] = out.light.split('|');
+      const l = choices.find((x) => x.value === out.device);
+      const [deviceId, switchCode] = out.device.split('|');
       const body = { name: out.name, cameraId: out.cameraId, deviceId, switchCode, deviceName: l ? l.name : deviceId, from: out.from, to: out.to, offAfterMin: Number(out.offAfterMin), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
       if (a) await api('PUT', `/api/automations/${a.id}`, body); else await api('POST', '/api/automations', body);
       toast('Automation saved.', 'ok');
@@ -1757,7 +1757,7 @@ async function loadAutomationSection() {
 
   sec.replaceChildren(
     h('h2', {}, 'Automations'),
-    h('p', { class: 'muted small' }, 'The portal watches cameras with AI. When a person moves, it switches on a smart light, and switches it off again after some minutes without a person. Each detection is kept with a picture on the Detections page.'),
+    h('p', { class: 'muted small' }, 'The portal watches cameras with AI. When a person moves, it switches on a smart device (a light, a plug, a fan, ...), and switches it off again after some minutes without a person. Each detection is kept with a picture on the Detections page.'),
     h('form', {
       class: 'settings-form',
       onsubmit: async (e) => {
@@ -1772,14 +1772,14 @@ async function loadAutomationSection() {
     },
     statusBox,
     h('label', { class: 'check' }, enabled, h('span', {}, 'Person detection')),
-    h('small', { class: 'muted' }, 'Off by default. While it is off, no camera is watched and no light is switched.'),
+    h('small', { class: 'muted' }, 'Off by default. While it is off, no camera is watched and no device is switched.'),
     field('AI processing', processor, st.gpuAvailable ? 'CPU by default. The GPU handles more cameras and frames.' : 'CPU. For the GPU, deploy with DETECTOR_GPU=1 on a server with an NVIDIA GPU.'),
     field('Frames per second per camera', fps, '1-10. 2 is enough to see a person walking; more needs more CPU or a GPU.'),
     h('div', { class: 'form-actions' }, msg, h('button', { class: 'btn primary', type: 'submit' }, 'Save'))),
     h('div', { class: 'section-head' }, h('h3', {}, 'Rules'), h('button', { class: 'btn primary', type: 'button', onclick: () => automationDialog(null) }, 'Add automation')),
     autos.length
       ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
-        h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Light', 'Hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
+        h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Device', 'Hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
         h('tbody', {}, autos.map((a) => h('tr', {},
           h('td', {}, a.name), h('td', {}, a.camera), h('td', {}, a.deviceName),
           h('td', {}, a.from === a.to ? 'All day' : `${a.from}-${a.to}`),
@@ -1788,7 +1788,7 @@ async function loadAutomationSection() {
           h('td', { class: 'actions' },
             h('button', { class: 'btn small', type: 'button', onclick: () => automationDialog(a) }, 'Edit'),
             h('button', { class: 'btn small danger', type: 'button', onclick: () => confirmDialog('Delete automation', `Delete "${a.name}"?`, 'Delete', async () => { await api('DELETE', `/api/automations/${a.id}`); toast('Automation deleted.'); loadAutomationSection(); }) }, 'Delete')))))))
-      : h('span', { class: 'muted' }, 'No automations yet. Set up the smart lights first, then add an automation.'));
+      : h('span', { class: 'muted' }, 'No automations yet. Set up the smart devices first, then add an automation.'));
   // Keep the detector status fresh while the page is open.
   const refresh = async () => {
     if (!statusBox.isConnected) return;
@@ -1798,7 +1798,7 @@ async function loadAutomationSection() {
   automationTimer = setTimeout(refresh, 15000);
 }
 
-// What the detector reports: running or not, CPU or GPU, cameras, lights on.
+// What the detector reports: running or not, CPU or GPU, cameras, devices on.
 function drawDetectorStatus(box, det) {
   const st = det.status;
   const cams = Object.values(st.cameras || {});
@@ -1813,7 +1813,7 @@ function drawDetectorStatus(box, det) {
       det.enabled && st.online && h('small', { class: 'muted' }, cams.length ? `Watching ${cams.length} camera(s): ${count('running')} running${count('error') ? `, ${count('error')} with errors` : ''}` : 'No enabled automation: no camera is watched')),
     det.processor === 'gpu' && st.online && st.device && !st.device.startsWith('GPU')
       && h('div', { class: 'banner' }, `GPU chosen, but the AI runs on the CPU${st.gpuError ? `: ${st.gpuError}` : '.'}`),
-    det.lightsOn.length > 0 && h('small', { class: 'muted' }, 'Switched on now: ' + det.lightsOn.map((l) => `${l.name} (off at ${new Date(l.offAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`).join(', ')),
+    det.devicesOn.length > 0 && h('small', { class: 'muted' }, 'Switched on now: ' + det.devicesOn.map((l) => `${l.name} (off at ${new Date(l.offAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`).join(', ')),
   ].filter(Boolean));
 }
 
@@ -1845,7 +1845,7 @@ async function detectionsView(main) {
           h('div', { class: 'det-text' },
             h('div', { class: 'det-head' }, h('b', {}, e.camera), h('span', { class: 'chip info' }, `${Math.round(e.confidence * 100)}%`)),
             h('small', { class: 'muted' }, e.last && e.last.slice(0, 16) !== e.t.slice(0, 16) ? `${when(e.t)} – ${when(e.last)}` : when(e.t)),
-            e.actions.length ? h('ul', {}, e.actions.map((a) => h('li', {}, a.text))) : h('small', { class: 'muted' }, 'No light switched')))))
+            e.actions.length ? h('ul', {}, e.actions.map((a) => h('li', {}, a.text))) : h('small', { class: 'muted' }, 'No device switched')))))
         : h('div', { class: 'card table-empty' }, 'No detections yet. Turn on person detection and add an automation in Settings.'));
   }
   await load();
