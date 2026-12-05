@@ -84,6 +84,8 @@ Two programs:
     and reports at once; it sends the `processor` it applied. Settings shows "Switching to
     GPU…" until then and checks every 2 s (about 3-8 s in all). Before, the card showed the old
     status for up to 15 s, which looked as if the change did not work.
+  - The Automations status line lists the devices switched on now, with their switch-off
+    time in hours, minutes and seconds.
   - Settings cards: **Smart devices** (field **Service**; one choice today, Tuya / Smart Life)
     and **Automations**. Admin page **Detections**.
   - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second
