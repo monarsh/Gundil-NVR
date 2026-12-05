@@ -24,6 +24,10 @@ const TRANSPORTS = ['tcp', 'udp', 'automatic'];
 const ROLES = ['admin', 'operator', 'viewer'];
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 const COOKIE_SECURE = process.env.COOKIE_SECURE === '1';
+// Automatic HTTPS (Caddy): a page opened over plain HTTP (the app port
+// reached directly) goes to https://HTTPS_DOMAIN. Only pages: API calls (the
+// detector, the deploy check) keep working over the compose network.
+const HTTPS_DOMAIN = /^[A-Za-z0-9.-]+$/.test(process.env.HTTPS_DOMAIN || '') ? process.env.HTTPS_DOMAIN : '';
 
 // ---------- helpers ----------
 class HttpError extends Error {
@@ -1526,6 +1530,10 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (!url.pathname.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
+      if (HTTPS_DOMAIN && !(TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https')) {
+        res.writeHead(308, { location: `https://${HTTPS_DOMAIN}${url.pathname}${url.search}`, 'cache-control': 'no-store' });
+        return res.end();
+      }
       return serveStatic(req, res, url.pathname);
     }
     // A custom header cannot be sent cross-site without a CORS preflight, which

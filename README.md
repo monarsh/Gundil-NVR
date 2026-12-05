@@ -131,6 +131,10 @@ and for two-way audio (browsers give the microphone only to secure pages).
 
 4. Open `https://cams.example.com`.
 
+Every plain HTTP address goes to `https://` + `HTTPS_DOMAIN`: the DNS name,
+the server's IP address on port 80, and the dashboard port (3000) when
+`HTTP_BIND=0.0.0.0`.
+
 The deploy waits for the certificate and tells you when it is valid. If it is
 not, it lists what to check; Caddy keeps trying by itself. The certificates are
 kept in the Docker volume `caddy_data`. With `HTTPS_DOMAIN` set, the portal

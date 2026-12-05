@@ -17,3 +17,9 @@
 		level ERROR
 	}
 }
+
+# Plain HTTP with any other name (the server's IP address, an old name): to
+# the HTTPS address too.
+http:// {
+	redir https://{$HTTPS_DOMAIN}{uri} permanent
+}

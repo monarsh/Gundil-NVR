@@ -161,6 +161,11 @@ Two programs:
     another program listens on port 80 or 443, and after the start waits up to 90 s for a
     valid certificate (`curl --resolve` to 127.0.0.1); without one it warns and lists the DNS
     and port checks.
+  - HTTP to HTTPS: Caddy redirects the domain (its automatic redirect, 308) and any other
+    name or IP on port 80 (`http://` catch-all, 301 to `https://HTTPS_DOMAIN`). The app gets
+    `HTTPS_DOMAIN` too and redirects page requests (not `/api/`) that did not come through
+    Caddy as HTTPS (`X-Forwarded-Proto`), e.g. port 3000 with `HTTP_BIND=0.0.0.0`. `/api/`
+    stays on plain HTTP for the detector and the deploy check.
   - The override sets `COOKIE_SECURE=1` and `TRUST_PROXY=1` for the app. Caddy sets
     `X-Forwarded-For`/`-Proto`, so the internal detector routes stay refused (404) through it.
   - Checked in the cloud: `caddy validate`; Caddy (host network, `HTTPS_DOMAIN=localhost`,
