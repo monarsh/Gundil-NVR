@@ -135,6 +135,26 @@ Two programs:
     `docker-compose.gpu.yml` (through `COMPOSE_FILE` in `.env`). The admin then chooses GPU in
     Settings; the portal allows it only when the detector reports a GPU. Without one, the
     detector runs on the CPU and reports why.
+- **ONVIF** (`server/onvif.js`, a Node port of the Gundil Intercom `onvif.dart`).
+  - SOAP over plain HTTP with a fixed Content-Length and `Connection: close` (small camera
+    web servers hang up on chunked requests), WS-Security password digest with the camera's
+    clock (`GetSystemDateAndTime`).
+  - The camera names its LAN address in `XAddr`; the client uses the same path on the host
+    and port the portal reaches (as in Intercom 1.12.6).
+  - Pan & tilt: `RelativeMove` (step 0.1); when the camera refuses it (Tapo), `ContinuousMove`
+    (speed 0.5) for 300 ms, then `Stop`. Moves of one camera run one after another.
+    Tapo pan is reversed: `reversePan`, ticked by **Find streams** when the maker is TP-Link.
+  - Camera fields: `ptz`, `onvifPort` (default 2020), `reversePan`. Host and login come from
+    the main RTSP URL (Tapo: the camera account). Connections are kept per camera id
+    (`forCamera`), a new one when the URL or port changes.
+  - Routes: `POST /api/onvif/streams` (operator; host, port, login → streams biggest first,
+    with login, `ptz`, maker, model, `reversePan`); `POST /api/cameras/:id/ptz` (`{x, y}` in
+    -1/0/1; every account with live view of the camera). Viewers get `ptz` in the camera list.
+  - Sound already plays through WebRTC when the camera sends G.711 or Opus (Tapo: G.711).
+    Talking to a camera is not done: Tapo talk uses its own protocol (Intercom `tapo_client`),
+    not ONVIF.
+  - Tested with a fake Tapo-like camera (`server/tests/onvif.test.js`), not yet with the
+    owner's Tapo.
 - **Login page.** The password field has an eye button (`passwordWithEye()` in `public/app.js`)
   that shows or hides the password. Only on the login page.
 - **CSRF.** Every non-GET API request must send the header `x-requested-with: camwall`.

@@ -151,7 +151,21 @@ function makeTile(cam, stream, extraTools) {
   const dot = h('span', { class: 'dot connecting' });
   const note = h('div', { class: 'note' }, 'Connecting…');
   const mute = h('button', { class: 'btn small', type: 'button', hidden: true, title: 'Toggle sound', 'aria-label': 'Toggle sound' }, '🔇');
-  const tools = h('div', { class: 'tools' }, mute, extraTools || []);
+  const pad = cam.ptz ? panTiltPad(cam) : null;
+  const ptzBtn = pad && h('button', { class: 'btn small', type: 'button', title: 'Pan & tilt', 'aria-label': 'Pan & tilt', 'aria-pressed': 'false' });
+  if (ptzBtn) {
+    ptzBtn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3"/></svg>';
+    ptzBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = pad.hidden;
+      pad.hidden = !open;
+      ptzBtn.classList.toggle('mute-on', open);
+      ptzBtn.setAttribute('aria-pressed', String(open));
+      tools.classList.toggle('keep', open || mute.classList.contains('mute-on'));
+    });
+    ptzBtn.addEventListener('dblclick', (e) => e.stopPropagation());
+  }
+  const tools = h('div', { class: 'tools' }, mute, ptzBtn, extraTools || []);
   const player = new Player(cam, stream, (s, msg, p) => {
     dot.className = 'dot ' + s;
     note.textContent = msg;
@@ -165,8 +179,51 @@ function makeTile(cam, stream, extraTools) {
     document.querySelectorAll('.tile .tools .mute-on').forEach((b) => { b.textContent = '🔇'; b.classList.remove('mute-on'); b.parentNode.classList.remove('keep'); });
     if (unmute) { player.video.muted = false; mute.textContent = '🔊'; mute.classList.add('mute-on'); tools.classList.add('keep'); }
   });
-  const el = h('div', { class: 'tile' }, player.video, h('div', { class: 'label' }, dot, h('b', {}, cam.name)), tools, note);
+  const el = h('div', { class: 'tile' }, player.video, h('div', { class: 'label' }, dot, h('b', {}, cam.name)), tools, note, pad);
   return { el, player };
+}
+
+// Pan & tilt buttons over a tile. One press moves the camera one step;
+// holding a button keeps it moving.
+function panTiltPad(cam) {
+  const msg = h('div', { class: 'ptz-msg', role: 'status' });
+  let busy = false;
+  let hold = null;
+  async function step(x, y) {
+    if (busy) return;
+    busy = true;
+    try {
+      await api('POST', `/api/cameras/${cam.id}/ptz`, { x, y });
+      msg.textContent = '';
+    } catch (e) {
+      msg.textContent = e.message;
+      stop();
+    } finally { busy = false; }
+  }
+  function stop() { clearInterval(hold); hold = null; }
+  const dirBtn = (cls, label, x, y, arrow) => {
+    const b = h('button', { class: `ptz-btn ${cls}`, type: 'button', title: label, 'aria-label': label }, arrow);
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      stop();
+      step(x, y);
+      hold = setInterval(() => step(x, y), 600);
+    });
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, stop);
+    // Keyboard: Enter or Space gives one step.
+    b.addEventListener('click', (e) => { e.stopPropagation(); if (e.detail === 0) step(x, y); });
+    return b;
+  };
+  const pad = h('div', { class: 'ptz-pad', hidden: true },
+    h('div', { class: 'ptz-cross' },
+      dirBtn('up', 'Tilt up', 0, 1, '▲'),
+      dirBtn('left', 'Pan left', -1, 0, '◀'),
+      dirBtn('right', 'Pan right', 1, 0, '▶'),
+      dirBtn('down', 'Tilt down', 0, -1, '▼')),
+    msg);
+  pad.addEventListener('dblclick', (e) => e.stopPropagation());
+  return pad;
 }
 
 // ---------- dialogs ----------
@@ -177,9 +234,9 @@ function formDialog(title, fields, values, onSubmit, submitLabel = 'Save') {
     const v = values[f.name];
     let input;
     if (f.type === 'select') {
-      input = h('select', {}, f.options.map((o) => h('option', { value: o.value, selected: o.value === v }, o.label)));
+      input = h('select', { name: f.name }, f.options.map((o) => h('option', { value: o.value, selected: o.value === v }, o.label)));
     } else if (f.type === 'checkbox') {
-      input = h('input', { type: 'checkbox', checked: !!v });
+      input = h('input', { type: 'checkbox', name: f.name, checked: !!v });
       inputs[f.name] = input;
       const box = h('label', { class: 'check' }, input, h('span', {}, f.label));
       return f.hint ? h('div', { class: 'field' }, box, h('small', {}, f.hint)) : box;
@@ -191,7 +248,7 @@ function formDialog(title, fields, values, onSubmit, submitLabel = 'Save') {
       const boxes = f.options.map((o) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: o.value, checked: (v || []).includes(o.value) }), o.label));
       input = h('div', { class: 'checks' }, boxes.length ? boxes : h('span', { class: 'muted' }, 'No sites yet'));
     } else {
-      input = h('input', { type: f.type || 'text', value: v == null ? '' : v, required: !!f.required, placeholder: f.placeholder || '', autocomplete: f.type === 'password' ? 'new-password' : 'off', spellcheck: false });
+      input = h('input', { type: f.type || 'text', name: f.name, value: v == null ? '' : v, required: !!f.required, placeholder: f.placeholder || '', autocomplete: f.type === 'password' ? 'new-password' : 'off', spellcheck: false });
     }
     inputs[f.name] = input;
     return h('label', { class: 'field' }, h('span', {}, f.label), input, f.hint && h('small', {}, f.hint));
@@ -204,6 +261,7 @@ function formDialog(title, fields, values, onSubmit, submitLabel = 'Save') {
         const out = {};
         for (const f of fields) {
           const el = inputs[f.name];
+          if (f.type === 'custom' && f.skip) continue;
           out[f.name] = f.type === 'custom' ? el.get()
             : f.type === 'checkbox' ? el.checked
             : f.type === 'checks' ? [...el.querySelectorAll('input:checked')].map((i) => i.value)
@@ -576,6 +634,56 @@ async function liveView(main) {
 }
 
 // ---------- cameras ----------
+// Camera form helper: asks the camera over ONVIF for its streams and fills in
+// the RTSP URLs and the pan & tilt fields. Empty boxes: the address and login
+// of the main RTSP URL already in the form.
+function onvifFinder() {
+  const host = h('input', { type: 'text', placeholder: 'Camera IP address', autocomplete: 'off', spellcheck: false, 'aria-label': 'Camera IP address' });
+  const port = h('input', { type: 'number', value: 2020, min: 1, max: 65535, 'aria-label': 'ONVIF port' });
+  const user = h('input', { type: 'text', placeholder: 'Username', autocomplete: 'off', spellcheck: false, 'aria-label': 'Username' });
+  const pass = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'new-password', 'aria-label': 'Password' });
+  const out = h('small', { class: 'onvif-out', role: 'status' });
+  const btn = h('button', { class: 'btn', type: 'button' }, 'Find streams');
+  async function find() {
+    const form = btn.closest('form');
+    const field = (n) => form.querySelector(`[name="${n}"]`);
+    const body = { host: host.value.trim(), port: Number(port.value) || 2020, username: user.value.trim(), password: pass.value };
+    if (!body.host) {
+      try {
+        const u = new URL(field('url').value.trim());
+        body.host = u.hostname.replace(/^\[|\]$/g, '');
+        if (!body.username) { body.username = decodeURIComponent(u.username); body.password = decodeURIComponent(u.password); }
+      } catch { /* nothing typed */ }
+    }
+    if (!body.host) { out.textContent = 'Enter the camera IP address.'; out.className = 'onvif-out err'; return; }
+    btn.disabled = true;
+    out.className = 'onvif-out';
+    out.textContent = 'Asking the camera…';
+    try {
+      const r = await api('POST', '/api/onvif/streams', body);
+      if (!r.streams.length) throw new Error('The camera has no RTSP stream');
+      field('url').value = r.streams[0].url;
+      field('subUrl').value = r.streams.length > 1 ? r.streams[r.streams.length - 1].url : '';
+      field('ptz').checked = r.ptz;
+      field('onvifPort').value = body.port;
+      field('reversePan').checked = r.reversePan;
+      const size = (s) => (s.width ? `${s.width}×${s.height}` : s.name) + (s.audio ? ' with sound' : '');
+      out.textContent = `Found${r.model ? ` ${[r.manufacturer, r.model].filter(Boolean).join(' ')}` : ''}: main ${size(r.streams[0])}${r.streams.length > 1 ? `, sub ${size(r.streams[r.streams.length - 1])}` : ''}. Pan & tilt: ${r.ptz ? 'yes' : 'no'}. Check the URLs, then save.`;
+      out.className = 'onvif-out ok';
+    } catch (e) {
+      out.textContent = e.message;
+      out.className = 'onvif-out err';
+    } finally { btn.disabled = false; }
+  }
+  btn.addEventListener('click', find);
+  for (const i of [host, port, user, pass]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); find(); } });
+  const el = h('div', { class: 'onvif-find' },
+    h('div', { class: 'onvif-row' }, host, port),
+    h('div', { class: 'onvif-row' }, user, passwordWithEye(pass)),
+    h('div', { class: 'onvif-row' }, btn, out));
+  return { el, get: () => undefined };
+}
+
 async function camerasView(main) {
   const groups = await api('GET', '/api/groups');
   if (!main.isConnected) return;
@@ -597,8 +705,12 @@ async function camerasView(main) {
   const fields = [
     { name: 'name', label: 'Name', required: true, placeholder: 'Gate A' },
     { name: 'groupId', label: 'Site', type: 'select', options: siteOptions },
+    { name: 'onvifFind', label: 'Find with ONVIF (optional)', type: 'custom', skip: true, render: () => onvifFinder(), hint: 'Tapo: the camera account from the Tapo app (Camera settings → Advanced settings → Camera account), port 2020. Fills in the stream URLs and pan & tilt.' },
     { name: 'url', label: 'RTSP URL (main stream)', required: true, placeholder: 'rtsp://user:pass@192.168.1.10:554/stream1', hint: 'Video must be H.264 (or VP8/VP9/AV1). Audio is passed through only if it is G.711 or Opus.' },
     { name: 'subUrl', label: 'RTSP URL (sub-stream, optional)', placeholder: 'rtsp://user:pass@192.168.1.10:554/stream2', hint: 'Low-resolution stream used in 3x2 and larger grids.' },
+    { name: 'ptz', label: 'Pan & tilt with ONVIF (uses the address and login of the main RTSP URL)', type: 'checkbox' },
+    { name: 'onvifPort', label: 'ONVIF port', type: 'number', placeholder: '2020', hint: 'Tapo: 2020. Many other cameras: 80. The portal must reach this port, as it reaches the RTSP port.' },
+    { name: 'reversePan', label: 'Reverse left and right (Tapo C200 family turns the other way)', type: 'checkbox' },
     { name: 'enabled', label: 'Enabled', type: 'checkbox' },
     // Admins only: whether the site's recorder records this camera.
     isAdmin() && { name: 'record', label: 'Record on the site\'s recorder (Gundil Recorder records the main stream)', type: 'checkbox' },
@@ -633,7 +745,7 @@ async function camerasView(main) {
           groups.map((g) => h('option', { value: g.id, selected: g.id === groupId }, g.name))),
         h('button', {
           class: 'btn primary', disabled: full, title: full ? 'This site is full' : '',
-          onclick: () => formDialog('Add camera', fields, { groupId, enabled: true, record: true }, async (v) => { await api('POST', '/api/cameras', v); toast('Camera added.', 'ok'); await reload(); }, 'Add camera'),
+          onclick: () => formDialog('Add camera', fields, { groupId, enabled: true, record: true, onvifPort: 2020 }, async (v) => { await api('POST', '/api/cameras', v); toast('Camera added.', 'ok'); await reload(); }, 'Add camera'),
         }, '+ Add camera')),
       status.gateway ? '' : h('div', { class: 'banner' }, 'The streaming gateway (MediaMTX) is not reachable. Cameras cannot be played until it is running.'),
       h('div', { class: 'table-wrap' }, cams.length
@@ -648,7 +760,7 @@ async function camerasView(main) {
               h('button', { class: 'btn small', title: 'Move up', 'aria-label': 'Move up', disabled: i === 0, onclick: act(() => api('POST', `/api/cameras/${cam.id}/move`, { dir: -1 })) }, '↑'),
               h('button', { class: 'btn small', title: 'Move down', 'aria-label': 'Move down', disabled: i === cams.length - 1, onclick: act(() => api('POST', `/api/cameras/${cam.id}/move`, { dir: 1 })) }, '↓'),
               h('button', { class: 'btn small', disabled: !cam.enabled, onclick: () => preview(cam) }, 'Preview'),
-              h('button', { class: 'btn small', onclick: () => formDialog('Edit camera', fields, { ...cam, record: cam.record !== false }, async (v) => { await api('PUT', '/api/cameras/' + cam.id, v); await reload(); }) }, 'Edit'),
+              h('button', { class: 'btn small', onclick: () => formDialog('Edit camera', fields, { ...cam, record: cam.record !== false, onvifPort: cam.onvifPort || 2020 }, async (v) => { await api('PUT', '/api/cameras/' + cam.id, v); await reload(); }) }, 'Edit'),
               h('button', { class: 'btn small danger', onclick: () => confirmDialog('Delete camera', `Delete "${cam.name}"? This cannot be undone.`, 'Delete', async () => { await api('DELETE', '/api/cameras/' + cam.id); await reload(); }) }, 'Delete'))))))
         : h('div', { class: 'table-empty' }, 'No cameras in this site yet.')));
   }

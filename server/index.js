@@ -11,6 +11,7 @@ const recorders = require('./recorders');
 const recorderPackage = require('./recorder-package');
 const recorderInstall = require('./recorder-install');
 const makeRecorderSync = require('./recorder-sync');
+const onvif = require('./onvif');
 
 const { db } = store;
 const PORT = Number(process.env.PORT) || 3000;
@@ -350,9 +351,15 @@ route('GET', '/api/cameras', 'user', async (req, res, { user, query }) => {
   // Viewers never get the RTSP URLs: they contain the camera passwords.
   send(res, 200, cams.map((c) => (user.role !== 'viewer'
     ? { ...c, hasSub: !!c.subUrl }
-    : { id: c.id, groupId: c.groupId, name: c.name, enabled: c.enabled, order: c.order, hasSub: !!c.subUrl })));
+    : { id: c.id, groupId: c.groupId, name: c.name, enabled: c.enabled, order: c.order, hasSub: !!c.subUrl, ptz: !!c.ptz })));
 });
 const camLabel = (cam) => `${cam.name} (${groupName(cam.groupId)})`;
+function onvifPort(v) {
+  if (v === undefined || v === null || v === '') return 2020;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) throw new HttpError(400, 'ONVIF port must be 1-65535');
+  return n;
+}
 function cameraFields(body, user, cam) {
   return {
     groupId: groupFor(user, String(body.groupId || '')).id,
@@ -360,6 +367,10 @@ function cameraFields(body, user, cam) {
     url: rtspUrl(body.url, 'RTSP URL'),
     subUrl: rtspUrl(body.subUrl, 'Sub-stream URL', false),
     enabled: body.enabled !== false,
+    // Pan & tilt through ONVIF. Host and login come from the main RTSP URL.
+    ptz: body.ptz === true,
+    onvifPort: onvifPort(body.onvifPort),
+    reversePan: body.reversePan === true,
     // Recorded by the site's recorder (Gundil Recorder); default yes.
     // Admins only: for operators a new camera is recorded and an existing
     // one keeps its setting, whatever they send.
@@ -387,6 +398,8 @@ route('PUT', '/api/cameras/:id', 'operator', async (req, res, { user, params }) 
     f.name !== cam.name && 'renamed',
     f.groupId !== cam.groupId && 'moved to another site',
     (f.url !== cam.url || f.subUrl !== cam.subUrl) && 'stream URL changed',
+    f.ptz !== !!cam.ptz && (f.ptz ? 'pan & tilt on' : 'pan & tilt off'),
+    f.ptz && (f.onvifPort !== (cam.onvifPort || 2020) || f.reversePan !== !!cam.reversePan) && 'pan & tilt settings changed',
     f.enabled !== cam.enabled && (f.enabled ? 'enabled' : 'disabled'),
     f.record !== (cam.record !== false) && (f.record ? 'recorded at the site' : 'not recorded at the site'),
   ].filter(Boolean);
@@ -418,10 +431,52 @@ route('POST', '/api/cameras/:id/move', 'operator', async (req, res, { user, para
 route('DELETE', '/api/cameras/:id', 'operator', async (req, res, { user, params }) => {
   const cam = cameraFor(user, params.id);
   db.cameras = db.cameras.filter((c) => c.id !== cam.id);
+  onvif.forget(cam.id);
   store.save();
   logActivity(req, user, 'Deleted camera', camLabel(cam));
   mtx.sync();
   camSync.schedule([cam.groupId], user.username);
+  send(res, 200, { ok: true });
+});
+
+// ONVIF: find the streams of a camera (Add/Edit camera). The answer holds the
+// login the operator typed, as the RTSP URLs they see already do.
+route('POST', '/api/onvif/streams', 'operator', async (req, res) => {
+  const body = await readJson(req);
+  const host = text(body.host, 'Camera address', { max: 253 }).replace(/^\[|\]$/g, '');
+  if (!/^[A-Za-z0-9.:-]+$/.test(host)) throw new HttpError(400, 'Camera address must be an IP address or a host name');
+  const login = { host, username: text(body.username, 'Username', { max: 200, required: false }), password: typeof body.password === 'string' ? body.password.slice(0, 200) : '' };
+  const cam = new onvif.Camera({ ...login, port: onvifPort(body.port) });
+  let streams, ptz, info;
+  try {
+    streams = await cam.streams();
+    ptz = await cam.hasPtz();
+    info = await cam.info();
+  } catch (e) {
+    throw new HttpError(502, e instanceof onvif.OnvifError ? e.message : 'The camera did not answer');
+  }
+  send(res, 200, {
+    ptz,
+    manufacturer: info.manufacturer,
+    model: info.model,
+    // Tapo pan goes the other way than ONVIF says.
+    reversePan: /tp-?link|tapo/i.test(`${info.manufacturer} ${info.model}`),
+    streams: streams.map((s) => ({ name: s.name, width: s.width, height: s.height, audio: s.audio, url: onvif.withLogin(s.uri, login) })),
+  });
+});
+// Pan & tilt: one step. Anyone who may watch the camera live may move it.
+route('POST', '/api/cameras/:id/ptz', 'user', async (req, res, { user, params }) => {
+  needLive(user);
+  const cam = cameraFor(user, params.id);
+  if (!cam.ptz) throw new HttpError(409, 'Pan & tilt is off for this camera');
+  const body = await readJson(req);
+  const x = Number(body.x), y = Number(body.y);
+  if (![x, y].every((n) => [-1, 0, 1].includes(n)) || (!x && !y)) throw new HttpError(400, 'Bad direction');
+  try {
+    await onvif.forCamera(cam).move(x, y);
+  } catch (e) {
+    throw new HttpError(502, e instanceof onvif.OnvifError ? e.message : 'The camera did not answer');
+  }
   send(res, 200, { ok: true });
 });
 

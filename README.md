@@ -325,6 +325,28 @@ Set this in the camera's own encoder settings. H.264 B-frames should be off
 sub-stream URL: 16 full-resolution streams are heavy for the *viewer's*
 browser and network.
 
+### ONVIF: find streams, sound, pan & tilt (Tapo and others)
+
+- **Find streams.** In **Add camera** or **Edit camera**, fill in **Find with
+  ONVIF**: the camera IP address, the ONVIF port and the login, then click
+  **Find streams**. The portal asks the camera and fills in the main and
+  sub-stream URLs and the pan & tilt fields. Check them, then save. With the
+  boxes empty, it uses the address and login of the main RTSP URL in the form.
+- **Tapo.** Make a camera account first, in the Tapo app: camera **Settings →
+  Advanced settings → Camera account**. The ONVIF port is 2020. A Tapo sends
+  G.711 sound, so the 🔇 button on its tile plays it.
+- **Sound.** Click 🔇 on a tile to hear the camera; one camera at a time.
+  Talking to the camera is not available.
+- **Pan & tilt.** On a camera with **Pan & tilt with ONVIF** on, click ✥ on its
+  tile, then the arrows. One click moves one step; hold an arrow to keep
+  moving. Every account that can watch the camera live can move it. If the
+  camera turns the wrong way, tick **Reverse left and right** (on by itself for
+  TP-Link cameras).
+- **Network.** The portal server reaches the camera's ONVIF port the same way
+  it reaches its RTSP port. With a port forward, forward both and set the
+  forwarded ONVIF port; **Find streams** puts the address you typed in the
+  URLs but keeps the camera's RTSP port (554), so change it if needed.
+
 ## Configuration
 
 | Variable | Default | Meaning |
