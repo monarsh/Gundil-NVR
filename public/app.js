@@ -288,6 +288,7 @@ const PAGES = [
   { hash: '#/sites', label: 'Sites', view: sitesView, staff: true },
   { hash: '#/cameras', label: 'Cameras', view: camerasView, staff: true },
   { hash: '#/settings', label: 'Settings', view: settingsView, admin: true },
+  { hash: '#/detections', label: 'Detections', view: detectionsView, admin: true },
   { hash: '#/users', label: 'Users', view: usersView, admin: true },
   { hash: '#/activity', label: 'Activity Log', view: activityView, admin: true },
 ];
@@ -1211,8 +1212,14 @@ async function settingsView(main) {
     field('Sign-in session length (hours)', f.sessionHours, 'Users must sign in again after this long, active or not.'),
     field('Sign out after inactivity (minutes)', f.idleMinutes, 'Signs users out when there is no mouse, keyboard or touch input. 0 turns it off; use 0 for unattended wall displays. Otherwise 5-1440.'),
     h('div', { class: 'form-actions' }, msg, h('button', { class: 'btn primary', type: 'submit' }, 'Save settings'))),
+    lightsSection,
+    automationSection,
     recorderSection,
     backupSection()));
+  cleanup = () => clearTimeout(automationTimer);
+  loadLightsSection();
+  automationSection.replaceChildren();
+  loadAutomationSection();
   loadRecorderSection();
 }
 
@@ -1625,6 +1632,220 @@ async function loadRecorderSection() {
   allPwBtn.disabled = !recs.length;
   allPwBtn.onclick = () => allAdminPasswordsDialog(recs);
   updateBtn.onclick = () => updateAllDialog(recs, () => loadRecorderSection()).catch((e) => toast(e.message, 'err'));
+}
+
+// ---------- Settings → Smart lights (Tuya) ----------
+// The Tuya Cloud project that controls the Smart Life / Tuya lights.
+const lightsSection = h('section', { class: 'card settings-section' });
+async function loadLightsSection() {
+  const sec = lightsSection;
+  sec.replaceChildren(h('h2', {}, 'Smart lights (Tuya)'), h('span', { class: 'muted' }, 'Loading…'));
+  let t;
+  try { t = await api('GET', '/api/tuya'); } catch (e) { sec.lastChild.textContent = e.message; return; }
+  const msg = h('span', { class: 'muted', role: 'status' });
+  const f = {
+    region: h('select', {}, t.regions.map((r) => h('option', { value: r.id, selected: r.id === t.region }, r.label))),
+    accessId: h('input', { type: 'text', value: t.accessId, maxLength: 64, autocomplete: 'off', spellcheck: false }),
+    accessSecret: h('input', { type: 'password', maxLength: 64, autocomplete: 'new-password', placeholder: t.secretHint ? `saved (ends in ${t.secretHint}); type to replace` : '' }),
+    uid: h('input', { type: 'text', value: t.uid, maxLength: 64, autocomplete: 'off', spellcheck: false, placeholder: 'optional' }),
+  };
+  const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
+  const devices = h('div', {});
+  const testBtn = h('button', { class: 'btn', type: 'button', disabled: !t.configured }, 'Test connection');
+  const listBtn = h('button', { class: 'btn', type: 'button', disabled: !t.configured }, 'Show lights');
+  testBtn.onclick = async () => {
+    testBtn.disabled = true;
+    try { const r = await api('POST', '/api/tuya/test'); toast(`Connected to Tuya: ${r.devices} device(s).`, 'ok'); } catch (e) { toast(e.message, 'err', 8000); } finally { testBtn.disabled = false; }
+  };
+  listBtn.onclick = async () => {
+    listBtn.disabled = true;
+    devices.replaceChildren(h('span', { class: 'muted' }, 'Loading…'));
+    try { drawDevices(await api('GET', '/api/tuya/devices?fresh=1')); } catch (e) { devices.replaceChildren(h('div', { class: 'banner' }, e.message)); } finally { listBtn.disabled = false; }
+  };
+  function drawDevices(list) {
+    devices.replaceChildren(list.length
+      ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
+        h('thead', {}, h('tr', {}, ['Device', 'State', 'Switches'].map((x) => h('th', {}, x)))),
+        h('tbody', {}, list.map((d) => h('tr', {},
+          h('td', {}, d.name),
+          h('td', {}, h('span', { class: 'chip ' + (d.online ? 'ok' : 'err') }, d.online ? 'Online' : 'Offline')),
+          h('td', { class: 'actions' }, d.switchCodes.length ? d.switchCodes.map((code) => h('button', {
+            class: 'btn small', type: 'button', title: 'Switch on for 5 seconds',
+            onclick: async (e) => {
+              e.target.disabled = true;
+              try { await api('POST', `/api/tuya/devices/${encodeURIComponent(d.id)}/test`, { code, name: d.name }); toast(`${d.name}: on for 5 seconds.`, 'ok'); } catch (err) { toast(err.message, 'err', 8000); } finally { e.target.disabled = false; }
+            },
+          }, `Test ${code}`)) : h('span', { class: 'muted' }, 'no on/off switch')))))))
+      : h('span', { class: 'muted' }, 'No devices in this Tuya project. Link the Smart Life app account to the project (see the README).'));
+  }
+  sec.replaceChildren(
+    h('h2', {}, 'Smart lights (Tuya)'),
+    h('p', { class: 'muted small' }, 'Lights in the Smart Life or Tuya Smart app, switched through a Tuya Cloud project (iot.tuya.com). Make a Cloud project, link your app account to it, and enter its Access ID and Access Secret here. The secret is never shown again.'),
+    h('form', {
+      class: 'settings-form',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        msg.textContent = '';
+        try {
+          await api('PUT', '/api/tuya', { region: f.region.value, accessId: f.accessId.value, accessSecret: f.accessSecret.value, uid: f.uid.value });
+          toast('Smart light settings saved.', 'ok');
+          loadLightsSection();
+        } catch (err) { msg.textContent = err.message; }
+      },
+    },
+    field('Data centre', f.region, 'The data centre of the Cloud project (Overview page of the project).'),
+    field('Access ID', f.accessId),
+    field('Access Secret', f.accessSecret),
+    field('App account UID (optional)', f.uid, 'Only the devices of this linked app account. Empty: all devices of the project.'),
+    h('div', { class: 'form-actions' }, msg, testBtn, listBtn, h('button', { class: 'btn primary', type: 'submit' }, 'Save'))),
+    devices);
+}
+
+// ---------- Settings → Automations (person detection) ----------
+const automationSection = h('section', { class: 'card settings-section' });
+let automationTimer = null;
+async function loadAutomationSection() {
+  const sec = automationSection;
+  clearTimeout(automationTimer);
+  if (!sec.childNodes.length) sec.replaceChildren(h('h2', {}, 'Automations'), h('span', { class: 'muted' }, 'Loading…'));
+  let det; let autos; let cams;
+  try {
+    [det, autos, cams] = await Promise.all([api('GET', '/api/detection'), api('GET', '/api/automations'), api('GET', '/api/cameras')]);
+  } catch (e) { sec.replaceChildren(h('h2', {}, 'Automations'), h('div', { class: 'banner' }, e.message)); return; }
+  const st = det.status;
+  const msg = h('span', { class: 'muted', role: 'status' });
+  const enabled = h('input', { type: 'checkbox', checked: det.enabled });
+  const processor = h('select', {},
+    h('option', { value: 'cpu', selected: det.processor === 'cpu' }, 'CPU'),
+    h('option', { value: 'gpu', selected: det.processor === 'gpu', disabled: !st.gpuAvailable && det.processor !== 'gpu' }, st.gpuAvailable ? `GPU (${st.gpuName || 'NVIDIA'})` : 'GPU (not available)'));
+  const fps = h('input', { type: 'number', min: 1, max: 10, value: det.fps });
+  const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
+
+  const statusBox = h('div', { class: 'detect-status' });
+  drawDetectorStatus(statusBox, det);
+  const camOptions = cams.map((c) => ({ value: c.id, label: c.name + (c.enabled ? '' : ' (disabled)') }));
+  async function automationDialog(a) {
+    if (!cams.length) return toast('Add a camera first (Cameras page).', 'err');
+    let devs;
+    try { devs = await api('GET', '/api/tuya/devices'); } catch (e) { return toast(e.message, 'err', 8000); }
+    const lights = devs.flatMap((d) => d.switchCodes.map((code) => ({ value: `${d.id}|${code}`, label: d.switchCodes.length > 1 ? `${d.name} (${code})` : d.name, name: d.name })));
+    if (a && !lights.some((l) => l.value === `${a.deviceId}|${a.switchCode}`)) lights.unshift({ value: `${a.deviceId}|${a.switchCode}`, label: `${a.deviceName} (not found in Tuya)`, name: a.deviceName });
+    if (!lights.length) return toast('No lights with an on/off switch in the Tuya project.', 'err');
+    const v = a ? { ...a, light: `${a.deviceId}|${a.switchCode}`, minConfidence: Math.round(a.minConfidence * 100) }
+      : { name: '', cameraId: cams[0].id, light: lights[0].value, from: '19:00', to: '07:00', offAfterMin: 5, minConfidence: 60, enabled: true };
+    formDialog(a ? 'Edit automation' : 'Add automation', [
+      { name: 'name', label: 'Name', required: true, placeholder: 'Gate light at night' },
+      { name: 'cameraId', label: 'When a person moves on camera', type: 'select', options: camOptions },
+      { name: 'light', label: 'Switch on light', type: 'select', options: lights },
+      { name: 'from', label: 'From', type: 'time', required: true, hint: `Server time (${det.timeZone}). From 19:00 to 07:00 crosses midnight. Same From and To: all day.` },
+      { name: 'to', label: 'To', type: 'time', required: true },
+      { name: 'offAfterMin', label: 'Switch off after (minutes without a person)', type: 'number', required: true },
+      { name: 'minConfidence', label: 'Minimum confidence (%)', type: 'number', required: true, hint: '30-95. Higher: fewer false alarms, but people far away can be missed.' },
+      { name: 'enabled', label: 'Enabled', type: 'checkbox' },
+    ], v, async (out) => {
+      const l = lights.find((x) => x.value === out.light);
+      const [deviceId, switchCode] = out.light.split('|');
+      const body = { name: out.name, cameraId: out.cameraId, deviceId, switchCode, deviceName: l ? l.name : deviceId, from: out.from, to: out.to, offAfterMin: Number(out.offAfterMin), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
+      if (a) await api('PUT', `/api/automations/${a.id}`, body); else await api('POST', '/api/automations', body);
+      toast('Automation saved.', 'ok');
+      loadAutomationSection();
+    }, a ? 'Save' : 'Add');
+  }
+
+  sec.replaceChildren(
+    h('h2', {}, 'Automations'),
+    h('p', { class: 'muted small' }, 'The portal watches cameras with AI. When a person moves, it switches on a smart light, and switches it off again after some minutes without a person. Each detection is kept with a picture on the Detections page.'),
+    h('form', {
+      class: 'settings-form',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        msg.textContent = '';
+        try {
+          await api('PUT', '/api/detection', { enabled: enabled.checked, processor: processor.value, fps: Number(fps.value) });
+          toast('Person detection saved.', 'ok');
+          loadAutomationSection();
+        } catch (err) { msg.textContent = err.message; }
+      },
+    },
+    statusBox,
+    h('label', { class: 'check' }, enabled, h('span', {}, 'Person detection')),
+    h('small', { class: 'muted' }, 'Off by default. While it is off, no camera is watched and no light is switched.'),
+    field('AI processing', processor, st.gpuAvailable ? 'CPU by default. The GPU handles more cameras and frames.' : 'CPU. For the GPU, deploy with DETECTOR_GPU=1 on a server with an NVIDIA GPU.'),
+    field('Frames per second per camera', fps, '1-10. 2 is enough to see a person walking; more needs more CPU or a GPU.'),
+    h('div', { class: 'form-actions' }, msg, h('button', { class: 'btn primary', type: 'submit' }, 'Save'))),
+    h('div', { class: 'section-head' }, h('h3', {}, 'Rules'), h('button', { class: 'btn primary', type: 'button', onclick: () => automationDialog(null) }, 'Add automation')),
+    autos.length
+      ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
+        h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Light', 'Hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
+        h('tbody', {}, autos.map((a) => h('tr', {},
+          h('td', {}, a.name), h('td', {}, a.camera), h('td', {}, a.deviceName),
+          h('td', {}, a.from === a.to ? 'All day' : `${a.from}-${a.to}`),
+          h('td', {}, `${a.offAfterMin} min`), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
+          h('td', {}, h('span', { class: 'chip ' + (a.enabled ? 'ok' : 'dim') }, a.enabled ? 'On' : 'Off')),
+          h('td', { class: 'actions' },
+            h('button', { class: 'btn small', type: 'button', onclick: () => automationDialog(a) }, 'Edit'),
+            h('button', { class: 'btn small danger', type: 'button', onclick: () => confirmDialog('Delete automation', `Delete "${a.name}"?`, 'Delete', async () => { await api('DELETE', `/api/automations/${a.id}`); toast('Automation deleted.'); loadAutomationSection(); }) }, 'Delete')))))))
+      : h('span', { class: 'muted' }, 'No automations yet. Set up the smart lights first, then add an automation.'));
+  // Keep the detector status fresh while the page is open.
+  const refresh = async () => {
+    if (!statusBox.isConnected) return;
+    try { drawDetectorStatus(statusBox, await api('GET', '/api/detection')); } catch { /* next time */ }
+    automationTimer = setTimeout(refresh, 15000);
+  };
+  automationTimer = setTimeout(refresh, 15000);
+}
+
+// What the detector reports: running or not, CPU or GPU, cameras, lights on.
+function drawDetectorStatus(box, det) {
+  const st = det.status;
+  const cams = Object.values(st.cameras || {});
+  const count = (s) => cams.filter((c) => c.state === s).length;
+  const chip = !det.enabled
+    ? h('span', { class: 'chip dim' }, 'Person detection is off')
+    : !st.online
+      ? h('span', { class: 'chip err', title: st.lastSeen ? `Last seen ${new Date(st.lastSeen).toLocaleString()}` : 'Never seen' }, 'Detector not running')
+      : h('span', { class: 'chip ok' }, `Running on ${st.device || 'CPU (no camera to watch)'}`);
+  box.replaceChildren(...[
+    h('div', { class: 'detect-line' }, chip,
+      det.enabled && st.online && h('small', { class: 'muted' }, cams.length ? `Watching ${cams.length} camera(s): ${count('running')} running${count('error') ? `, ${count('error')} with errors` : ''}` : 'No enabled automation: no camera is watched')),
+    det.processor === 'gpu' && st.online && st.device && !st.device.startsWith('GPU')
+      && h('div', { class: 'banner' }, `GPU chosen, but the AI runs on the CPU${st.gpuError ? `: ${st.gpuError}` : '.'}`),
+    det.lightsOn.length > 0 && h('small', { class: 'muted' }, 'Switched on now: ' + det.lightsOn.map((l) => `${l.name} (off at ${new Date(l.offAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`).join(', ')),
+  ].filter(Boolean));
+}
+
+// ---------- Detections ----------
+async function detectionsView(main) {
+  const body = h('div', {});
+  main.replaceChildren(body);
+  const when = (t) => new Date(t).toLocaleString([], { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  function show(e) {
+    const dlg = h('dialog', { class: 'snapshot' },
+      h('img', { src: `/api/detections/${e.id}/snapshot`, alt: `Person on ${e.camera}` }),
+      h('div', { class: 'bar' }, h('b', {}, `${e.camera}, ${when(e.t)}`), h('div', { class: 'spacer' }), h('button', { class: 'btn', onclick: () => dlg.close() }, 'Close')));
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+  async function load() {
+    const list = await api('GET', '/api/detections?limit=200');
+    if (!main.isConnected) return;
+    body.replaceChildren(
+      pageHead('Detections', 'People seen by the person detection, newest first, with what the automations did',
+        h('button', { class: 'btn', onclick: load }, 'Refresh'),
+        h('button', { class: 'btn danger', disabled: !list.length, onclick: () => confirmDialog('Clear detections', 'Delete every detection and its picture? This cannot be undone.', 'Clear', async () => { await api('DELETE', '/api/detections'); toast('Detections cleared.'); await load(); }) }, 'Clear')),
+      list.length
+        ? h('div', { class: 'detections' }, list.map((e) => h('div', { class: 'card detection' },
+          e.snapshot
+            ? h('button', { class: 'det-img', type: 'button', title: 'Show larger', onclick: () => show(e) }, h('img', { src: `/api/detections/${e.id}/snapshot`, alt: `Person on ${e.camera}`, loading: 'lazy', onerror: (ev) => ev.target.parentNode.replaceWith(h('div', { class: 'det-img none' }, 'Picture not available')) }))
+            : h('div', { class: 'det-img none' }, 'No picture'),
+          h('div', { class: 'det-text' },
+            h('div', { class: 'det-head' }, h('b', {}, e.camera), h('span', { class: 'chip info' }, `${Math.round(e.confidence * 100)}%`)),
+            h('small', { class: 'muted' }, e.last && e.last.slice(0, 16) !== e.t.slice(0, 16) ? `${when(e.t)} – ${when(e.last)}` : when(e.t)),
+            e.actions.length ? h('ul', {}, e.actions.map((a) => h('li', {}, a.text))) : h('small', { class: 'muted' }, 'No light switched')))))
+        : h('div', { class: 'card table-empty' }, 'No detections yet. Turn on person detection and add an automation in Settings.'));
+  }
+  await load();
 }
 
 // ---------- boot ----------

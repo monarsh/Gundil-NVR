@@ -66,8 +66,25 @@ elif [ -z "$(env_value PUBLIC_HOST)" ] || [ "$(env_value PUBLIC_HOST)" = "192.16
 fi
 echo "PUBLIC_HOST=$(env_value PUBLIC_HOST)"
 
+# Person detector: a shared secret with the portal, made once.
+if [ -z "$(env_value DETECTOR_TOKEN)" ]; then
+  set_env DETECTOR_TOKEN "$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)"
+  echo "Created DETECTOR_TOKEN in .env."
+fi
+# AI on an NVIDIA GPU (DETECTOR_GPU=1) needs the NVIDIA Container Toolkit, and
+# docker-compose.gpu.yml next to docker-compose.yml (COMPOSE_FILE in .env).
+if [ "$(env_value DETECTOR_GPU)" = 1 ]; then
+  docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia \
+    || die "DETECTOR_GPU=1 needs the NVIDIA Container Toolkit on this server (docker info lists no nvidia runtime). Install it, or set DETECTOR_GPU=0."
+  [ "$(env_value COMPOSE_FILE)" = "docker-compose.yml:docker-compose.gpu.yml" ] || set_env COMPOSE_FILE "docker-compose.yml:docker-compose.gpu.yml"
+  echo "Person detector: built for NVIDIA GPUs (choose GPU in Settings to use it)."
+else
+  if [ -n "$(env_value COMPOSE_FILE)" ]; then set_env COMPOSE_FILE "docker-compose.yml"; fi
+fi
+
 # 2. Build and start. Images left over from earlier deploys are removed
-# first (the running containers keep theirs); the build needs about 1 GB.
+# first (the running containers keep theirs); the build needs about 1 GB
+# (the person detector adds about 400 MB, or about 2 GB with DETECTOR_GPU=1).
 free_mb() { df -Pm "$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)" 2>/dev/null | awk 'NR==2 {print $4}'; }
 docker image prune -f >/dev/null 2>&1 || true
 FREE="$(free_mb || true)"

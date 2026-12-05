@@ -39,7 +39,10 @@ Two programs:
    - Node.js 20+ with no build step and no npm dependencies.
    - It shows RTSP cameras live in the browser through MediaMTX (WebRTC, no transcoding).
    - It manages users, sites, cameras and recorders.
-   - It runs in Docker (`docker-compose.yml`: `app` + `mediamtx`).
+   - It runs in Docker (`docker-compose.yml`: `app` + `mediamtx` + `detector`).
+   - Person detection: the `detector` container (`detector/`, Python 3.12, ONNX Runtime,
+     YOLOX-Nano) watches cameras and reports people to the portal. The portal switches Tuya
+     lights. Off by default.
 2. **Gundil Recorder** (`recorder/`)
    - Python 3, standard library only, version 1.0.0 in `recorder/sprec/__init__.py`.
    - It runs at each site, records cameras to 5-minute MP4 files with ffmpeg (no
@@ -58,6 +61,10 @@ Two programs:
 | `server/mediamtx.js` | Syncs camera paths to MediaMTX |
 | `server/recorders.js`, `recorder-sync.js` | Calls the recorder APIs; pushes the camera list to recorders |
 | `server/recorder-install.js`, `recorder-package.js` | Installs recorders over SSH (`recorder/deploy.sh`); builds the update tarball |
+| `server/tuya.js` | Tuya Cloud API client (token, HMAC-SHA256 signing, devices, switch commands) |
+| `server/automations.js` | Rules: person on camera → light on within the hours; off after N minutes without a person |
+| `server/detections.js` | Detections with snapshots, `DATA_DIR/detections.json` + `DATA_DIR/snapshots/` (newest 500) |
+| `detector/detector.py` | The detector container: reads cameras over RTSP from MediaMTX, motion check, person model, events |
 | `public/app.js`, `style.css`, `index.html` | Single-page web interface, plain JavaScript |
 
 - **Logo and icon.** `public/img/gundil-icon.svg` (app icon: yellow square, the favicon),
@@ -65,6 +72,24 @@ Two programs:
   The recorder has copies in `recorder/sprec/web/`. The Windows setup uses
   `recorder/windows/gundil.ico`. The mark is a "G" made from a camera lens, with a red record
   dot. To change it, edit the SVG files, then render the PNG and ICO files again.
+- **Person detection.**
+  - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second
+    (`DEFAULT_DETECTION` in `server/store.js`). A restored backup without these keys gets the
+    defaults.
+  - Data: `db.integrations.tuya` (Access Secret never sent to the browser; only its last 4
+    characters), `db.detection`, `db.automations`, and lights switched on in `db.meta.lights`
+    (so a restart still switches them off). All of it is in the backup; the snapshots are not.
+  - The detector knows no rules or keys. It polls `POST /api/internal/detector/config` every
+    5 s and sends `POST /api/internal/detector/events` (person + JPEG). Both need
+    `DETECTOR_TOKEN` and are refused (404) through the reverse proxy (`X-Forwarded-*`).
+  - The detector reads the sub-stream (`c<id>s`) when the camera has one, from MediaMTX RTSP
+    (`:8554`, compose network only).
+  - A person is reported only when the person box also moves. One event per camera at most
+    every 5 s. An episode ends after 60 s without a person; each episode is one detection.
+  - GPU: `DETECTOR_GPU=1` builds the image with `onnxruntime-gpu` and adds
+    `docker-compose.gpu.yml` (through `COMPOSE_FILE` in `.env`). The admin then chooses GPU in
+    Settings; the portal allows it only when the detector reports a GPU. Without one, the
+    detector runs on the CPU and reports why.
 - **CSRF.** Every non-GET API request must send the header `x-requested-with: camwall`.
 - **Backup file format.** `SPBAK1` + salt(16) + iv(12) + tag(16) + AES-256-GCM(gzip(JSON)).
   The key comes from the password through scrypt (N=2^15, r=8, p=1).
@@ -103,6 +128,22 @@ Recorder unit tests (74, all pass):
 cd recorder && python3 -m unittest discover -s tests
 ```
 
+Portal unit tests (Tuya signing, automation rules; 11, all pass):
+
+```bash
+node --test server/tests/*.test.js
+```
+
+Detector unit tests (13, all pass). They need `pip install -r requirements.txt
+onnxruntime==1.32.0` and the model (`python fetch_model.py model`); the person tests also need
+`TEST_PERSON_IMAGE` and `TEST_PERSON_VIDEO` (OpenCV's `messi5.jpg` and `vtest.avi`):
+
+```bash
+cd detector && python3 -m unittest discover -s tests
+```
+
+- Tuya without a real account: set `TUYA_BASE=http://127.0.0.1:<port>` to a fake server.
+
 Portal: run MediaMTX and the server with a temporary data folder:
 
 ```bash
@@ -136,7 +177,11 @@ scripts/deploy.sh user@server
 
 - It copies the files to `~/Gundil-NVR` over SSH and runs `scripts/remote-deploy.sh` on the server.
 - `remote-deploy.sh` prunes old Docker images.
-- It stops when the server has less than 1000 MB free.
+- It stops when the server has less than 1000 MB free. The detector image needs about 650 MB
+  (about 2 GB more with `DETECTOR_GPU=1`).
+- It creates `DETECTOR_TOKEN` in `.env` once. With `DETECTOR_GPU=1` it sets `COMPOSE_FILE` to
+  add `docker-compose.gpu.yml`, and stops when Docker has no `nvidia` runtime (NVIDIA
+  Container Toolkit missing).
 - It shows the first admin's temporary password on every deploy until it is changed. The portal
   keeps it in `DATA_DIR/initial-admin-password` (mode 600) and deletes the file when that
   account gets another password. Tested with Docker in a cloud session, with stand-in images.
@@ -162,6 +207,14 @@ Everything requested is done and pushed to `main`.
   old product names, and they have the new logo.
 - A cloud session cannot create or delete releases or tags (the GitHub proxy refuses). It can
   read releases and workflow runs.
+
+**Person detection and Tuya lights (2026-12-05):** done.
+- Tested in a cloud session: the detector image builds; with MediaMTX serving a video of
+  people walking, it reported people, the portal switched a light on and off through a fake
+  Tuya server, and the Detections page showed the snapshot. Turning detection off stopped the
+  camera and switched the light off. Tuya signing matches Tuya's documented examples.
+- Not tested: a real Tuya account and light, a real camera, an NVIDIA GPU. The owner sets up
+  the Tuya project (README, section Person detection and smart lights).
 
 **Portal deploy:** the portal on the owner's server does not run this version yet. The owner
 runs `scripts/deploy.sh user@server`.

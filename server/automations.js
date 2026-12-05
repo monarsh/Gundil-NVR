@@ -1,0 +1,121 @@
+'use strict';
+// Automations: a person seen on a camera switches on a Tuya light, only within
+// the automation's hours, and switches it off again after N minutes without a
+// person. The detector container only reports "person on camera X"; every
+// rule and every secret lives here.
+//
+// Lights this feature switched on are kept in db.meta.lights, keyed by
+// "<deviceId>|<switch code>", with the time they go off, so a portal restart
+// still switches them off.
+const EPISODE_GAP_MS = 60 * 1000; // no person for this long ends an episode
+const OFF_RETRY_LOG_EVERY = 20; // failed switch-off attempts between log lines
+
+function minutes(hhmm) {
+  const m = /^(\d{2}):(\d{2})$/.exec(hhmm || '');
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+// Is `date` (local time, TZ of the server) within from-to? The range may cross
+// midnight (19:00-07:00). from === to means all day.
+function inHours(from, to, date = new Date()) {
+  const f = minutes(from); const t = minutes(to);
+  if (f === null || t === null || f === t) return true;
+  const cur = date.getHours() * 60 + date.getMinutes();
+  return f < t ? cur >= f && cur < t : cur >= f || cur < t;
+}
+
+function create({ db, store, activity, detections, tuya }) {
+  const episodes = new Map(); // cameraId -> { id, lastAt, noted:Set }
+  const busy = new Set(); // light keys with a command in flight
+  const lights = () => (db.meta.lights = db.meta.lights && typeof db.meta.lights === 'object' ? db.meta.lights : {});
+  const log = (action, detail) => activity.add({ user: 'portal', role: '', action, detail });
+  const lightName = (a) => a.deviceName || a.deviceId;
+
+  async function handleEvent({ cameraId, confidence, jpeg }) {
+    if (!db.detection.enabled) return { ignored: 'person detection is off' };
+    const cam = db.cameras.find((c) => c.id === cameraId);
+    if (!cam) return { ignored: 'unknown camera' };
+    const autos = db.automations.filter((a) => a.enabled && a.cameraId === cameraId && confidence >= a.minConfidence);
+    if (!autos.length) return { ignored: 'no automation for this camera at this confidence' };
+
+    const now = Date.now();
+    let ep = episodes.get(cameraId);
+    if (!ep || now - ep.lastAt > EPISODE_GAP_MS) {
+      const entry = detections.add({ cameraId, camera: cam.name, confidence, jpeg });
+      ep = { id: entry.id, lastAt: now, noted: new Set() };
+      episodes.set(cameraId, ep);
+      log('Person detected', `${cam.name} (${Math.round(confidence * 100)}%)`);
+    } else {
+      ep.lastAt = now;
+      detections.touch(ep.id, confidence);
+    }
+
+    for (const a of autos) {
+      if (!inHours(a.from, a.to)) {
+        if (!ep.noted.has(a.id)) {
+          ep.noted.add(a.id);
+          detections.addAction(ep.id, `${lightName(a)}: not switched (outside ${a.from}-${a.to})`);
+        }
+        continue;
+      }
+      const key = `${a.deviceId}|${a.switchCode}`;
+      const offAt = now + a.offAfterMin * 60000;
+      const st = lights()[key];
+      if (st) { // already on (by this feature): keep it on longer
+        if (offAt > st.offAt) { st.offAt = offAt; st.offAfterMin = a.offAfterMin; store.save(); }
+        continue;
+      }
+      if (busy.has(key)) continue;
+      busy.add(key);
+      try {
+        await tuya().setSwitch(a.deviceId, a.switchCode, true);
+        lights()[key] = { deviceId: a.deviceId, code: a.switchCode, name: lightName(a), onAt: now, offAt, offAfterMin: a.offAfterMin, fails: 0 };
+        store.save();
+        detections.addAction(ep.id, `${lightName(a)} switched on`);
+        log('Light switched on', `${lightName(a)}: person on ${cam.name}`);
+      } catch (e) {
+        detections.addAction(ep.id, `${lightName(a)}: could not switch on (${e.message})`);
+        log('Light switch failed', `${lightName(a)}: ${e.message}`);
+      } finally {
+        busy.delete(key);
+      }
+    }
+    return { episode: ep.id };
+  }
+
+  async function switchOff(key, reason) {
+    const st = lights()[key];
+    if (!st || busy.has(key)) return;
+    busy.add(key);
+    try {
+      await tuya().setSwitch(st.deviceId, st.code, false);
+      delete lights()[key];
+      store.save();
+      log('Light switched off', `${st.name}: ${reason}`);
+    } catch (e) {
+      st.fails = (st.fails || 0) + 1;
+      store.save();
+      if (st.fails % OFF_RETRY_LOG_EVERY === 1) log('Light switch failed', `${st.name}: could not switch off (${e.message}); trying again`);
+    } finally {
+      busy.delete(key);
+    }
+  }
+
+  // Every 15 s: switch off the lights whose time is up.
+  async function tick() {
+    const now = Date.now();
+    for (const [key, st] of Object.entries(lights())) {
+      if (st.offAt <= now) await switchOff(key, `no person for ${st.offAfterMin} min`);
+    }
+  }
+
+  // Person detection turned off: switch off what this feature switched on.
+  async function allOff(reason) {
+    episodes.clear();
+    for (const key of Object.keys(lights())) await switchOff(key, reason);
+  }
+
+  return { handleEvent, tick, allOff, lightsOn: () => Object.values(lights()) };
+}
+
+module.exports = { create, inHours, minutes };

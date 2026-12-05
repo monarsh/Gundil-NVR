@@ -7,6 +7,7 @@ services:
     environment:
       MTX_APIADDRESS: ":9997"      # reachable only on the compose network
       MTX_WEBRTCADDRESS: ":8889"   # reachable only on the compose network
+      MTX_RTSPADDRESS: ":8554"     # for the detector; reachable only on the compose network
       MTX_WEBRTCADDITIONALHOSTS: "${PUBLIC_HOST:?Set PUBLIC_HOST in .env to the IP or DNS name browsers use to reach this server}"
     ports:
       - "8189:8189/udp"            # WebRTC media
@@ -23,10 +24,28 @@ services:
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
       COOKIE_SECURE: "${COOKIE_SECURE:-0}"
       TRUST_PROXY: "${TRUST_PROXY:-0}"
+      TZ: "${TZ:-UTC}"             # local time for the automations' hours
+      DETECTOR_TOKEN: "${DETECTOR_TOKEN:-}"
     volumes:
       - data:/data
     ports:
       - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-3000}:3000"   # localhost only: put nginx/HTTPS in front
+
+  # Person detection (off until an admin turns it on in Settings). AI on the
+  # CPU by default; DETECTOR_GPU=1 in .env builds it for NVIDIA GPUs
+  # (with docker-compose.gpu.yml, which scripts/remote-deploy.sh adds).
+  detector:
+    build:
+      context: ./detector
+      args:
+        GPU: "${DETECTOR_GPU:-0}"
+    restart: unless-stopped
+    depends_on: [app, mediamtx]
+    environment:
+      PORTAL_URL: http://app:3000
+      RTSP_BASE: rtsp://mediamtx:8554
+      DETECTOR_TOKEN: "${DETECTOR_TOKEN:?Set DETECTOR_TOKEN in .env (scripts/remote-deploy.sh creates it)}"
+    cpus: "${DETECTOR_CPUS:-1.0}"
 
 volumes:
   data:

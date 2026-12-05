@@ -4,3 +4,4 @@ node_modules/
 backups/
 __pycache__/
 recorder-dist/
+detector/model/

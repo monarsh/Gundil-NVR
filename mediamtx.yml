@@ -18,8 +18,15 @@ webrtcIPsFromInterfaces: yes
 # (set with env MTX_WEBRTCADDITIONALHOSTS).
 webrtcAdditionalHosts: []
 
+# RTSP: only for the person detector (docker compose service "detector"),
+# which reads the watched cameras here. Never publish this port; in Docker it is
+# set to :8554 on the private compose network (env MTX_RTSPADDRESS).
+rtsp: yes
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+rtspEncryption: "no"
+
 # Everything else is off.
-rtsp: no
 rtmp: no
 hls: no
 srt: no

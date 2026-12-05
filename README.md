@@ -77,6 +77,11 @@ admins, operators and viewers.
   Access choices: **dashboard, live view, sites, cameras**, or the same
   **with recordings**. Operators and viewers
   can be limited to chosen sites.
+- **Person detection and smart lights.** The portal can watch cameras with
+  AI and switch on a Tuya / Smart Life light when a person moves, only
+  within set hours, and switch it off again after some minutes without a
+  person. Each detection is kept with a picture. Off by default; see
+  [Person detection and smart lights](#person-detection-and-smart-lights).
 
 ## Deploy
 
@@ -137,12 +142,75 @@ In another:
 npm start
 ```
 
+For person detection without Docker, run the detector too (Python 3.10+;
+`DETECTOR_TOKEN` must be the same for both, at least 16 characters):
+
+```bash
+cd detector && pip install -r requirements.txt onnxruntime==1.32.0 && python fetch_model.py model
+```
+
+```bash
+DETECTOR_TOKEN=<token> PORTAL_URL=http://127.0.0.1:3000 RTSP_BASE=rtsp://127.0.0.1:8554 MODEL_PATH=model/yolox_nano.onnx python detector.py
+```
+
+## Person detection and smart lights
+
+When a camera sees a person move, the portal switches on a smart light (Tuya,
+Smart Life or Tuya Smart app), and switches it off again after some minutes
+without a person. Admins set this up in **Settings**; the **Detections** page
+shows each detection with a picture and what the lights did.
+
+- **Off by default.** While **Person detection** is off, no camera is watched,
+  the AI uses no CPU or GPU, and no light is switched. Turning it off also
+  switches off the lights it switched on.
+- **Where the AI runs.** The `detector` container on the portal server reads
+  each watched camera through MediaMTX (sub-stream when the camera has one),
+  about 2 frames per second, and looks for a moving person (YOLOX-Nano model,
+  Apache-2.0). It reports only "person on camera X" with a picture; the rules,
+  the Tuya keys and the lights stay in the portal. Watched cameras stay
+  connected all the time, so video flows from their site to the portal.
+- **CPU or GPU.** **AI processing** is CPU by default; one CPU core handles
+  about 4-6 cameras at 2 frames per second (`DETECTOR_CPUS` limits it, default
+  1). For an NVIDIA GPU, install the NVIDIA driver and the NVIDIA Container
+  Toolkit on the server, set `DETECTOR_GPU=1` in `.env`, deploy again (the
+  image is about 2 GB bigger), then choose **GPU** in Settings. When the GPU
+  cannot start, the detector uses the CPU and Settings shows why.
+
+### Set up
+
+1. **Tuya Cloud project.** Sign in at [iot.tuya.com](https://iot.tuya.com),
+   **Cloud → Development → Create Cloud Project**. Choose the data centre of
+   your app account (the region you chose when you made the Smart Life
+   account). Keep the API services it offers (IoT Core, Authorization Token
+   Management).
+2. **Link the app.** In the project: **Devices → Link App Account → Add App
+   Account**, then scan the QR code in the Smart Life or Tuya Smart app (**Me**,
+   the scan icon at the top). The app's devices then show in the project.
+3. **Settings → Smart lights (Tuya).** Choose the data centre, enter the
+   project's **Access ID** and **Access Secret** (project **Overview**), and
+   **Save**. **Test connection**, then **Show lights**: **Test** switches a
+   light on for 5 seconds. The app account UID is optional (**Devices → Link
+   App Account**); with it, only that account's devices are listed.
+4. **Settings → Automations.** **Add automation**: the camera, the light,
+   the hours (from 19:00 to 07:00 crosses midnight; the same time twice means
+   all day), the minutes without a person before it switches off, and the
+   minimum confidence (default 60%). Then tick **Person detection** and
+   **Save**. The status line shows whether the detector runs, on CPU or GPU,
+   and which lights are on.
+
+The hours use the server's time zone, `TZ` in `.env` (default UTC). Every
+detection and every light switched on or off goes in the activity log too.
+The pictures are kept in the data folder (the newest 500 detections); they are
+not in the backup. Tuya Cloud needs internet at the light's site and at the
+portal.
+
 ## Backup and restore
 
 **Settings → Backup** (admins):
 
 - **Download backup** saves everything in one file: users, sites, cameras,
-  settings, recorders with their access keys, the activity log, the
+  settings, smart light settings and automations, recorders with their access
+  keys, the activity log, the
   remembered SSH host keys, and each recorder's own settings (cameras,
   storage, admin account, portal keys). Not the recordings, which stay on the
   recorders. The file (`.spbak`) is encrypted (AES-256-GCM, key from the
@@ -185,6 +253,10 @@ browser and network.
 | `COOKIE_SECURE` | `0` | Set `1` behind HTTPS |
 | `TRUST_PROXY` | `0` | Set `1` behind a reverse proxy (uses `X-Forwarded-For`) |
 | `COMPOSE_PROJECT_NAME` | `gundil-nvr` | Docker only: names of the containers and the data volume |
+| `TZ` | `UTC` | Time zone of the automation hours |
+| `DETECTOR_TOKEN` | made by `remote-deploy.sh` | Shared secret between the portal and the detector container |
+| `DETECTOR_GPU` | `0` | `1`: build the detector for NVIDIA GPUs (needs the NVIDIA Container Toolkit) |
+| `DETECTOR_CPUS` | `1.0` | CPU cores the detector may use |
 
 ## Security notes
 

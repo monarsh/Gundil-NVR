@@ -1,0 +1,144 @@
+"""Detector tests. Run from detector/: python -m unittest discover -s tests
+
+The model tests need the model (python fetch_model.py model) and, for the
+person checks, sample media named in the environment:
+  TEST_PERSON_IMAGE  a photo with a person (e.g. OpenCV's samples/data/messi5.jpg)
+  TEST_PERSON_VIDEO  a video of people walking (e.g. OpenCV's samples/data/vtest.avi)
+Without them those tests are skipped.
+"""
+import os
+import sys
+import unittest
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import detector as d  # noqa: E402
+
+MODEL = os.environ.get("MODEL_PATH") or os.path.join(os.path.dirname(HERE), "model", "yolox_nano.onnx")
+
+
+def frame(value=0, w=320, h=240):
+    return np.full((h, w, 3), value, dtype=np.uint8)
+
+
+class MotionTests(unittest.TestCase):
+    def test_first_frame_and_still_scene_give_no_motion(self):
+        g = d.MotionGate()
+        self.assertIsNone(g.update(frame(50)))
+        self.assertIsNone(g.update(frame(50)))
+
+    def test_moving_block_is_motion_in_its_box_only(self):
+        g = d.MotionGate()
+        a, b = frame(30), frame(30)
+        b[100:200, 40:100] = 220  # something appears on the left
+        g.update(a)
+        mask = g.update(b)
+        self.assertIsNotNone(mask)
+        self.assertTrue(d.moving_in_box(mask, (40, 100, 100, 200), b.shape))
+        self.assertFalse(d.moving_in_box(mask, (220, 20, 300, 120), b.shape))
+
+    def test_tiny_noise_is_not_motion(self):
+        g = d.MotionGate()
+        a, b = frame(30), frame(30)
+        b[5:7, 5:7] = 255
+        g.update(a)
+        self.assertIsNone(g.update(b))
+
+
+class FakeModel:
+    def __init__(self, persons):
+        self.persons = persons
+
+    def detect(self, frame, min_score=0.3):
+        return [p for p in self.persons if p[4] >= min_score]
+
+
+class AnalyzerTests(unittest.TestCase):
+    def setUp(self):
+        self.t = 0.0
+        self.a = d.Analyzer(FakeModel([(40, 100, 100, 200, 0.9)]), 0.6, clock=lambda: self.t)
+        self.moving = frame(30), frame(30)
+        self.moving[1][100:200, 40:100] = 220
+
+    def test_moving_person_gives_one_event_then_throttles(self):
+        self.a.analyse(self.moving[0])
+        self.assertEqual(0.9, self.a.analyse(self.moving[1])[0])
+        self.t = 1.0
+        self.assertIsNone(self.a.analyse(self.moving[0]))  # within EVENT_EVERY
+        self.t = d.EVENT_EVERY + 1
+        self.assertIsNotNone(self.a.analyse(self.moving[1]))
+
+    def test_still_person_gives_no_event(self):
+        self.a.analyse(frame(30))
+        self.assertIsNone(self.a.analyse(frame(30)))
+
+    def test_motion_outside_the_person_gives_no_event(self):
+        a = d.Analyzer(FakeModel([(220, 20, 300, 120, 0.9)]), 0.6, clock=lambda: self.t)
+        a.analyse(self.moving[0])
+        self.assertIsNone(a.analyse(self.moving[1]))
+
+    def test_low_confidence_gives_no_event(self):
+        a = d.Analyzer(FakeModel([(40, 100, 100, 200, 0.5)]), 0.6, clock=lambda: self.t)
+        a.analyse(self.moving[0])
+        self.assertIsNone(a.analyse(self.moving[1]))
+
+
+class AppTests(unittest.TestCase):
+    def test_detection_off_starts_no_camera_and_loads_no_model(self):
+        app = d.App()
+        app.apply({"enabled": False, "processor": "cpu", "fps": 2, "cameras": [{"cameraId": "x", "name": "x", "path": "cx", "minConfidence": 0.6}]})
+        self.assertEqual({}, app.workers)
+        self.assertIsNone(app.model)
+
+
+@unittest.skipUnless(os.path.exists(MODEL), "model not downloaded (python fetch_model.py model)")
+class ModelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.model = d.PersonModel(MODEL, "cpu")
+
+    def test_cpu_by_default(self):
+        self.assertEqual("CPU", self.model.device)
+
+    def test_gpu_asked_without_gpu_falls_back_to_cpu_with_a_reason(self):
+        m = d.PersonModel(MODEL, "gpu")
+        if m.on_gpu:
+            self.skipTest("this machine has a GPU")
+        self.assertEqual("CPU", m.device)
+        self.assertTrue(m.gpu_error)
+
+    def test_empty_scene_has_no_person(self):
+        self.assertEqual([], self.model.detect(frame(120, 640, 480), 0.5))
+
+    @unittest.skipUnless(os.environ.get("TEST_PERSON_IMAGE"), "TEST_PERSON_IMAGE not set")
+    def test_person_photo(self):
+        import cv2
+
+        img = cv2.imread(os.environ["TEST_PERSON_IMAGE"])
+        persons = self.model.detect(img, 0.5)
+        self.assertGreaterEqual(len(persons), 1)
+
+    @unittest.skipUnless(os.environ.get("TEST_PERSON_VIDEO"), "TEST_PERSON_VIDEO not set")
+    def test_people_walking_give_events(self):
+        import cv2
+
+        cap = cv2.VideoCapture(os.environ["TEST_PERSON_VIDEO"])
+        t = [0.0]
+        a = d.Analyzer(self.model, 0.5, clock=lambda: t[0])
+        events = 0
+        for i in range(120):  # 12 s at 10 fps; analyse 2 frames per second
+            ok, img = cap.read()
+            if not ok:
+                break
+            if i % 5:
+                continue
+            t[0] = i / 10
+            if a.analyse(img):
+                events += 1
+        self.assertGreaterEqual(events, 2)  # throttled to one per EVENT_EVERY seconds
+
+
+if __name__ == "__main__":
+    unittest.main()

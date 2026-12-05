@@ -29,7 +29,7 @@ FROM node:22-alpine
 WORKDIR /app
 # ssh, bash and tar: installing recorders at sites from the portal (recorder/deploy.sh);
 # curl and xz: the static ffmpeg it brings to OpenWrt routers.
-RUN apk add --no-cache openssh-client bash tar curl xz
+RUN apk add --no-cache openssh-client bash tar curl xz tzdata
 COPY package.json ./
 COPY server ./server
 COPY public ./public

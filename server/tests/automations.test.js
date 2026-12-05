@@ -1,0 +1,89 @@
+'use strict';
+// The automation rules, with a fake Tuya client and in-memory stores.
+const test = require('node:test');
+const assert = require('node:assert');
+const { create, inHours } = require('../automations');
+
+const at = (hh, mm) => { const d = new Date(2026, 0, 1, hh, mm); return d; };
+
+test('hours: same-day and across midnight', () => {
+  assert.strictEqual(inHours('08:00', '17:00', at(12, 0)), true);
+  assert.strictEqual(inHours('08:00', '17:00', at(17, 0)), false);
+  assert.strictEqual(inHours('19:00', '07:00', at(23, 30)), true);
+  assert.strictEqual(inHours('19:00', '07:00', at(6, 59)), true);
+  assert.strictEqual(inHours('19:00', '07:00', at(7, 0)), false);
+  assert.strictEqual(inHours('19:00', '07:00', at(12, 0)), false);
+  assert.strictEqual(inHours('00:00', '00:00', at(12, 0)), true); // all day
+});
+
+function setup({ enabled = true, from = '00:00', to = '00:00', fail = false } = {}) {
+  const calls = [];
+  const logs = [];
+  const eps = [];
+  const db = {
+    detection: { enabled },
+    cameras: [{ id: 'cam1', name: 'Gate' }],
+    automations: [{ id: 'a1', name: 'Gate light', cameraId: 'cam1', deviceId: 'dev1', deviceName: 'Gate lamp', switchCode: 'switch_led', from, to, offAfterMin: 5, minConfidence: 0.6, enabled: true }],
+    meta: {},
+  };
+  const detections = {
+    add: (e) => { const x = { id: `e${eps.length}`, ...e, actions: [] }; eps.push(x); return x; },
+    touch: () => {},
+    addAction: (id, t) => eps.find((e) => e.id === id).actions.push(t),
+  };
+  const client = { setSwitch: async (id, code, v) => { if (fail) throw new Error('offline'); calls.push([id, code, v]); } };
+  const auto = create({ db, store: { save() {} }, activity: { add: (e) => logs.push(e) }, detections, tuya: () => client });
+  return { db, calls, logs, eps, auto };
+}
+
+test('person switches the light on once, then off after the time', async () => {
+  const s = setup();
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.8 });
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
+  assert.deepStrictEqual(s.calls, [['dev1', 'switch_led', true]]);
+  assert.strictEqual(s.eps.length, 1); // one episode
+  assert.deepStrictEqual(s.eps[0].actions, ['Gate lamp switched on']);
+  await s.auto.tick(); // not yet
+  assert.strictEqual(s.calls.length, 1);
+  s.db.meta.lights['dev1|switch_led'].offAt = Date.now() - 1;
+  await s.auto.tick();
+  assert.deepStrictEqual(s.calls[1], ['dev1', 'switch_led', false]);
+  assert.deepStrictEqual(s.db.meta.lights, {});
+});
+
+test('detection off: nothing happens', async () => {
+  const s = setup({ enabled: false });
+  const r = await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
+  assert.match(r.ignored, /off/);
+  assert.strictEqual(s.calls.length, 0);
+  assert.strictEqual(s.eps.length, 0);
+});
+
+test('low confidence: nothing happens', async () => {
+  const s = setup();
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.4 });
+  assert.strictEqual(s.calls.length, 0);
+});
+
+test('outside the hours: logged, light not switched', async () => {
+  const now = new Date();
+  const h = (n) => String((now.getHours() + n + 24) % 24).padStart(2, '0') + ':00';
+  const s = setup({ from: h(2), to: h(3) }); // a window that excludes now
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
+  assert.strictEqual(s.calls.length, 0);
+  assert.match(s.eps[0].actions[0], /not switched \(outside/);
+});
+
+test('turning detection off switches off what it switched on', async () => {
+  const s = setup();
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
+  await s.auto.allOff('person detection turned off');
+  assert.deepStrictEqual(s.calls.map((c) => c[2]), [true, false]);
+});
+
+test('Tuya failure is logged', async () => {
+  const s = setup({ fail: true });
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
+  assert.match(s.eps[0].actions[0], /could not switch on \(offline\)/);
+  assert.ok(s.logs.some((l) => l.action === 'Light switch failed'));
+});

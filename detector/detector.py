@@ -1,0 +1,375 @@
+"""Gundil NVR person detector.
+
+Runs next to the portal (docker compose service "detector"). It asks the
+portal which cameras to watch, reads each camera's stream from MediaMTX,
+and reports "a person is moving on camera X" back to the portal, with a
+snapshot. It knows no secrets and no rules: the portal decides what to do
+(switch a Tuya light on, log, ...).
+
+Per camera, a few frames per second:
+  1. Motion check (frame difference, cheap). No motion: nothing else runs.
+  2. Person model (YOLOX-Nano, ONNX Runtime, CPU or NVIDIA GPU).
+  3. A person counts only when the motion is inside the person's box
+     ("human movement"): a poster or a parked person-shaped thing does not.
+
+Environment:
+  PORTAL_URL      http://app:3000
+  DETECTOR_TOKEN  shared secret with the portal (required)
+  RTSP_BASE       rtsp://mediamtx:8554
+  MODEL_PATH      /app/model/yolox_nano.onnx
+"""
+import base64
+import json
+import logging
+import os
+import shutil
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import cv2
+import numpy as np
+
+log = logging.getLogger("detector")
+
+PORTAL_URL = os.environ.get("PORTAL_URL", "http://app:3000").rstrip("/")
+TOKEN = os.environ.get("DETECTOR_TOKEN", "")
+RTSP_BASE = os.environ.get("RTSP_BASE", "rtsp://mediamtx:8554").rstrip("/")
+MODEL_PATH = os.environ.get("MODEL_PATH", "/app/model/yolox_nano.onnx")
+POLL_SECONDS = 5
+EVENT_EVERY = 5.0  # seconds between events for one camera while a person stays
+INPUT = 416  # YOLOX-Nano input size
+PERSON = 0  # COCO class id
+
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
+
+
+# ---------- motion ----------
+class MotionGate:
+    """Frame difference on a small grey copy. Returns a motion mask (or None)."""
+
+    def __init__(self, width=160, threshold=25, min_fraction=0.003):
+        self.width = width
+        self.threshold = threshold
+        self.min_fraction = min_fraction
+        self.prev = None
+
+    def update(self, frame):
+        h, w = frame.shape[:2]
+        small = cv2.resize(frame, (self.width, max(1, round(h * self.width / w))), interpolation=cv2.INTER_AREA)
+        grey = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+        prev, self.prev = self.prev, grey
+        if prev is None or prev.shape != grey.shape:
+            return None
+        mask = cv2.threshold(cv2.absdiff(prev, grey), self.threshold, 255, cv2.THRESH_BINARY)[1]
+        mask = cv2.dilate(mask, None, iterations=2)
+        if np.count_nonzero(mask) < self.min_fraction * mask.size:
+            return None
+        return mask
+
+
+def moving_in_box(mask, box, frame_shape, min_fraction=0.02):
+    """Is there motion inside box (x1, y1, x2, y2 in frame pixels)?"""
+    if mask is None:
+        return False
+    fh, fw = frame_shape[:2]
+    mh, mw = mask.shape[:2]
+    x1, y1, x2, y2 = box
+    sx, sy = mw / fw, mh / fh
+    a, b = max(0, int(x1 * sx)), max(0, int(y1 * sy))
+    c, d = min(mw, int(np.ceil(x2 * sx))), min(mh, int(np.ceil(y2 * sy)))
+    if c <= a or d <= b:
+        return False
+    region = mask[b:d, a:c]
+    return np.count_nonzero(region) >= min_fraction * region.size
+
+
+# ---------- person model ----------
+def gpu_probe():
+    """(available, name): can this container run the model on an NVIDIA GPU?
+    Needs the GPU image (CUDA provider) and a GPU that nvidia-smi sees."""
+    try:
+        import onnxruntime as ort
+
+        ort.set_default_logger_severity(3)  # errors only (no telemetry warnings)
+        cuda = "CUDAExecutionProvider" in ort.get_available_providers()
+    except ImportError:
+        return False, ""
+    name = gpu_name() if cuda else ""
+    return bool(cuda and name), name
+
+
+def gpu_name():
+    if not shutil.which("nvidia-smi"):
+        return ""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True, timeout=10)
+        return out.stdout.strip().splitlines()[0] if out.returncode == 0 and out.stdout.strip() else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+class PersonModel:
+    """YOLOX-Nano on ONNX Runtime. processor: 'cpu' or 'gpu' (CUDA)."""
+
+    def __init__(self, path, processor="cpu"):
+        import onnxruntime as ort
+
+        ort.set_default_logger_severity(3)  # errors only (no telemetry warnings)
+        self.processor_wanted = processor
+        self.gpu_available = "CUDAExecutionProvider" in ort.get_available_providers()
+        self.gpu_error = ""
+        providers = ["CPUExecutionProvider"]
+        if processor == "gpu":
+            if self.gpu_available:
+                if hasattr(ort, "preload_dlls"):
+                    try:
+                        ort.preload_dlls()  # CUDA/cuDNN from the pip packages
+                    except Exception as e:  # noqa: BLE001 - reported, then CPU
+                        self.gpu_error = f"CUDA libraries: {e}"
+                providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+            else:
+                self.gpu_error = "this detector image has no GPU support (deploy with DETECTOR_GPU=1)"
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 2
+        try:
+            self.session = ort.InferenceSession(path, sess_options=opts, providers=providers)
+        except Exception as e:  # noqa: BLE001 - GPU set-up failed: fall back to the CPU
+            if providers[0] == "CPUExecutionProvider":
+                raise
+            self.gpu_error = f"GPU could not start: {e}"
+            self.session = ort.InferenceSession(path, sess_options=opts, providers=["CPUExecutionProvider"])
+        self.on_gpu = self.session.get_providers()[0] == "CUDAExecutionProvider"
+        if processor == "gpu" and not self.on_gpu and not self.gpu_error:
+            self.gpu_error = "no NVIDIA GPU reachable from the container"
+        self.gpu_name = gpu_name() if self.gpu_available else ""
+        self.input_name = self.session.get_inputs()[0].name
+        self.grids, self.strides = self._grids()
+        self.lock = threading.Lock()
+
+    @property
+    def device(self):
+        return f"GPU: {self.gpu_name or 'NVIDIA'}" if self.on_gpu else "CPU"
+
+    @staticmethod
+    def _grids():
+        grids, strides = [], []
+        for s in (8, 16, 32):
+            n = INPUT // s
+            xv, yv = np.meshgrid(np.arange(n), np.arange(n))
+            grids.append(np.stack((xv, yv), 2).reshape(-1, 2))
+            strides.append(np.full((n * n, 1), s))
+        return np.concatenate(grids).astype(np.float32), np.concatenate(strides).astype(np.float32)
+
+    def detect(self, frame, min_score=0.3):
+        """[(x1, y1, x2, y2, score)] of persons, in frame pixels."""
+        h, w = frame.shape[:2]
+        r = min(INPUT / h, INPUT / w)
+        img = np.full((INPUT, INPUT, 3), 114, dtype=np.uint8)
+        img[: round(h * r), : round(w * r)] = cv2.resize(frame, (round(w * r), round(h * r)), interpolation=cv2.INTER_LINEAR)
+        blob = img.transpose(2, 0, 1)[None].astype(np.float32)
+        with self.lock:
+            out = self.session.run(None, {self.input_name: blob})[0][0]
+        xy = (out[:, :2] + self.grids) * self.strides
+        wh = np.exp(out[:, 2:4]) * self.strides
+        score = out[:, 4] * out[:, 5 + PERSON]
+        keep = score >= min_score
+        if not np.any(keep):
+            return []
+        xy, wh, score = xy[keep], wh[keep], score[keep]
+        boxes = np.concatenate([xy - wh / 2, wh], 1) / r  # x, y, w, h in frame pixels
+        idx = cv2.dnn.NMSBoxes(boxes.tolist(), score.tolist(), min_score, 0.45)
+        result = []
+        for i in np.array(idx).flatten():
+            x, y, bw, bh = boxes[i]
+            result.append((max(0.0, x), max(0.0, y), min(float(w), x + bw), min(float(h), y + bh), float(score[i])))
+        return result
+
+
+# ---------- one camera ----------
+class Analyzer:
+    """Motion gate + person model + movement check + event throttle, per camera."""
+
+    def __init__(self, model, min_confidence, clock=time.monotonic):
+        self.model = model
+        self.min_confidence = min_confidence
+        self.gate = MotionGate()
+        self.clock = clock
+        self.last_event = -1e9
+
+    def analyse(self, frame):
+        """Returns (confidence, box) when an event should be sent, else None."""
+        mask = self.gate.update(frame)
+        if mask is None:
+            return None
+        persons = [p for p in self.model.detect(frame, min_score=self.min_confidence) if moving_in_box(mask, p[:4], frame.shape)]
+        if not persons:
+            return None
+        now = self.clock()
+        if now - self.last_event < EVENT_EVERY:
+            return None
+        self.last_event = now
+        best = max(persons, key=lambda p: p[4])
+        return best[4], best[:4]
+
+
+def snapshot_jpeg(frame, box):
+    img = frame.copy()
+    x1, y1, x2, y2 = (int(v) for v in box)
+    cv2.rectangle(img, (x1, y1), (x2, y2), (10, 227, 255), 3)
+    h, w = img.shape[:2]
+    if w > 960:
+        img = cv2.resize(img, (960, round(h * 960 / w)), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    return buf.tobytes() if ok else b""
+
+
+class CameraWorker(threading.Thread):
+    def __init__(self, cam, app):
+        super().__init__(daemon=True, name=f"cam-{cam['cameraId']}")
+        self.cam = cam
+        self.app = app
+        self.stop_event = threading.Event()
+        self.state, self.error, self.rate = "starting", "", 0.0
+
+    def stop(self):
+        self.stop_event.set()
+
+    def status(self):
+        return {"state": self.state, "error": self.error, "fps": round(self.rate, 1)}
+
+    def run(self):
+        backoff = 2
+        url = f"{RTSP_BASE}/{self.cam['path']}"
+        while not self.stop_event.is_set():
+            self.state, self.error = "connecting", ""
+            cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
+            if not cap.isOpened():
+                self.state, self.error = "error", "cannot open the stream (camera offline?)"
+                self.stop_event.wait(backoff)
+                backoff = min(60, backoff * 2)
+                continue
+            backoff = 2
+            self.state = "running"
+            analyzer = Analyzer(self.app.model, self.cam["minConfidence"])
+            next_at, done, since = 0.0, 0, time.monotonic()
+            while not self.stop_event.is_set():
+                if not cap.grab():
+                    self.state, self.error = "error", "the stream stopped"
+                    break
+                now = time.monotonic()
+                if now < next_at:
+                    continue
+                next_at = now + 1.0 / max(1, self.app.fps)
+                ok, frame = cap.retrieve()
+                if not ok or frame is None:
+                    continue
+                analyzer.model = self.app.model  # follows a CPU/GPU switch
+                if analyzer.model is None or self.stop_event.is_set():
+                    break  # detection turned off while this frame was read
+                try:
+                    hit = analyzer.analyse(frame)
+                except Exception as e:  # noqa: BLE001 - keep the camera running
+                    log.warning("%s: analysis failed: %s", self.cam["name"], e)
+                    hit = None
+                done += 1
+                if now - since >= 10:
+                    self.rate, done, since = done / (now - since), 0, now
+                if hit:
+                    confidence, box = hit
+                    log.info("%s: person (%.0f%%)", self.cam["name"], confidence * 100)
+                    self.app.send_event(self.cam["cameraId"], confidence, snapshot_jpeg(frame, box))
+            cap.release()
+            self.stop_event.wait(2)
+        self.state = "stopped"
+
+
+# ---------- the portal ----------
+def portal(path, body, timeout=10):
+    req = urllib.request.Request(
+        PORTAL_URL + path,
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers={"content-type": "application/json", "x-requested-with": "camwall", "authorization": f"Bearer {TOKEN}"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}")
+
+
+class App:
+    def __init__(self):
+        self.model = None
+        self.processor = None
+        self.fps = 2
+        self.workers = {}
+        self.model_error = ""
+        self.gpu = None  # (available, name), probed once
+
+    def send_event(self, camera_id, confidence, jpeg):
+        body = {"cameraId": camera_id, "confidence": round(confidence, 3)}
+        if jpeg:
+            body["jpeg"] = base64.b64encode(jpeg).decode()
+        try:
+            portal("/api/internal/detector/events", body)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            log.warning("could not report to the portal: %s", e)
+
+    def status(self):
+        m = self.model
+        if self.gpu is None:
+            self.gpu = gpu_probe()
+        return {
+            "device": m.device if m else "",
+            "gpuAvailable": self.gpu[0],
+            "gpuName": self.gpu[1],
+            "gpuError": (m.gpu_error if m else "") or self.model_error,
+            "cameras": {cid: w.status() for cid, w in self.workers.items()},
+        }
+
+    def apply(self, conf):
+        cams = {c["cameraId"]: c for c in conf.get("cameras", [])} if conf.get("enabled") else {}
+        self.fps = int(conf.get("fps") or 2)
+        processor = conf.get("processor") or "cpu"
+        if cams and (self.model is None or processor != self.processor):
+            try:
+                self.model = PersonModel(MODEL_PATH, processor)
+                self.processor, self.model_error = processor, ""
+                log.info("AI processing on %s%s", self.model.device, f" ({self.model.gpu_error})" if self.model.gpu_error else "")
+            except Exception as e:  # noqa: BLE001 - report it to the portal
+                self.model_error = f"the person model could not start: {e}"
+                log.error(self.model_error)
+                cams = {}
+        for cid in list(self.workers):
+            w = self.workers[cid]
+            if cid not in cams or cams[cid] != w.cam:
+                w.stop()
+                del self.workers[cid]
+                if cid not in cams:
+                    log.info("stopped watching %s", w.cam["name"])
+        if not cams and self.model is not None:
+            self.model = None  # detection off: free the memory (and the GPU)
+            self.processor = None
+        for cid, cam in cams.items():
+            if cid not in self.workers:
+                w = CameraWorker(cam, self)
+                self.workers[cid] = w
+                w.start()
+                log.info("watching %s", cam["name"])
+
+    def run(self):
+        if len(TOKEN) < 16:
+            raise SystemExit("DETECTOR_TOKEN is missing (scripts/remote-deploy.sh creates it in .env)")
+        log.info("detector started; portal %s", PORTAL_URL)
+        while True:
+            try:
+                self.apply(portal("/api/internal/detector/config", self.status()))
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                log.warning("portal not reachable: %s", e)
+            time.sleep(POLL_SECONDS)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    App().run()

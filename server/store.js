@@ -17,7 +17,24 @@ const DEFAULT_SETTINGS = {
   idleMinutes: 30,       // sign out after this long without mouse/keyboard input, 0 = never
 };
 
-const db = { users: [], groups: [], cameras: [], sessions: [], recorders: [], settings: { ...DEFAULT_SETTINGS }, meta: {} };
+// Person detection (owner's defaults): off, and AI on the CPU, not the GPU.
+const DEFAULT_DETECTION = { enabled: false, processor: 'cpu', fps: 2 };
+
+const db = {
+  users: [], groups: [], cameras: [], sessions: [], recorders: [], settings: { ...DEFAULT_SETTINGS }, meta: {},
+  // Admin-only data, never sent to other users (db.settings goes to everyone).
+  integrations: { tuya: {} }, detection: { ...DEFAULT_DETECTION }, automations: [],
+};
+
+// Fills in what a file or backup made before these features lacks.
+function withDefaults(raw) {
+  const tuya = raw.integrations && raw.integrations.tuya && typeof raw.integrations.tuya === 'object' ? raw.integrations.tuya : {};
+  return {
+    integrations: { tuya },
+    detection: { ...DEFAULT_DETECTION, ...(raw.detection && typeof raw.detection === 'object' ? raw.detection : {}) },
+    automations: Array.isArray(raw.automations) ? raw.automations : [],
+  };
+}
 
 function load() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -26,6 +43,7 @@ function load() {
   for (const k of ['users', 'groups', 'cameras', 'sessions', 'recorders']) if (Array.isArray(raw[k])) db[k] = raw[k];
   db.settings = { ...DEFAULT_SETTINGS, ...(raw.settings || {}) };
   db.meta = raw.meta && typeof raw.meta === 'object' ? raw.meta : {};
+  Object.assign(db, withDefaults(raw));
 }
 
 function save() {
@@ -34,4 +52,4 @@ function save() {
   fs.renameSync(tmp, FILE);
 }
 
-module.exports = { db, load, save, DEFAULT_SETTINGS, DATA_DIR };
+module.exports = { db, load, save, withDefaults, DEFAULT_SETTINGS, DEFAULT_DETECTION, DATA_DIR };

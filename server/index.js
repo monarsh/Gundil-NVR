@@ -1063,7 +1063,11 @@ route('POST', '/api/backup/restore', 'admin', async (req, res, { user }) => {
   const safety = backup.safetyCopy(store.DATA_DIR, { portal: { db: current, activity: activity.all(), knownHosts: readText(KNOWN_HOSTS) } });
   db.users = d.users; db.groups = d.groups; db.cameras = d.cameras; db.recorders = d.recorders;
   db.settings = { ...store.DEFAULT_SETTINGS, ...(d.settings || {}) };
+  const lightsOn = db.meta.lights; // lights switched on now must still go off
   db.meta = d.meta && typeof d.meta === 'object' ? d.meta : {};
+  if (lightsOn) db.meta.lights = lightsOn; else delete db.meta.lights;
+  Object.assign(db, store.withDefaults(d));
+  tuyaClient = null; deviceCache = null;
   db.sessions = [];
   store.save();
   activity.replace(obj.portal.activity || []);
@@ -1091,6 +1095,215 @@ route('DELETE', '/api/activity', 'admin', async (req, res, { user }) => {
   logActivity(req, user, 'Cleared activity log', `${total} ${total === 1 ? 'entry' : 'entries'} removed`);
   send(res, 200, { ok: true });
 });
+
+// ---------- person detection and smart lights (Tuya) ----------
+const tuya = require('./tuya');
+const detections = require('./detections');
+const makeAutomations = require('./automations');
+
+let tuyaClient = null;
+function tuyaApi() {
+  const t = db.integrations.tuya;
+  if (!t.accessId || !t.accessSecret) throw new tuya.TuyaError('Smart lights are not set up: enter the Tuya project in Settings');
+  if (!tuyaClient) tuyaClient = tuya.createClient(t);
+  return tuyaClient;
+}
+const automations = makeAutomations.create({ db, store, activity, detections, tuya: tuyaApi });
+let deviceCache = null; // { at, list }
+async function tuyaDevices(fresh) {
+  if (!fresh && deviceCache && Date.now() - deviceCache.at < 60000) return deviceCache.list;
+  const list = await tuyaApi().devices();
+  deviceCache = { at: Date.now(), list };
+  return list;
+}
+// Tuya errors are about the user's setup, not ours: report them as 400.
+async function tuyaCall(fn) {
+  try { return await fn(); } catch (e) {
+    if (e instanceof tuya.TuyaError) throw new HttpError(400, e.message);
+    throw e;
+  }
+}
+const tuyaPublic = () => {
+  const t = db.integrations.tuya;
+  return { region: t.region || 'eu', accessId: t.accessId || '', secretHint: t.accessSecret ? t.accessSecret.slice(-4) : '', uid: t.uid || '', configured: !!(t.accessId && t.accessSecret), regions: Object.entries(tuya.REGIONS).map(([id, r]) => ({ id, label: r.label })) };
+};
+
+route('GET', '/api/tuya', 'admin', async (req, res) => send(res, 200, tuyaPublic()));
+route('PUT', '/api/tuya', 'admin', async (req, res, { user }) => {
+  const body = await readJson(req);
+  const region = String(body.region || '');
+  if (!tuya.REGIONS[region]) throw new HttpError(400, 'Choose the data centre of your Tuya project');
+  const accessId = text(body.accessId, 'Access ID', { max: 64 });
+  if (!/^[A-Za-z0-9]+$/.test(accessId)) throw new HttpError(400, 'The Access ID has letters and digits only');
+  const old = db.integrations.tuya;
+  const accessSecret = text(body.accessSecret, 'Access Secret', { max: 64, required: !old.accessSecret }) || old.accessSecret;
+  if (!/^[A-Za-z0-9]+$/.test(accessSecret)) throw new HttpError(400, 'The Access Secret has letters and digits only');
+  const uid = text(body.uid, 'App account UID', { max: 64, required: false });
+  if (uid && !/^[A-Za-z0-9]+$/.test(uid)) throw new HttpError(400, 'The app account UID has letters and digits only');
+  db.integrations.tuya = { region, accessId, accessSecret, uid };
+  tuyaClient = null; deviceCache = null;
+  store.save();
+  logActivity(req, user, 'Changed smart light settings', `Tuya project ${accessId} (${tuya.REGIONS[region].label})`);
+  send(res, 200, tuyaPublic());
+});
+route('POST', '/api/tuya/test', 'admin', async (req, res) => {
+  const list = await tuyaCall(() => tuyaDevices(true));
+  send(res, 200, { ok: true, devices: list.length });
+});
+route('GET', '/api/tuya/devices', 'admin', async (req, res, { query }) => {
+  send(res, 200, await tuyaCall(() => tuyaDevices(query.get('fresh') === '1')));
+});
+route('POST', '/api/tuya/devices/:id/test', 'admin', async (req, res, { user, params }) => {
+  const body = await readJson(req);
+  const code = String(body.code || '');
+  if (!/^[a-z0-9_]{1,40}$/.test(code)) throw new HttpError(400, 'Choose the switch to test');
+  await tuyaCall(() => tuyaApi().setSwitch(params.id, code, true));
+  setTimeout(() => tuyaApi().setSwitch(params.id, code, false).catch(() => {}), 5000).unref();
+  logActivity(req, user, 'Tested light', `${text(body.name, 'Name', { max: 120, required: false }) || params.id}`);
+  send(res, 200, { ok: true });
+});
+
+// --- person detection settings (admins) ---
+let detectorStatus = null; // what the detector last reported
+const detectorPublic = () => {
+  const s = detectorStatus;
+  const online = !!s && Date.now() - s.at < 90000;
+  return { online, lastSeen: s ? new Date(s.at).toISOString() : null, device: online ? s.device : '', gpuAvailable: online && !!s.gpuAvailable, gpuName: online ? s.gpuName || '' : '', gpuError: online ? s.gpuError || '' : '', cameras: online ? s.cameras || {} : {} };
+};
+route('GET', '/api/detection', 'admin', async (req, res) => {
+  send(res, 200, { ...db.detection, status: detectorPublic(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, lightsOn: automations.lightsOn().map((l) => ({ name: l.name, offAt: new Date(l.offAt).toISOString() })) });
+});
+route('PUT', '/api/detection', 'admin', async (req, res, { user }) => {
+  const body = await readJson(req);
+  if (typeof body.enabled !== 'boolean') throw new HttpError(400, 'Person detection must be on or off');
+  if (!['cpu', 'gpu'].includes(body.processor)) throw new HttpError(400, 'AI processing must be CPU or GPU');
+  const fps = Number(body.fps);
+  if (!Number.isInteger(fps) || fps < 1 || fps > 10) throw new HttpError(400, 'Frames per second must be 1-10');
+  if (body.processor === 'gpu' && db.detection.processor !== 'gpu' && !detectorPublic().gpuAvailable) {
+    throw new HttpError(400, 'The detector reports no GPU. Deploy with DETECTOR_GPU=1 on a server with an NVIDIA GPU first.');
+  }
+  const old = { ...db.detection };
+  db.detection = { enabled: body.enabled, processor: body.processor, fps };
+  store.save();
+  const what = [];
+  if (old.enabled !== body.enabled) what.push(body.enabled ? 'on' : 'off');
+  if (old.processor !== body.processor) what.push(`AI on ${body.processor.toUpperCase()}`);
+  if (old.fps !== fps) what.push(`${fps} frames per second`);
+  logActivity(req, user, 'Changed person detection', what.join(', ') || 'no changes');
+  if (old.enabled && !body.enabled) automations.allOff('person detection turned off').catch(() => {});
+  send(res, 200, { ...db.detection, status: detectorPublic() });
+});
+
+// --- automations (admins) ---
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+function automationFields(body) {
+  const name = text(body.name, 'Name', { max: 60 });
+  const cam = db.cameras.find((c) => c.id === body.cameraId);
+  if (!cam) throw new HttpError(400, 'Choose a camera');
+  const deviceId = text(body.deviceId, 'Light', { max: 64 });
+  if (!/^[A-Za-z0-9_-]+$/.test(deviceId)) throw new HttpError(400, 'Choose a light');
+  const switchCode = String(body.switchCode || '');
+  if (!/^[a-z0-9_]{1,40}$/.test(switchCode)) throw new HttpError(400, 'Choose the light\'s switch');
+  if (!HHMM.test(body.from || '') || !HHMM.test(body.to || '')) throw new HttpError(400, 'Hours must be like 19:00');
+  const offAfterMin = Number(body.offAfterMin);
+  if (!Number.isInteger(offAfterMin) || offAfterMin < 1 || offAfterMin > 240) throw new HttpError(400, 'Switch off after must be 1-240 minutes');
+  const minConfidence = Number(body.minConfidence);
+  if (!(minConfidence >= 0.3 && minConfidence <= 0.95)) throw new HttpError(400, 'Minimum confidence must be 30-95%');
+  return { name, cameraId: cam.id, deviceId, deviceName: text(body.deviceName, 'Light name', { max: 120, required: false }) || deviceId, switchCode, from: body.from, to: body.to, offAfterMin, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
+}
+const automationPublic = (a) => ({ ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)' });
+const automationText = (a) => `${a.name}: ${automationPublic(a).camera} -> ${a.deviceName}, ${a.from}-${a.to}, off after ${a.offAfterMin} min${a.enabled ? '' : ' (off)'}`;
+route('GET', '/api/automations', 'admin', async (req, res) => send(res, 200, db.automations.map(automationPublic)));
+route('POST', '/api/automations', 'admin', async (req, res, { user }) => {
+  if (db.automations.length >= 100) throw new HttpError(409, 'At most 100 automations');
+  const a = { id: newId(), ...automationFields(await readJson(req)) };
+  db.automations.push(a);
+  store.save();
+  logActivity(req, user, 'Added automation', automationText(a));
+  send(res, 201, automationPublic(a));
+});
+route('PUT', '/api/automations/:id', 'admin', async (req, res, { user, params }) => {
+  const a = db.automations.find((x) => x.id === params.id);
+  if (!a) throw new HttpError(404, 'Automation not found');
+  Object.assign(a, automationFields(await readJson(req)));
+  store.save();
+  logActivity(req, user, 'Edited automation', automationText(a));
+  send(res, 200, automationPublic(a));
+});
+route('DELETE', '/api/automations/:id', 'admin', async (req, res, { user, params }) => {
+  const a = db.automations.find((x) => x.id === params.id);
+  if (!a) throw new HttpError(404, 'Automation not found');
+  db.automations = db.automations.filter((x) => x !== a);
+  store.save();
+  logActivity(req, user, 'Deleted automation', a.name);
+  send(res, 200, { ok: true });
+});
+
+// --- detections (admins) ---
+route('GET', '/api/detections', 'admin', async (req, res, { query }) => {
+  send(res, 200, detections.recent(Math.min(500, Math.max(1, Number(query.get('limit')) || 100))));
+});
+route('GET', '/api/detections/:id/snapshot', 'admin', async (req, res, { params }) => {
+  const jpg = detections.snapshot(params.id);
+  if (!jpg) throw new HttpError(404, 'No snapshot');
+  res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
+  res.end(jpg);
+});
+route('DELETE', '/api/detections', 'admin', async (req, res, { user }) => {
+  const n = detections.recent(500).length;
+  detections.clear();
+  logActivity(req, user, 'Cleared detections', `${n} removed`);
+  send(res, 200, { ok: true });
+});
+
+// --- the detector container (internal; DETECTOR_TOKEN only) ---
+function detectorAuth(req) {
+  const want = process.env.DETECTOR_TOKEN || '';
+  // The detector calls the app directly; a request through the reverse proxy
+  // (it adds X-Forwarded-*) comes from outside and is refused.
+  const viaProxy = req.headers['x-forwarded-for'] || req.headers['x-forwarded-proto'] || req.headers['x-real-ip'] || req.headers.forwarded;
+  if (want.length < 16 || viaProxy) throw new HttpError(404, 'Not found');
+  const got = String(req.headers.authorization || '').replace(/^Bearer /, '');
+  const a = crypto.createHash('sha256').update(got).digest();
+  const b = crypto.createHash('sha256').update(want).digest();
+  if (!crypto.timingSafeEqual(a, b)) throw new HttpError(401, 'Wrong detector token');
+}
+// The detector polls this every few seconds and reports what it uses.
+route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
+  detectorAuth(req);
+  const body = await readJson(req);
+  detectorStatus = {
+    at: Date.now(),
+    device: text(body.device, 'device', { max: 120, required: false }),
+    gpuAvailable: body.gpuAvailable === true,
+    gpuName: text(body.gpuName, 'gpuName', { max: 120, required: false }),
+    gpuError: text(body.gpuError, 'gpuError', { max: 300, required: false }),
+    cameras: body.cameras && typeof body.cameras === 'object' ? body.cameras : {},
+  };
+  const cams = new Map();
+  if (db.detection.enabled) {
+    for (const a of db.automations) {
+      const c = db.cameras.find((x) => x.id === a.cameraId);
+      if (!a.enabled || !c || !c.enabled) continue;
+      const cur = cams.get(c.id);
+      if (cur) { cur.minConfidence = Math.min(cur.minConfidence, a.minConfidence); continue; }
+      cams.set(c.id, { cameraId: c.id, name: c.name, path: mtx.pathName(c.id, c.subUrl ? 'sub' : 'main'), minConfidence: a.minConfidence });
+    }
+  }
+  send(res, 200, { enabled: db.detection.enabled, processor: db.detection.processor, fps: db.detection.fps, cameras: [...cams.values()] });
+});
+route('POST', '/api/internal/detector/events', 'public', async (req, res) => {
+  detectorAuth(req);
+  let body;
+  try { body = JSON.parse((await readBody(req, 3 * 1024 * 1024)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'Invalid JSON body'); }
+  const confidence = Number(body && body.confidence);
+  if (!body || typeof body.cameraId !== 'string' || !(confidence > 0 && confidence <= 1)) throw new HttpError(400, 'cameraId and confidence are required');
+  const jpeg = typeof body.jpeg === 'string' ? Buffer.from(body.jpeg, 'base64') : null;
+  if (jpeg && (jpeg.length < 4 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8)) throw new HttpError(400, 'The snapshot must be a JPEG');
+  send(res, 200, await automations.handleEvent({ cameraId: body.cameraId, confidence, jpeg }));
+});
+detections.load();
+setInterval(() => automations.tick().catch((e) => console.error('[automations]', e.message)), 15000).unref();
 
 // ---------- static files ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
