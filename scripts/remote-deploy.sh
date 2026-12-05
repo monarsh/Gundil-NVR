@@ -126,7 +126,14 @@ if [ -n "$HTTPS_DOMAIN$LOCAL_HOSTS" ]; then
   # Apache) on them stops it.
   if [ -z "$(COMPOSE_FILE="$FILES:docker-compose.https.yml" compose ps -q caddy 2>/dev/null)" ] && command -v ss >/dev/null 2>&1; then
     BUSY="$(ss -Hltn 2>/dev/null | awk '{print $4}' | grep -E '[:.](80|443)$' || true)"
-    [ -z "$BUSY" ] || die "Port 80 or 443 is used by another program on this server ($(printf '%s' "$BUSY" | tr '\n' ' ')). Stop it (for example: sudo systemctl disable --now nginx), or leave HTTPS_DOMAIN and LOCAL_HOSTS empty in .env."
+    if [ -n "$BUSY" ]; then
+      # Name what holds the ports: a Docker container, or a program (its name
+      # shows only when this runs as root).
+      WHO="$( { docker ps --filter publish=80 --format 'Docker container {{.Names}}'; docker ps --filter publish=443 --format 'Docker container {{.Names}}'; } 2>/dev/null | sort -u | tr '\n' ' ')"
+      PROGS="$(ss -Hltnp 2>/dev/null | grep -E '[:.](80|443) ' | grep -o 'users:(("[^"]*"' | cut -d'"' -f2 | sort -u | tr '\n' ' ' || true)"
+      [ -z "$PROGS" ] || WHO="$WHO program $PROGS"
+      die "Ports 80 and 443 are used by another program on this server: ${WHO:-run 'sudo ss -ltnp sport = :443' to see which}. Caddy needs them. Stop it (nginx: sudo systemctl disable --now nginx; Apache: sudo systemctl disable --now apache2; a container: docker stop NAME and remove its restart policy), then deploy again. Or leave HTTPS_DOMAIN and LOCAL_HOSTS empty in .env."
+    fi
   fi
   FILES="$FILES:docker-compose.https.yml"
   # Video (WebRTC) must be offered on every address browsers use.

@@ -166,6 +166,10 @@ Two programs:
   - Caddy needs a value for every site address and does not apply `{$VAR:default}` to an empty
     variable: `docker-compose.https.yml` gives the defaults (`localhost`, `127.0.0.1`) and
     `REDIRECT_HOST` (`HTTPS_DOMAIN`, else `{host}`).
+  - The port check names what holds 80/443: Docker containers (`docker ps --filter publish=`)
+    and, when run as root, the program (`ss -ltnp`). The owner's server had something on both
+    ports at the first `--local-hosts` deploy (2026-12-05; likely the nginx from the old
+    README).
   - Microphone: a browser gives `getUserMedia` only to a secure context. Checked in Chromium:
     `http://nvr.lan` is not one (no `navigator.mediaDevices`); `https://nvr.lan` with Caddy's
     own certificate, warning accepted, is one, and talking reached the fake Tapo.
