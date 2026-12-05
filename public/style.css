@@ -392,3 +392,6 @@ body.auth-none { padding-left: 0; }
 dialog.snapshot { padding: 0; max-width: min(96vw, 1000px); }
 dialog.snapshot img { display: block; max-width: 100%; max-height: 80vh; }
 dialog.snapshot .bar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+.act-list { display: grid; gap: 8px; justify-items: start; }
+.act-rows { display: grid; gap: 6px; width: 100%; }
+.act-row { display: grid; grid-template-columns: minmax(0, 1fr) 80px auto; gap: 6px; align-items: center; }

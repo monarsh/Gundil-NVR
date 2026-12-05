@@ -156,9 +156,10 @@ DETECTOR_TOKEN=<token> PORTAL_URL=http://127.0.0.1:3000 RTSP_BASE=rtsp://127.0.0
 
 ## Person detection and smart devices
 
-When a camera sees a person move, the portal switches on a smart device (Tuya,
-Smart Life or Tuya Smart app), and switches it off again after a set number of
-seconds without a person. Admins set this up in **Settings**; the **Detections** page
+When a camera sees a person move, the portal switches smart devices (Tuya,
+Smart Life or Tuya Smart app) on or off: one rule can switch several devices.
+Devices it switched on go off again after a set number of seconds without a
+person; devices it switched off stay off. Admins set this up in **Settings**; the **Detections** page
 shows each detection with a picture and what the devices did. A device is a
 light, a smart plug, a fan, a siren or another electrical appliance with an
 on/off switch in the app.
@@ -194,7 +195,10 @@ on/off switch in the app.
    **Save**. **Test connection**, then **Show devices**: **Test** switches a
    device on for 5 seconds. The app account UID is optional (**Devices → Link
    App Account**); with it, only that account's devices are listed.
-4. **Settings → Automations.** **Add automation**: the camera, the device,
+4. **Settings → Automations.** **Add automation**: the camera, the devices
+   (**Add device**; up to 10, each set to **On** or **Off**: On devices go off
+   again after the seconds set below, Off devices are switched off once per detection
+   and stay off),
    the hours (from 19:00 to 07:00 crosses midnight; the same time twice means
    all day), the seconds without a person before it switches off
    (10-14400, default 300 = 5 minutes; the detector reports a moving person

@@ -1200,19 +1200,29 @@ function automationFields(body) {
   const name = text(body.name, 'Name', { max: 60 });
   const cam = db.cameras.find((c) => c.id === body.cameraId);
   if (!cam) throw new HttpError(400, 'Choose a camera');
-  const deviceId = text(body.deviceId, 'Device', { max: 64 });
-  if (!/^[A-Za-z0-9_-]+$/.test(deviceId)) throw new HttpError(400, 'Choose a device');
-  const switchCode = String(body.switchCode || '');
-  if (!/^[a-z0-9_]{1,40}$/.test(switchCode)) throw new HttpError(400, 'Choose the device\'s switch');
+  if (!Array.isArray(body.actions) || !body.actions.length) throw new HttpError(400, 'Add at least one device');
+  if (body.actions.length > 10) throw new HttpError(400, 'At most 10 devices per automation');
+  const seen = new Set();
+  const actions = body.actions.map((x) => {
+    const deviceId = text(x && x.deviceId, 'Device', { max: 64 });
+    if (!/^[A-Za-z0-9_-]+$/.test(deviceId)) throw new HttpError(400, 'Choose a device');
+    const switchCode = String(x.switchCode || '');
+    if (!/^[a-z0-9_]{1,40}$/.test(switchCode)) throw new HttpError(400, 'Choose the device\'s switch');
+    if (!['on', 'off'].includes(x.action)) throw new HttpError(400, 'Each device must be set to On or Off');
+    if (seen.has(`${deviceId}|${switchCode}`)) throw new HttpError(400, 'A device is in the list twice');
+    seen.add(`${deviceId}|${switchCode}`);
+    return { deviceId, deviceName: text(x.deviceName, 'Device name', { max: 120, required: false }) || deviceId, switchCode, action: x.action };
+  });
   if (!HHMM.test(body.from || '') || !HHMM.test(body.to || '')) throw new HttpError(400, 'Hours must be like 19:00');
   const offAfterSec = Number(body.offAfterSec);
   if (!Number.isInteger(offAfterSec) || offAfterSec < 10 || offAfterSec > 14400) throw new HttpError(400, 'Switch off after must be 10-14400 seconds');
   const minConfidence = Number(body.minConfidence);
   if (!(minConfidence >= 0.3 && minConfidence <= 0.95)) throw new HttpError(400, 'Minimum confidence must be 30-95%');
-  return { name, cameraId: cam.id, deviceId, deviceName: text(body.deviceName, 'Device name', { max: 120, required: false }) || deviceId, switchCode, from: body.from, to: body.to, offAfterSec, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
+  return { name, cameraId: cam.id, actions, from: body.from, to: body.to, offAfterSec, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
 }
 const automationPublic = (a) => ({ ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)' });
-const automationText = (a) => `${a.name}: ${automationPublic(a).camera} -> ${a.deviceName}, ${a.from}-${a.to}, off after ${makeAutomations.duration(a.offAfterSec)}${a.enabled ? '' : ' (off)'}`;
+const actionsText = (a) => (Array.isArray(a.actions) ? a.actions : []).map((x) => `${x.deviceName} ${x.action}`).join(', ') || 'no device';
+const automationText = (a) => `${a.name}: ${automationPublic(a).camera} -> ${actionsText(a)}, ${a.from}-${a.to}, off after ${makeAutomations.duration(a.offAfterSec)}${a.enabled ? '' : ' (off)'}`;
 route('GET', '/api/automations', 'admin', async (req, res) => send(res, 200, db.automations.map(automationPublic)));
 route('POST', '/api/automations', 'admin', async (req, res, { user }) => {
   if (db.automations.length >= 100) throw new HttpError(409, 'At most 100 automations');
@@ -1223,9 +1233,10 @@ route('POST', '/api/automations', 'admin', async (req, res, { user }) => {
   send(res, 201, automationPublic(a));
 });
 route('PUT', '/api/automations/:id', 'admin', async (req, res, { user, params }) => {
-  const a = db.automations.find((x) => x.id === params.id);
-  if (!a) throw new HttpError(404, 'Automation not found');
-  Object.assign(a, automationFields(await readJson(req)));
+  const i = db.automations.findIndex((x) => x.id === params.id);
+  if (i < 0) throw new HttpError(404, 'Automation not found');
+  const a = { id: params.id, ...automationFields(await readJson(req)) }; // replaces every field
+  db.automations[i] = a;
   store.save();
   logActivity(req, user, 'Edited automation', automationText(a));
   send(res, 200, automationPublic(a));

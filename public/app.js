@@ -183,6 +183,10 @@ function formDialog(title, fields, values, onSubmit, submitLabel = 'Save') {
       inputs[f.name] = input;
       const box = h('label', { class: 'check' }, input, h('span', {}, f.label));
       return f.hint ? h('div', { class: 'field' }, box, h('small', {}, f.hint)) : box;
+    } else if (f.type === 'custom') { // f.render(value) -> { el, get() }
+      const c = f.render(v);
+      inputs[f.name] = c;
+      return h('div', { class: 'field' }, h('span', {}, f.label), c.el, f.hint && h('small', {}, f.hint));
     } else if (f.type === 'checks') {
       const boxes = f.options.map((o) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: o.value, checked: (v || []).includes(o.value) }), o.label));
       input = h('div', { class: 'checks' }, boxes.length ? boxes : h('span', { class: 'muted' }, 'No sites yet'));
@@ -200,7 +204,8 @@ function formDialog(title, fields, values, onSubmit, submitLabel = 'Save') {
         const out = {};
         for (const f of fields) {
           const el = inputs[f.name];
-          out[f.name] = f.type === 'checkbox' ? el.checked
+          out[f.name] = f.type === 'custom' ? el.get()
+            : f.type === 'checkbox' ? el.checked
             : f.type === 'checks' ? [...el.querySelectorAll('input:checked')].map((i) => i.value)
             : el.value;
         }
@@ -1739,23 +1744,23 @@ async function loadAutomationSection() {
     let devs;
     try { devs = await api('GET', '/api/tuya/devices'); } catch (e) { return toast(e.message, 'err', 8000); }
     const choices = devs.flatMap((d) => d.switchCodes.map((code) => ({ value: `${d.id}|${code}`, label: d.switchCodes.length > 1 ? `${d.name} (${code})` : d.name, name: d.name })));
-    if (a && !choices.some((l) => l.value === `${a.deviceId}|${a.switchCode}`)) choices.unshift({ value: `${a.deviceId}|${a.switchCode}`, label: `${a.deviceName} (not found)`, name: a.deviceName });
+    for (const x of (a && a.actions) || []) {
+      if (!choices.some((c) => c.value === `${x.deviceId}|${x.switchCode}`)) choices.unshift({ value: `${x.deviceId}|${x.switchCode}`, label: `${x.deviceName} (not found)`, name: x.deviceName });
+    }
     if (!choices.length) return toast('No devices with an on/off switch in the Tuya project.', 'err');
-    const v = a ? { ...a, device: `${a.deviceId}|${a.switchCode}`, minConfidence: Math.round(a.minConfidence * 100) }
-      : { name: '', cameraId: cams[0].id, device: choices[0].value, from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
+    const v = a ? { ...a, minConfidence: Math.round(a.minConfidence * 100) }
+      : { name: '', cameraId: cams[0].id, actions: [{ deviceId: choices[0].value.split('|')[0], switchCode: choices[0].value.split('|')[1], action: 'on' }], from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
     formDialog(a ? 'Edit automation' : 'Add automation', [
       { name: 'name', label: 'Name', required: true, placeholder: 'Gate light at night' },
       { name: 'cameraId', label: 'When a person moves on camera', type: 'select', options: camOptions },
-      { name: 'device', label: 'Switch on device', type: 'select', options: choices },
-      { name: 'from', label: 'From', type: 'time', required: true, hint: `Server time (${det.timeZone}). From 19:00 to 07:00 crosses midnight. Same From and To: all day.` },
+      { name: 'actions', label: 'Switch devices', type: 'custom', render: (acts) => deviceActionList(choices, acts), hint: 'On: switched off again after the time below without a person. Off: switched off and stays off.' },
+      { name: 'from', label: 'From', type: 'time', required: true, hint: `Server time (${det.timeZone}). From 19:00 to 07:00 crosses midnight. Same From and To: all day. Outside these hours nothing is switched.` },
       { name: 'to', label: 'To', type: 'time', required: true },
-      { name: 'offAfterSec', label: 'Switch off after (seconds without a person)', type: 'number', required: true, hint: '10-14400. 60 = 1 minute, 300 = 5 minutes. A person who stands still is not seen as moving: very short times can switch off while someone is there.' },
+      { name: 'offAfterSec', label: 'Switch off after (seconds without a person)', type: 'number', required: true, hint: '10-14400. 60 = 1 minute, 300 = 5 minutes. For the devices set to On. A person who stands still is not seen as moving: very short times can switch off while someone is there.' },
       { name: 'minConfidence', label: 'Minimum confidence (%)', type: 'number', required: true, hint: '30-95. Higher: fewer false alarms, but people far away can be missed.' },
       { name: 'enabled', label: 'Enabled', type: 'checkbox' },
     ], v, async (out) => {
-      const l = choices.find((x) => x.value === out.device);
-      const [deviceId, switchCode] = out.device.split('|');
-      const body = { name: out.name, cameraId: out.cameraId, deviceId, switchCode, deviceName: l ? l.name : deviceId, from: out.from, to: out.to, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
+      const body = { name: out.name, cameraId: out.cameraId, actions: out.actions, from: out.from, to: out.to, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
       if (a) await api('PUT', `/api/automations/${a.id}`, body); else await api('POST', '/api/automations', body);
       toast('Automation saved.', 'ok');
       loadAutomationSection();
@@ -1764,7 +1769,7 @@ async function loadAutomationSection() {
 
   sec.replaceChildren(
     h('h2', {}, 'Automations'),
-    h('p', { class: 'muted small' }, 'The portal watches cameras with AI. When a person moves, it switches on a smart device (a light, a plug, a fan, ...), and switches it off again after a set number of seconds without a person. Each detection is kept with a picture on the Detections page.'),
+    h('p', { class: 'muted small' }, 'The portal watches cameras with AI. When a person moves, it switches smart devices (lights, plugs, fans, ...) on or off. Devices it switched on go off again after a set number of seconds without a person. Each detection is kept with a picture on the Detections page.'),
     h('form', {
       class: 'settings-form',
       onsubmit: async (e) => {
@@ -1786,9 +1791,9 @@ async function loadAutomationSection() {
     h('div', { class: 'section-head' }, h('h3', {}, 'Rules'), h('button', { class: 'btn primary', type: 'button', onclick: () => automationDialog(null) }, 'Add automation')),
     autos.length
       ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
-        h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Device', 'Hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
+        h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Devices', 'Hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
         h('tbody', {}, autos.map((a) => h('tr', {},
-          h('td', {}, a.name), h('td', {}, a.camera), h('td', {}, a.deviceName),
+          h('td', {}, a.name), h('td', {}, a.camera), h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, `${x.deviceName}: ${x.action === 'off' ? 'Off' : 'On'}`)) : h('span', { class: 'chip warn' }, 'no device: Edit')),
           h('td', {}, a.from === a.to ? 'All day' : `${a.from}-${a.to}`),
           h('td', {}, duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
           h('td', {}, h('span', { class: 'chip ' + (a.enabled ? 'ok' : 'dim') }, a.enabled ? 'On' : 'Off')),
@@ -1803,6 +1808,26 @@ async function loadAutomationSection() {
     automationTimer = setTimeout(refresh, switching ? 2000 : 15000);
   };
   automationTimer = setTimeout(refresh, switching ? 2000 : 15000);
+}
+
+// Device list of an automation: one row per device, On or Off, Remove; Add device.
+function deviceActionList(choices, acts) {
+  const rows = h('div', { class: 'act-rows' });
+  const addRow = (x) => {
+    const dev = h('select', { 'aria-label': 'Device' }, choices.map((c) => h('option', { value: c.value, selected: x && c.value === `${x.deviceId}|${x.switchCode}` }, c.label)));
+    const act = h('select', { 'aria-label': 'On or off' }, h('option', { value: 'on', selected: !x || x.action !== 'off' }, 'On'), h('option', { value: 'off', selected: x && x.action === 'off' }, 'Off'));
+    const row = h('div', { class: 'act-row' }, dev, act, h('button', { class: 'btn small', type: 'button', onclick: () => row.remove() }, 'Remove'));
+    row.get = () => {
+      const c = choices.find((y) => y.value === dev.value);
+      const [deviceId, switchCode] = dev.value.split('|');
+      return { deviceId, switchCode, deviceName: c ? c.name : deviceId, action: act.value };
+    };
+    rows.append(row);
+  };
+  for (const x of acts || []) addRow(x);
+  if (!rows.children.length) addRow(null);
+  const el = h('div', { class: 'act-list' }, rows, h('button', { class: 'btn small', type: 'button', onclick: () => addRow(null) }, 'Add device'));
+  return { el, get: () => [...rows.children].map((r) => r.get()) };
 }
 
 // What the detector reports: running or not, CPU or GPU, cameras, devices on.

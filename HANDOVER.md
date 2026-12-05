@@ -86,6 +86,11 @@ Two programs:
     status for up to 15 s, which looked as if the change did not work.
   - The Automations status line lists the devices switched on now, with their switch-off
     time in hours, minutes and seconds.
+  - A rule has `actions`: up to 10 `{ deviceId, deviceName, switchCode, action: 'on'|'off' }`.
+    On: switched off after `offAfterSec` without a person. Off: switched off once per episode
+    and stays off (it also cancels a pending switch-off of that device). Outside the hours
+    nothing is switched. A rule saved before `actions` existed shows "no device: Edit" and does
+    nothing until it is edited.
   - Settings cards: **Smart devices** (field **Service**; one choice today, Tuya / Smart Life)
     and **Automations**. Admin page **Detections**.
   - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second
