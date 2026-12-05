@@ -34,5 +34,8 @@
 }
 
 http:// {
-	redir https://{$REDIRECT_HOST}{uri} permanent
+	# No HTTPS_DOMAIN (the compose file gives "localhost"): the same address.
+	@nodomain expression `{env.HTTPS_DOMAIN} == "localhost"`
+	redir @nodomain https://{host}{uri} permanent
+	redir https://{env.HTTPS_DOMAIN}{uri} permanent
 }

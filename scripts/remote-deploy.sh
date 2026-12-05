@@ -124,7 +124,11 @@ done
 if [ -n "$HTTPS_DOMAIN$LOCAL_HOSTS" ]; then
   # Caddy needs ports 80 and 443 of this server. Another web server (nginx,
   # Apache) on them stops it.
-  if [ -z "$(COMPOSE_FILE="$FILES:docker-compose.https.yml" compose ps -q caddy 2>/dev/null)" ] && command -v ss >/dev/null 2>&1; then
+  # This portal's own Caddy (from an earlier deploy) is fine: found by its
+  # compose labels, without asking Compose.
+  PROJECT="$(env_value COMPOSE_PROJECT_NAME)"; PROJECT="${PROJECT:-gundil-nvr}"
+  OWN_CADDY="$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.service=caddy 2>/dev/null || true)"
+  if [ -z "$OWN_CADDY" ] && command -v ss >/dev/null 2>&1; then
     BUSY="$(ss -Hltn 2>/dev/null | awk '{print $4}' | grep -E '[:.](80|443)$' || true)"
     if [ -n "$BUSY" ]; then
       # Name what holds the ports: a Docker container, or a program (its name
