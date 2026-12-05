@@ -182,7 +182,9 @@ scripts/deploy.sh user@server
 
 - It copies the files to `~/Gundil-NVR` over SSH and runs `scripts/remote-deploy.sh` on the server.
 - `remote-deploy.sh` prunes old Docker images.
-- It stops when the server has less than 1000 MB free. The detector image needs about 650 MB
+- It stops when the server has less than 1000 MB free.
+- It stops before the build when the server has less than 1500 MB of memory free (RAM + swap,
+  from `/proc/meminfo`). The portal and detector images build at the same time. The detector image needs about 650 MB
   (about 2 GB more with `DETECTOR_GPU=1`).
 - It creates `DETECTOR_TOKEN` in `.env` once. With `DETECTOR_GPU=1` it sets `COMPOSE_FILE` to
   add `docker-compose.gpu.yml`, and stops when Docker has no `nvidia` runtime (NVIDIA

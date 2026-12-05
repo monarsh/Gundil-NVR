@@ -98,6 +98,12 @@ if [ -n "$FREE" ] && [ "$FREE" -lt 1500 ]; then
 fi
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "Building and starting the containers..."
+# Memory: the portal and detector images build at the same time and need
+# about 1.5 GB free (RAM + swap); with less, the build is killed (exit 137).
+MEM_MB="$(awk '/^(MemAvailable|SwapFree):/ {s += $2} END {print int(s / 1024)}' /proc/meminfo 2>/dev/null || true)"
+if [ -n "$MEM_MB" ] && [ "$MEM_MB" -lt 1500 ]; then
+  die "WARNING: only ${MEM_MB} MB of memory free on the server (RAM + swap); the build needs about 1500 MB. Add RAM (or swap) and deploy again. Nothing was built; the running containers are not changed."
+fi
 compose pull --quiet mediamtx
 compose up -d --build --remove-orphans
 docker image prune -f >/dev/null 2>&1 || true
