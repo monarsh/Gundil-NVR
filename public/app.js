@@ -386,6 +386,23 @@ function idleTick() {
 }
 setInterval(idleTick, 5000);
 
+const EYE_OPEN = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_SHUT = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7c2 0 3.7.6 5.1 1.5M22 12s-3.5 7-10 7c-2 0-3.7-.6-5.1-1.5"/><path d="M3 3l18 18"/></svg>';
+// A password input with an eye button that shows or hides the password.
+function passwordWithEye(input) {
+  const btn = h('button', { type: 'button', class: 'pw-eye', title: 'Show password', 'aria-label': 'Show password', 'aria-pressed': 'false' });
+  btn.innerHTML = EYE_OPEN;
+  btn.addEventListener('click', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.innerHTML = show ? EYE_SHUT : EYE_OPEN;
+    const label = show ? 'Hide password' : 'Show password';
+    btn.title = label; btn.setAttribute('aria-label', label); btn.setAttribute('aria-pressed', String(show));
+    input.focus();
+  });
+  return h('div', { class: 'pw-wrap' }, input, btn);
+}
+
 function loginView() {
   const error = h('div', { class: 'form-error', role: 'alert' });
   const user = h('input', { type: 'text', required: true, autocomplete: 'username', autocapitalize: 'none', spellcheck: false });
@@ -405,7 +422,7 @@ function loginView() {
         },
       },
       h('label', { class: 'field' }, h('span', {}, 'Username'), user),
-      h('label', { class: 'field' }, h('span', {}, 'Password'), pass),
+      h('label', { class: 'field' }, h('span', {}, 'Password'), passwordWithEye(pass)),
       error,
       h('button', { class: 'btn primary wide', type: 'submit' }, 'Sign in'))))));
   user.focus();

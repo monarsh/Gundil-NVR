@@ -135,6 +135,8 @@ Two programs:
     `docker-compose.gpu.yml` (through `COMPOSE_FILE` in `.env`). The admin then chooses GPU in
     Settings; the portal allows it only when the detector reports a GPU. Without one, the
     detector runs on the CPU and reports why.
+- **Login page.** The password field has an eye button (`passwordWithEye()` in `public/app.js`)
+  that shows or hides the password. Only on the login page.
 - **CSRF.** Every non-GET API request must send the header `x-requested-with: camwall`.
 - **Backup file format.** `SPBAK1` + salt(16) + iv(12) + tag(16) + AES-256-GCM(gzip(JSON)).
   The key comes from the password through scrypt (N=2^15, r=8, p=1).
