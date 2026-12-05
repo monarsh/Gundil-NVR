@@ -19,6 +19,7 @@ const REGIONS = {
   'us-e': { label: 'Eastern America', host: 'https://openapi-ueaz.tuyaus.com' },
   cn: { label: 'China', host: 'https://openapi.tuyacn.com' },
   in: { label: 'India', host: 'https://openapi.tuyain.com' },
+  sg: { label: 'Singapore', host: 'https://openapi-sg.iotbing.com' },
 };
 const TIMEOUT_MS = 8000;
 

@@ -73,6 +73,9 @@ Two programs:
   `recorder/windows/gundil.ico`. The mark is a "G" made from a camera lens, with a red record
   dot. To change it, edit the SVG files, then render the PNG and ICO files again.
 - **Person detection.**
+  - Tuya data centres: seven (China, Western and Eastern America, Central and Western Europe,
+    India, Singapore), from developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4
+    (`REGIONS` in `server/tuya.js`).
   - Settings cards: **Smart devices** (field **Service**; one choice today, Tuya / Smart Life)
     and **Automations**. Admin page **Detections**.
   - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second

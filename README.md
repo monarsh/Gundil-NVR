@@ -184,7 +184,8 @@ on/off switch in the app.
 1. **Tuya Cloud project.** Sign in at [iot.tuya.com](https://iot.tuya.com),
    **Cloud → Development → Create Cloud Project**. Choose the data centre of
    your app account (the region you chose when you made the Smart Life
-   account). Keep the API services it offers (IoT Core, Authorization Token
+   account): China, Western or Eastern America, Central or Western Europe,
+   India, or Singapore. Keep the API services it offers (IoT Core, Authorization Token
    Management).
 2. **Link the app.** In the project: **Devices → Link App Account → Add App
    Account**, then scan the QR code in the Smart Life or Tuya Smart app (**Me**,

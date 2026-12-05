@@ -3,7 +3,7 @@
 // documentation ("Sign Requests for Cloud Authorization", new signature).
 const test = require('node:test');
 const assert = require('node:assert');
-const { sign, stringToSign, canonicalUrl } = require('../tuya');
+const { sign, stringToSign, canonicalUrl, REGIONS } = require('../tuya');
 
 const base = {
   clientId: '1KAD46OrT9HafiKdsXeg',
@@ -31,4 +31,9 @@ test('query is sorted by key', () => {
 test('no signed headers gives an empty line before the URL', () => {
   assert.strictEqual(stringToSign('get', '/v1.0/token?grant_type=1', ''),
     'GET\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n\n/v1.0/token?grant_type=1');
+});
+
+test('all seven Tuya data centres, Singapore included', () => {
+  assert.strictEqual(Object.keys(REGIONS).length, 7);
+  assert.strictEqual(REGIONS.sg.host, 'https://openapi-sg.iotbing.com');
 });
