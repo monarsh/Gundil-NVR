@@ -80,8 +80,8 @@ admins, operators and viewers.
 - **Person detection and smart devices.** The portal can watch cameras with
   AI and switch on a Tuya / Smart Life device (a light, a plug, a fan or another
   electrical appliance) when a person moves, only
-  within set hours, and switch it off again after some minutes without a
-  person. Each detection is kept with a picture. Off by default; see
+  within set hours, and switch it off again after a set number of seconds
+  without a person. Each detection is kept with a picture. Off by default; see
   [Person detection and smart devices](#person-detection-and-smart-devices).
 
 ## Deploy
@@ -157,8 +157,8 @@ DETECTOR_TOKEN=<token> PORTAL_URL=http://127.0.0.1:3000 RTSP_BASE=rtsp://127.0.0
 ## Person detection and smart devices
 
 When a camera sees a person move, the portal switches on a smart device (Tuya,
-Smart Life or Tuya Smart app), and switches it off again after some minutes
-without a person. Admins set this up in **Settings**; the **Detections** page
+Smart Life or Tuya Smart app), and switches it off again after a set number of
+seconds without a person. Admins set this up in **Settings**; the **Detections** page
 shows each detection with a picture and what the devices did. A device is a
 light, a smart plug, a fan, a siren or another electrical appliance with an
 on/off switch in the app.
@@ -197,7 +197,10 @@ on/off switch in the app.
    App Account**); with it, only that account's devices are listed.
 4. **Settings → Automations.** **Add automation**: the camera, the device,
    the hours (from 19:00 to 07:00 crosses midnight; the same time twice means
-   all day), the minutes without a person before it switches off, and the
+   all day), the seconds without a person before it switches off
+   (10-14400, default 300 = 5 minutes; the detector reports a moving person
+   at most every 5 seconds, and a person who stands still is not reported, so
+   very short times can switch off while someone is there), and the
    minimum confidence (default 60%). Then tick **Person detection** and
    **Save**. The status line shows whether the detector runs, on CPU or GPU,
    and which devices are on.

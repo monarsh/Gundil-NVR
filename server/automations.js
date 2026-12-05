@@ -1,7 +1,7 @@
 'use strict';
 // Automations: a person seen on a camera switches on a Tuya device (a light,
 // a plug, a fan, ...), only within
-// the automation's hours, and switches it off again after N minutes without a
+// the automation's hours, and switches it off again after N seconds without a
 // person. The detector container only reports "person on camera X"; every
 // rule and every secret lives here.
 //
@@ -10,6 +10,13 @@
 // still switches them off.
 const EPISODE_GAP_MS = 60 * 1000; // no person for this long ends an episode
 const OFF_RETRY_LOG_EVERY = 20; // failed switch-off attempts between log lines
+const OFF_RETRY_MS = 30 * 1000; // wait after a failed switch-off
+
+// 300 -> "5 min", 90 -> "1 min 30 s", 45 -> "45 s"
+function duration(sec) {
+  const m = Math.floor(sec / 60); const s = sec % 60;
+  return [m && `${m} min`, (s || !m) && `${s} s`].filter(Boolean).join(' ');
+}
 
 function minutes(hhmm) {
   const m = /^(\d{2}):(\d{2})$/.exec(hhmm || '');
@@ -60,17 +67,17 @@ function create({ db, store, activity, detections, tuya }) {
         continue;
       }
       const key = `${a.deviceId}|${a.switchCode}`;
-      const offAt = now + a.offAfterMin * 60000;
+      const offAt = now + a.offAfterSec * 1000;
       const st = devicesOn()[key];
       if (st) { // already on (by this feature): keep it on longer
-        if (offAt > st.offAt) { st.offAt = offAt; st.offAfterMin = a.offAfterMin; store.save(); }
+        if (offAt > st.offAt) { st.offAt = offAt; st.offAfterSec = a.offAfterSec; store.save(); }
         continue;
       }
       if (busy.has(key)) continue;
       busy.add(key);
       try {
         await tuya().setSwitch(a.deviceId, a.switchCode, true);
-        devicesOn()[key] = { deviceId: a.deviceId, code: a.switchCode, name: deviceName(a), onAt: now, offAt, offAfterMin: a.offAfterMin, fails: 0 };
+        devicesOn()[key] = { deviceId: a.deviceId, code: a.switchCode, name: deviceName(a), onAt: now, offAt, offAfterSec: a.offAfterSec, fails: 0 };
         store.save();
         detections.addAction(ep.id, `${deviceName(a)} switched on`);
         log('Device switched on', `${deviceName(a)}: person on ${cam.name}`);
@@ -95,6 +102,7 @@ function create({ db, store, activity, detections, tuya }) {
       log('Device switched off', `${st.name}: ${reason}`);
     } catch (e) {
       st.fails = (st.fails || 0) + 1;
+      st.offAt = Date.now() + OFF_RETRY_MS;
       store.save();
       if (st.fails % OFF_RETRY_LOG_EVERY === 1) log('Device switch failed', `${st.name}: could not switch off (${e.message}); trying again`);
     } finally {
@@ -102,11 +110,11 @@ function create({ db, store, activity, detections, tuya }) {
     }
   }
 
-  // Every 15 s: switch off the devices whose time is up.
+  // Every 2 s: switch off the devices whose time is up.
   async function tick() {
     const now = Date.now();
     for (const [key, st] of Object.entries(devicesOn())) {
-      if (st.offAt <= now) await switchOff(key, `no person for ${st.offAfterMin} min`);
+      if (st.offAt <= now) await switchOff(key, `no person for ${duration(st.offAfterSec)}`);
     }
   }
 
@@ -119,4 +127,4 @@ function create({ db, store, activity, detections, tuya }) {
   return { handleEvent, tick, allOff, devicesOn: () => Object.values(devicesOn()) };
 }
 
-module.exports = { create, inHours, minutes };
+module.exports = { create, inHours, minutes, duration };

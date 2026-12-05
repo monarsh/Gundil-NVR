@@ -2,7 +2,7 @@
 // The automation rules, with a fake Tuya client and in-memory stores.
 const test = require('node:test');
 const assert = require('node:assert');
-const { create, inHours } = require('../automations');
+const { create, inHours, duration } = require('../automations');
 
 const at = (hh, mm) => { const d = new Date(2026, 0, 1, hh, mm); return d; };
 
@@ -23,7 +23,7 @@ function setup({ enabled = true, from = '00:00', to = '00:00', fail = false } = 
   const db = {
     detection: { enabled },
     cameras: [{ id: 'cam1', name: 'Gate' }],
-    automations: [{ id: 'a1', name: 'Gate light', cameraId: 'cam1', deviceId: 'dev1', deviceName: 'Gate lamp', switchCode: 'switch_led', from, to, offAfterMin: 5, minConfidence: 0.6, enabled: true }],
+    automations: [{ id: 'a1', name: 'Gate light', cameraId: 'cam1', deviceId: 'dev1', deviceName: 'Gate lamp', switchCode: 'switch_led', from, to, offAfterSec: 30, minConfidence: 0.6, enabled: true }],
     meta: {},
   };
   const detections = {
@@ -86,4 +86,16 @@ test('Tuya failure is logged', async () => {
   await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
   assert.match(s.eps[0].actions[0], /could not switch on \(offline\)/);
   assert.ok(s.logs.some((l) => l.action === 'Device switch failed'));
+});
+
+test('switch-off time in seconds', async () => {
+  assert.deepStrictEqual([duration(45), duration(60), duration(90), duration(300)], ['45 s', '1 min', '1 min 30 s', '5 min']);
+  const s = setup();
+  const before = Date.now();
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
+  const st = s.db.meta.devicesOn['dev1|switch_led'];
+  assert.ok(st.offAt >= before + 30000 && st.offAt <= Date.now() + 30000);
+  st.offAt = Date.now() - 1;
+  await s.auto.tick();
+  assert.ok(s.logs.some((l) => l.action === 'Device switched off' && /no person for 30 s/.test(l.detail)));
 });

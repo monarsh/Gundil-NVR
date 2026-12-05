@@ -1634,6 +1634,12 @@ async function loadRecorderSection() {
   updateBtn.onclick = () => updateAllDialog(recs, () => loadRecorderSection()).catch((e) => toast(e.message, 'err'));
 }
 
+// 300 -> "5 min", 90 -> "1 min 30 s", 45 -> "45 s"
+function duration(sec) {
+  const m = Math.floor(sec / 60); const s = sec % 60;
+  return [m && `${m} min`, (s || !m) && `${s} s`].filter(Boolean).join(' ');
+}
+
 // ---------- Settings → Smart devices ----------
 // The service that switches the devices (lights, plugs, fans, ...). Today: Tuya Cloud (Smart Life / Tuya Smart app).
 const devicesSection = h('section', { class: 'card settings-section' });
@@ -1735,20 +1741,20 @@ async function loadAutomationSection() {
     if (a && !choices.some((l) => l.value === `${a.deviceId}|${a.switchCode}`)) choices.unshift({ value: `${a.deviceId}|${a.switchCode}`, label: `${a.deviceName} (not found)`, name: a.deviceName });
     if (!choices.length) return toast('No devices with an on/off switch in the Tuya project.', 'err');
     const v = a ? { ...a, device: `${a.deviceId}|${a.switchCode}`, minConfidence: Math.round(a.minConfidence * 100) }
-      : { name: '', cameraId: cams[0].id, device: choices[0].value, from: '19:00', to: '07:00', offAfterMin: 5, minConfidence: 60, enabled: true };
+      : { name: '', cameraId: cams[0].id, device: choices[0].value, from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
     formDialog(a ? 'Edit automation' : 'Add automation', [
       { name: 'name', label: 'Name', required: true, placeholder: 'Gate light at night' },
       { name: 'cameraId', label: 'When a person moves on camera', type: 'select', options: camOptions },
       { name: 'device', label: 'Switch on device', type: 'select', options: choices },
       { name: 'from', label: 'From', type: 'time', required: true, hint: `Server time (${det.timeZone}). From 19:00 to 07:00 crosses midnight. Same From and To: all day.` },
       { name: 'to', label: 'To', type: 'time', required: true },
-      { name: 'offAfterMin', label: 'Switch off after (minutes without a person)', type: 'number', required: true },
+      { name: 'offAfterSec', label: 'Switch off after (seconds without a person)', type: 'number', required: true, hint: '10-14400. 60 = 1 minute, 300 = 5 minutes. A person who stands still is not seen as moving: very short times can switch off while someone is there.' },
       { name: 'minConfidence', label: 'Minimum confidence (%)', type: 'number', required: true, hint: '30-95. Higher: fewer false alarms, but people far away can be missed.' },
       { name: 'enabled', label: 'Enabled', type: 'checkbox' },
     ], v, async (out) => {
       const l = choices.find((x) => x.value === out.device);
       const [deviceId, switchCode] = out.device.split('|');
-      const body = { name: out.name, cameraId: out.cameraId, deviceId, switchCode, deviceName: l ? l.name : deviceId, from: out.from, to: out.to, offAfterMin: Number(out.offAfterMin), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
+      const body = { name: out.name, cameraId: out.cameraId, deviceId, switchCode, deviceName: l ? l.name : deviceId, from: out.from, to: out.to, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
       if (a) await api('PUT', `/api/automations/${a.id}`, body); else await api('POST', '/api/automations', body);
       toast('Automation saved.', 'ok');
       loadAutomationSection();
@@ -1757,7 +1763,7 @@ async function loadAutomationSection() {
 
   sec.replaceChildren(
     h('h2', {}, 'Automations'),
-    h('p', { class: 'muted small' }, 'The portal watches cameras with AI. When a person moves, it switches on a smart device (a light, a plug, a fan, ...), and switches it off again after some minutes without a person. Each detection is kept with a picture on the Detections page.'),
+    h('p', { class: 'muted small' }, 'The portal watches cameras with AI. When a person moves, it switches on a smart device (a light, a plug, a fan, ...), and switches it off again after a set number of seconds without a person. Each detection is kept with a picture on the Detections page.'),
     h('form', {
       class: 'settings-form',
       onsubmit: async (e) => {
@@ -1783,7 +1789,7 @@ async function loadAutomationSection() {
         h('tbody', {}, autos.map((a) => h('tr', {},
           h('td', {}, a.name), h('td', {}, a.camera), h('td', {}, a.deviceName),
           h('td', {}, a.from === a.to ? 'All day' : `${a.from}-${a.to}`),
-          h('td', {}, `${a.offAfterMin} min`), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
+          h('td', {}, duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
           h('td', {}, h('span', { class: 'chip ' + (a.enabled ? 'ok' : 'dim') }, a.enabled ? 'On' : 'Off')),
           h('td', { class: 'actions' },
             h('button', { class: 'btn small', type: 'button', onclick: () => automationDialog(a) }, 'Edit'),
