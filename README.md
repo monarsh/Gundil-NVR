@@ -312,6 +312,7 @@ browser and network.
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `PUBLIC_HOST` | (asked by the deploy) | Docker only: the IP or DNS name browsers use to reach the server (WebRTC) |
 | `HTTP_BIND` | `127.0.0.1` | Docker only: address the dashboard port is published on |
 | `HTTP_PORT` | `3000` | Docker only: published dashboard port |
 | `PORT` | `3000` | Dashboard port inside the container / without Docker |
@@ -321,6 +322,7 @@ browser and network.
 | `MTX_WHEP` | `http://127.0.0.1:8889` | MediaMTX WebRTC signalling |
 | `COOKIE_SECURE` | `0` | Set `1` behind HTTPS |
 | `TRUST_PROXY` | `0` | Set `1` behind a reverse proxy (uses `X-Forwarded-For`) |
+| `COMPOSE_FILE` | `docker-compose.yml` | Docker only: set by `remote-deploy.sh` from `DETECTOR_GPU` (adds `docker-compose.gpu.yml`) |
 | `COMPOSE_PROJECT_NAME` | `gundil-nvr` | Docker only: names of the containers and the data volume |
 | `TZ` | `UTC` | Time zone of the automation hours |
 | `DETECTOR_TOKEN` | made by `remote-deploy.sh` | Shared secret between the portal and the detector container |

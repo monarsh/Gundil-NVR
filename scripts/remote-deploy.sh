@@ -90,7 +90,7 @@ if [ "$(env_value DETECTOR_GPU)" = 1 ]; then
   [ "$(env_value COMPOSE_FILE)" = "docker-compose.yml:docker-compose.gpu.yml" ] || set_env COMPOSE_FILE "docker-compose.yml:docker-compose.gpu.yml"
   echo "Person detector: built for NVIDIA GPUs (choose GPU in Settings to use it)."
 else
-  if [ -n "$(env_value COMPOSE_FILE)" ]; then set_env COMPOSE_FILE "docker-compose.yml"; fi
+  [ "$(env_value COMPOSE_FILE)" = "docker-compose.yml" ] || set_env COMPOSE_FILE "docker-compose.yml"
 fi
 
 # 2. Build and start. Images left over from earlier deploys are removed

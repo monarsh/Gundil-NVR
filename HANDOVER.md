@@ -135,7 +135,9 @@ Recorder unit tests (74, all pass):
 cd recorder && python3 -m unittest discover -s tests
 ```
 
-Portal unit tests (Tuya signing, automation rules; 11, all pass):
+Portal unit tests (Tuya signing, automation rules, `.env` settings; 15, all pass). `env.test.js`
+checks that every setting docker compose or the deploy scripts read is in `.env.example` and in
+the README's Configuration table:
 
 ```bash
 node --test server/tests/*.test.js
