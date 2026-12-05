@@ -353,7 +353,18 @@ browser and network.
   Advanced settings → Camera account**. The ONVIF port is 2020. A Tapo sends
   G.711 sound, so the 🔇 button on its tile plays it.
 - **Sound.** Click 🔇 on a tile to hear the camera; one camera at a time.
-  Talking to the camera is not available.
+- **Two-way audio (Tapo).** In **Edit camera**, tick **Two-way audio** and
+  enter the **TP-Link account password** (the Tapo app sign-in, not the camera
+  account). On the tile, click 🎤 to talk through the camera's speaker; click
+  it again to stop. The tile's sound turns on too. Needs:
+  - the portal on **HTTPS** (browsers give the microphone only to secure
+    pages; `http://localhost` also works);
+  - the portal server reaching the camera's talk port (Tapo: 8800), as it
+    reaches the RTSP port.
+
+  One person talks to a camera at a time. Every account that can watch the
+  camera live can talk. The password stays on the portal and is never shown
+  again.
 - **Pan & tilt.** On a camera with **Pan & tilt with ONVIF** on, click ✥ on its
   tile, then the arrows. One click moves one step; hold an arrow to keep
   moving. Every account that can watch the camera live can move it. If the

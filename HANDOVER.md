@@ -151,10 +151,28 @@ Two programs:
     with login, `ptz`, maker, model, `reversePan`); `POST /api/cameras/:id/ptz` (`{x, y}` in
     -1/0/1; every account with live view of the camera). Viewers get `ptz` in the camera list.
   - Sound already plays through WebRTC when the camera sends G.711 or Opus (Tapo: G.711).
-    Talking to a camera is not done: Tapo talk uses its own protocol (Intercom `tapo_client`),
-    not ONVIF.
   - Tested with a fake Tapo-like camera (`server/tests/onvif.test.js`), not yet with the
     owner's Tapo.
+- **Two-way audio (Tapo)** (`server/tapo-talk.js`, a Node port of Intercom `tapo_client.dart`,
+  which follows go2rtc `pkg/tapo`, MIT).
+  - Not ONVIF: the Tapo stream port 8800, `POST /stream` with HTTP digest as `admin` and the
+    TP-Link account (cloud) password (upper-hex MD5, or SHA-256 when the challenge has
+    `encrypt_type="3"`). Then the JSON part `{"talk":{"mode":"aec"}}` gives a session id, and
+    the audio goes as `audio/mp2t` parts (`X-If-Encrypt: 0`, `X-Session-Id`): A-law 8 kHz in
+    MPEG-TS, stream type 0x90. Boundaries: `----client-stream-boundary--` out,
+    `----device-stream-boundary--` in. JSON answers may be AES-128-CBC
+    (key `md5(nonce:password)`, IV `md5(username:nonce)`).
+  - Browser: `public/talk-worklet.js` (AudioWorklet) averages the microphone down to 8 kHz and
+    encodes A-law (same table as the Intercom); the page posts the bytes every 100 ms to
+    `POST /api/talk/:talkId` (keeps at most 1 s queued). Start `POST /api/cameras/:id/talk`,
+    end `DELETE /api/talk/:talkId`; the portal ends a talk after 10 s without a chunk, when the
+    camera hangs up, or when the camera is edited or deleted. HTTP posts, not WebSocket, so
+    the nginx site in the README needs no change.
+  - Camera fields: `talk`, `tapoPassword` (never sent to any browser: `camPublic()` gives
+    `hasTapoPassword`; empty on edit keeps it), `talkPort` (8800). Host: the main RTSP URL.
+  - One talker per camera (409 for another user). Activity: "Talked through camera", seconds.
+  - Tested with a fake Tapo (`server/tests/tapo-talk.test.js`) and Chromium's fake
+    microphone; not yet with the owner's Tapo.
 - **Logo and icon** (Settings → Logo and icon, admins; `server/branding.js`).
   - The browser makes the PNG files (canvas): logo at most 1024×256 and 400 KB, icon
     256×256, phone icon 180×180. SVG is drawn to PNG first, so the portal never serves an

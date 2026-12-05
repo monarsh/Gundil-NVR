@@ -157,6 +157,86 @@ class Player {
   }
 }
 
+// ---------- two-way audio ----------
+// The microphone goes to the camera's speaker: the audio thread makes it
+// A-law 8 kHz (talk-worklet.js), and the page posts it to the portal every
+// 100 ms. One talk at a time in the page.
+let activeTalk = null;
+class Talk {
+  constructor(cam, onEnd) {
+    this.cam = cam;
+    this.onEnd = onEnd; // (message or '') when the talk ends
+    this.queue = [];
+    this.queued = 0;
+    this.busy = false;
+    this.ended = false;
+  }
+  async start() {
+    if (!window.isSecureContext || !navigator.mediaDevices) throw new Error('Talking needs the portal on HTTPS: browsers give the microphone only to secure pages.');
+    if (activeTalk) activeTalk.stop();
+    activeTalk = this;
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    } catch (e) {
+      this.stop(true);
+      throw new Error(e.name === 'NotAllowedError' ? 'The browser did not allow the microphone.' : `No microphone: ${e.message}`);
+    }
+    if (this.ended) return;
+    try {
+      this.id = (await api('POST', `/api/cameras/${this.cam.id}/talk`)).talkId;
+    } catch (e) { this.stop(true); throw e; }
+    if (this.ended) { this.release(); return; }
+    this.ctx = new AudioContext();
+    await this.ctx.audioWorklet.addModule('/talk-worklet.js');
+    if (this.ended) return;
+    const node = new AudioWorkletNode(this.ctx, 'talk-encoder');
+    node.port.onmessage = (e) => {
+      this.queue.push(e.data);
+      this.queued += e.data.length;
+      // Keep the delay short: drop what is older than 1 s.
+      while (this.queued > 8000) this.queued -= this.queue.shift().length;
+    };
+    const mute = this.ctx.createGain();
+    mute.gain.value = 0;
+    this.ctx.createMediaStreamSource(this.stream).connect(node);
+    node.connect(mute).connect(this.ctx.destination);
+    this.timer = setInterval(() => this.flush(), 100);
+  }
+  async flush() {
+    if (this.busy || !this.queued || !this.id) return;
+    const body = new Uint8Array(this.queued);
+    let off = 0;
+    for (const c of this.queue) { body.set(c, off); off += c.length; }
+    this.queue = [];
+    this.queued = 0;
+    this.busy = true;
+    try {
+      const res = await fetch(`/api/talk/${this.id}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Requested-With': 'camwall' }, body });
+      if (!res.ok && !this.ended) {
+        const err = await res.json().catch(() => ({}));
+        this.id = null; // the portal closed it
+        this.stop(true);
+        this.onEnd(err.error || 'The talk line is closed');
+      }
+    } catch { /* a lost chunk; the next one follows */ } finally { this.busy = false; }
+  }
+  release() {
+    if (!this.id) return;
+    fetch(`/api/talk/${this.id}`, { method: 'DELETE', headers: { 'X-Requested-With': 'camwall' }, keepalive: true }).catch(() => {});
+    this.id = null;
+  }
+  stop(quiet) {
+    if (this.ended) return;
+    this.ended = true;
+    clearInterval(this.timer);
+    this.release();
+    if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+    if (this.ctx) this.ctx.close().catch(() => {});
+    if (activeTalk === this) activeTalk = null;
+    if (!quiet) this.onEnd('');
+  }
+}
+
 // A tile = video + name + status + mute button. Returns {el, player}.
 function makeTile(cam, stream, extraTools) {
   const dot = h('span', { class: 'dot connecting' });
@@ -176,7 +256,39 @@ function makeTile(cam, stream, extraTools) {
     });
     ptzBtn.addEventListener('dblclick', (e) => e.stopPropagation());
   }
-  const tools = h('div', { class: 'tools' }, mute, ptzBtn, extraTools || []);
+  // Two-way audio: click to talk through the camera's speaker, click again to stop.
+  let talk = null;
+  const talkBtn = cam.talk && h('button', { class: 'btn small', type: 'button', title: 'Talk through the camera', 'aria-label': 'Talk through the camera', 'aria-pressed': 'false' }, '🎤');
+  const talkState = (on, busy) => {
+    talkBtn.classList.toggle('talk-on', on);
+    talkBtn.disabled = !!busy;
+    talkBtn.setAttribute('aria-pressed', String(on));
+    talkBtn.title = on ? 'Stop talking' : 'Talk through the camera';
+    talkBtn.setAttribute('aria-label', talkBtn.title);
+    tools.classList.toggle('keep', on || mute.classList.contains('mute-on'));
+  };
+  if (talkBtn) {
+    talkBtn.addEventListener('dblclick', (e) => e.stopPropagation());
+    talkBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (talk) { talk.stop(); return; }
+      const t = (talk = new Talk(cam, (m) => { if (talk === t) talk = null; talkState(false); if (m) toast(m, 'err', 8000); }));
+      talkState(true, true);
+      try {
+        await t.start();
+        if (t.ended) return;
+        talkState(true);
+        // A talk is a conversation: hear the camera too.
+        if (player.video.muted && !mute.hidden) mute.click();
+        toast(`Talking through ${cam.name}. Click 🎤 again to stop.`, 'ok');
+      } catch (err) {
+        if (talk === t) talk = null;
+        talkState(false);
+        toast(err.message, 'err', 8000);
+      }
+    });
+  }
+  const tools = h('div', { class: 'tools' }, mute, talkBtn, ptzBtn, extraTools || []);
   const player = new Player(cam, stream, (s, msg, p) => {
     dot.className = 'dot ' + s;
     note.textContent = msg;
@@ -191,6 +303,9 @@ function makeTile(cam, stream, extraTools) {
     if (unmute) { player.video.muted = false; mute.textContent = '🔊'; mute.classList.add('mute-on'); tools.classList.add('keep'); }
   });
   const el = h('div', { class: 'tile' }, player.video, h('div', { class: 'label' }, dot, h('b', {}, cam.name)), tools, note, pad);
+  // Leaving the page or the tile ends the talk.
+  const stopPlayer = player.stop.bind(player);
+  player.stop = () => { if (talk) talk.stop(true); stopPlayer(); };
   return { el, player };
 }
 
@@ -722,6 +837,9 @@ async function camerasView(main) {
     { name: 'ptz', label: 'Pan & tilt with ONVIF (uses the address and login of the main RTSP URL)', type: 'checkbox' },
     { name: 'onvifPort', label: 'ONVIF port', type: 'number', placeholder: '2020', hint: 'Tapo: 2020. Many other cameras: 80. The portal must reach this port, as it reaches the RTSP port.' },
     { name: 'reversePan', label: 'Reverse left and right (Tapo C200 family turns the other way)', type: 'checkbox' },
+    { name: 'talk', label: 'Two-way audio (Tapo): talk through the camera\'s speaker', type: 'checkbox' },
+    { name: 'tapoPassword', label: 'TP-Link account password (the Tapo app sign-in)', type: 'password', hint: 'For two-way audio only. Kept on the portal and never shown again. When editing, leave it empty to keep the saved one.' },
+    { name: 'talkPort', label: 'Talk port', type: 'number', placeholder: '8800', hint: 'Tapo: 8800. The portal must reach this port, as it reaches the RTSP port.' },
     { name: 'enabled', label: 'Enabled', type: 'checkbox' },
     // Admins only: whether the site's recorder records this camera.
     isAdmin() && { name: 'record', label: 'Record on the site\'s recorder (Gundil Recorder records the main stream)', type: 'checkbox' },
@@ -756,7 +874,7 @@ async function camerasView(main) {
           groups.map((g) => h('option', { value: g.id, selected: g.id === groupId }, g.name))),
         h('button', {
           class: 'btn primary', disabled: full, title: full ? 'This site is full' : '',
-          onclick: () => formDialog('Add camera', fields, { groupId, enabled: true, record: true, onvifPort: 2020 }, async (v) => { await api('POST', '/api/cameras', v); toast('Camera added.', 'ok'); await reload(); }, 'Add camera'),
+          onclick: () => formDialog('Add camera', fields, { groupId, enabled: true, record: true, onvifPort: 2020, talkPort: 8800 }, async (v) => { await api('POST', '/api/cameras', v); toast('Camera added.', 'ok'); await reload(); }, 'Add camera'),
         }, '+ Add camera')),
       status.gateway ? '' : h('div', { class: 'banner' }, 'The streaming gateway (MediaMTX) is not reachable. Cameras cannot be played until it is running.'),
       h('div', { class: 'table-wrap' }, cams.length
@@ -771,7 +889,7 @@ async function camerasView(main) {
               h('button', { class: 'btn small', title: 'Move up', 'aria-label': 'Move up', disabled: i === 0, onclick: act(() => api('POST', `/api/cameras/${cam.id}/move`, { dir: -1 })) }, '↑'),
               h('button', { class: 'btn small', title: 'Move down', 'aria-label': 'Move down', disabled: i === cams.length - 1, onclick: act(() => api('POST', `/api/cameras/${cam.id}/move`, { dir: 1 })) }, '↓'),
               h('button', { class: 'btn small', disabled: !cam.enabled, onclick: () => preview(cam) }, 'Preview'),
-              h('button', { class: 'btn small', onclick: () => formDialog('Edit camera', fields, { ...cam, record: cam.record !== false, onvifPort: cam.onvifPort || 2020 }, async (v) => { await api('PUT', '/api/cameras/' + cam.id, v); await reload(); }) }, 'Edit'),
+              h('button', { class: 'btn small', onclick: () => formDialog('Edit camera', fields, { ...cam, record: cam.record !== false, onvifPort: cam.onvifPort || 2020, talkPort: cam.talkPort || 8800 }, async (v) => { await api('PUT', '/api/cameras/' + cam.id, v); await reload(); }) }, 'Edit'),
               h('button', { class: 'btn small danger', onclick: () => confirmDialog('Delete camera', `Delete "${cam.name}"? This cannot be undone.`, 'Delete', async () => { await api('DELETE', '/api/cameras/' + cam.id); await reload(); }) }, 'Delete'))))))
         : h('div', { class: 'table-empty' }, 'No cameras in this site yet.')));
   }

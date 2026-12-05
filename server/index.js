@@ -13,6 +13,7 @@ const recorderInstall = require('./recorder-install');
 const makeRecorderSync = require('./recorder-sync');
 const onvif = require('./onvif');
 const branding = require('./branding');
+const { TapoTalk, TapoError } = require('./tapo-talk');
 
 const { db } = store;
 const PORT = Number(process.env.PORT) || 3000;
@@ -351,16 +352,22 @@ route('GET', '/api/cameras', 'user', async (req, res, { user, query }) => {
   const cams = groups.flatMap((g) => sortedCameras(g.id));
   // Viewers never get the RTSP URLs: they contain the camera passwords.
   send(res, 200, cams.map((c) => (user.role !== 'viewer'
-    ? { ...c, hasSub: !!c.subUrl }
-    : { id: c.id, groupId: c.groupId, name: c.name, enabled: c.enabled, order: c.order, hasSub: !!c.subUrl, ptz: !!c.ptz })));
+    ? camPublic(c)
+    : { id: c.id, groupId: c.groupId, name: c.name, enabled: c.enabled, order: c.order, hasSub: !!c.subUrl, ptz: !!c.ptz, talk: !!c.talk })));
 });
+// A camera for admins and operators: never the TP-Link account password.
+function camPublic(c) {
+  const { tapoPassword, ...rest } = c;
+  return { ...rest, hasSub: !!c.subUrl, hasTapoPassword: !!tapoPassword };
+}
 const camLabel = (cam) => `${cam.name} (${groupName(cam.groupId)})`;
-function onvifPort(v) {
-  if (v === undefined || v === null || v === '') return 2020;
+function port(v, def, label) {
+  if (v === undefined || v === null || v === '') return def;
   const n = Number(v);
-  if (!Number.isInteger(n) || n < 1 || n > 65535) throw new HttpError(400, 'ONVIF port must be 1-65535');
+  if (!Number.isInteger(n) || n < 1 || n > 65535) throw new HttpError(400, `${label} must be 1-65535`);
   return n;
 }
+const onvifPort = (v) => port(v, 2020, 'ONVIF port');
 function cameraFields(body, user, cam) {
   return {
     groupId: groupFor(user, String(body.groupId || '')).id,
@@ -372,6 +379,11 @@ function cameraFields(body, user, cam) {
     ptz: body.ptz === true,
     onvifPort: onvifPort(body.onvifPort),
     reversePan: body.reversePan === true,
+    // Two-way audio (Tapo): the TP-Link account password and the stream port.
+    // An empty password keeps the saved one.
+    talk: body.talk === true,
+    tapoPassword: typeof body.tapoPassword === 'string' && body.tapoPassword ? body.tapoPassword.slice(0, 200) : (cam ? cam.tapoPassword || '' : ''),
+    talkPort: port(body.talkPort, 8800, 'Talk port'),
     // Recorded by the site's recorder (Gundil Recorder); default yes.
     // Admins only: for operators a new camera is recorded and an existing
     // one keeps its setting, whatever they send.
@@ -380,6 +392,7 @@ function cameraFields(body, user, cam) {
 }
 route('POST', '/api/cameras', 'operator', async (req, res, { user }) => {
   const f = cameraFields(await readJson(req), user);
+  if (f.talk && !f.tapoPassword) throw new HttpError(400, 'Two-way audio needs the TP-Link account password');
   assertRoom(f.groupId);
   const order = Math.max(0, ...db.cameras.filter((c) => c.groupId === f.groupId).map((c) => c.order)) + 1;
   const cam = { id: newId(), ...f, order };
@@ -388,11 +401,12 @@ route('POST', '/api/cameras', 'operator', async (req, res, { user }) => {
   logActivity(req, user, 'Added camera', camLabel(cam));
   mtx.sync();
   camSync.schedule([cam.groupId], user.username);
-  send(res, 201, cam);
+  send(res, 201, camPublic(cam));
 });
 route('PUT', '/api/cameras/:id', 'operator', async (req, res, { user, params }) => {
   const cam = cameraFor(user, params.id);
   const f = cameraFields(await readJson(req), user, cam);
+  if (f.talk && !f.tapoPassword) throw new HttpError(400, 'Two-way audio needs the TP-Link account password');
   const before = camLabel(cam);
   const oldGroup = cam.groupId;
   const what = [
@@ -401,6 +415,8 @@ route('PUT', '/api/cameras/:id', 'operator', async (req, res, { user, params }) 
     (f.url !== cam.url || f.subUrl !== cam.subUrl) && 'stream URL changed',
     f.ptz !== !!cam.ptz && (f.ptz ? 'pan & tilt on' : 'pan & tilt off'),
     f.ptz && (f.onvifPort !== (cam.onvifPort || 2020) || f.reversePan !== !!cam.reversePan) && 'pan & tilt settings changed',
+    f.talk !== !!cam.talk && (f.talk ? 'two-way audio on' : 'two-way audio off'),
+    f.talk && (f.tapoPassword !== (cam.tapoPassword || '') || f.talkPort !== (cam.talkPort || 8800)) && 'two-way audio settings changed',
     f.enabled !== cam.enabled && (f.enabled ? 'enabled' : 'disabled'),
     f.record !== (cam.record !== false) && (f.record ? 'recorded at the site' : 'not recorded at the site'),
   ].filter(Boolean);
@@ -413,7 +429,8 @@ route('PUT', '/api/cameras/:id', 'operator', async (req, res, { user, params }) 
   logActivity(req, user, 'Edited camera', `${before}${before !== camLabel(cam) ? ' → ' + camLabel(cam) : ''}${what.length ? ': ' + what.join(', ') : ''}`);
   mtx.sync();
   camSync.schedule([oldGroup, cam.groupId], user.username);
-  send(res, 200, cam);
+  for (const [id, t] of talks) if (t.camId === cam.id) endTalk(id, 'camera changed');
+  send(res, 200, camPublic(cam));
 });
 route('POST', '/api/cameras/:id/move', 'operator', async (req, res, { user, params }) => {
   const cam = cameraFor(user, params.id);
@@ -433,6 +450,7 @@ route('DELETE', '/api/cameras/:id', 'operator', async (req, res, { user, params 
   const cam = cameraFor(user, params.id);
   db.cameras = db.cameras.filter((c) => c.id !== cam.id);
   onvif.forget(cam.id);
+  for (const [id, t] of talks) if (t.camId === cam.id) endTalk(id, 'camera deleted');
   store.save();
   logActivity(req, user, 'Deleted camera', camLabel(cam));
   mtx.sync();
@@ -520,6 +538,63 @@ route('POST', '/api/cameras/:id/ptz', 'user', async (req, res, { user, params })
   } catch (e) {
     throw new HttpError(502, e instanceof onvif.OnvifError ? e.message : 'The camera did not answer');
   }
+  send(res, 200, { ok: true });
+});
+
+// ---------- two-way audio (Tapo) ----------
+// The browser records the microphone, makes it A-law 8 kHz, and posts it
+// in short chunks; the portal passes it to the camera's speaker. One person
+// talks to a camera at a time. Plain HTTP posts work through every proxy.
+const talks = new Map(); // talkId -> { camId, userId, username, talk, started, last, timer }
+const TALK_IDLE_MS = 10000;
+function endTalk(id, why) {
+  const t = talks.get(id);
+  if (!t) return;
+  talks.delete(id);
+  clearInterval(t.timer);
+  t.talk.onClose = null;
+  t.talk.close();
+  const cam = db.cameras.find((c) => c.id === t.camId);
+  const secs = Math.round((Date.now() - t.started) / 1000);
+  activity.add({ user: t.username, role: t.role, action: 'Talked through camera', detail: `${cam ? camLabel(cam) : 'deleted camera'}, ${secs} s${why ? ` (${why})` : ''}` });
+}
+route('POST', '/api/cameras/:id/talk', 'user', async (req, res, { user, params }) => {
+  needLive(user);
+  const cam = cameraFor(user, params.id);
+  if (!cam.talk || !cam.tapoPassword) throw new HttpError(409, 'Two-way audio is off for this camera');
+  for (const [id, t] of talks) {
+    if (t.camId !== cam.id) continue;
+    if (t.userId !== user.id) throw new HttpError(409, `${t.username} is talking through this camera now`);
+    endTalk(id, 'started again');
+  }
+  let host;
+  try { host = onvif.fromRtsp(cam.url).host; } catch { throw new HttpError(409, 'The camera has no valid RTSP URL'); }
+  const talk = new TapoTalk({ host, port: cam.talkPort || 8800, cloudPassword: cam.tapoPassword });
+  try {
+    await talk.start();
+  } catch (e) {
+    throw new HttpError(502, e instanceof TapoError ? e.message : 'The camera did not answer');
+  }
+  const id = crypto.randomUUID();
+  const t = { camId: cam.id, userId: user.id, username: user.username, role: user.role, talk, started: Date.now(), last: Date.now() };
+  // The browser posts every fraction of a second; silence from it means it is gone.
+  t.timer = setInterval(() => { if (Date.now() - t.last > TALK_IDLE_MS) endTalk(id, 'browser stopped sending'); }, 2000);
+  talk.onClose = (err) => { if (talks.has(id)) endTalk(id, err ? err.message : 'camera hung up'); };
+  talks.set(id, t);
+  send(res, 200, { talkId: id });
+});
+// A chunk of A-law audio (8000 bytes = 1 s at most).
+route('POST', '/api/talk/:talkId', 'user', async (req, res, { user, params }) => {
+  const t = talks.get(params.talkId);
+  if (!t || t.userId !== user.id) throw new HttpError(410, 'The talk line is closed');
+  const body = await readBody(req, 8000);
+  t.last = Date.now();
+  t.talk.send(body);
+  send(res, 200, { ok: true });
+});
+route('DELETE', '/api/talk/:talkId', 'user', async (req, res, { user, params }) => {
+  const t = talks.get(params.talkId);
+  if (t && t.userId === user.id) endTalk(params.talkId);
   send(res, 200, { ok: true });
 });
 
