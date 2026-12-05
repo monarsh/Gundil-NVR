@@ -91,6 +91,8 @@ Two programs:
     (`:8554`, compose network only).
   - A person is reported only when the person box also moves. One event per camera at most
     every 5 s. An episode ends after 60 s without a person; each episode is one detection.
+  - GPU set-up steps for the owner (driver, NVIDIA Container Toolkit, `DETECTOR_GPU=1`, Settings):
+    README, section Enable the NVIDIA GPU.
   - GPU: `DETECTOR_GPU=1` builds the image with `onnxruntime-gpu` and adds
     `docker-compose.gpu.yml` (through `COMPOSE_FILE` in `.env`). The admin then chooses GPU in
     Settings; the portal allows it only when the detector reports a GPU. Without one, the

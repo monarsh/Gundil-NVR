@@ -174,10 +174,9 @@ on/off switch in the app.
   connected all the time, so video flows from their site to the portal.
 - **CPU or GPU.** **AI processing** is CPU by default; one CPU core handles
   about 4-6 cameras at 2 frames per second (`DETECTOR_CPUS` limits it, default
-  1). For an NVIDIA GPU, install the NVIDIA driver and the NVIDIA Container
-  Toolkit on the server, set `DETECTOR_GPU=1` in `.env`, deploy again (the
-  image is about 2 GB bigger), then choose **GPU** in Settings. When the GPU
-  cannot start, the detector uses the CPU and Settings shows why.
+  1). An NVIDIA GPU handles many more cameras and frames: see
+  [Enable the NVIDIA GPU](#enable-the-nvidia-gpu). When the GPU cannot start,
+  the detector uses the CPU and Settings shows why.
 
 ### Set up
 
@@ -210,6 +209,69 @@ detection and every device switched on or off goes in the activity log too.
 The pictures are kept in the data folder (the newest 500 detections); they are
 not in the backup. Tuya Cloud needs internet at the device's site and at the
 portal.
+
+### Enable the NVIDIA GPU
+
+GPU processing is off by default. The server needs an NVIDIA GPU, the NVIDIA
+driver and the NVIDIA Container Toolkit. The GPU image is about 2 GB bigger
+and needs more memory to build.
+
+1. **Driver.** On Debian, add `contrib non-free non-free-firmware` to the apt
+   sources, then install the driver and reboot:
+
+   ```bash
+   sudo apt update && sudo apt install nvidia-driver firmware-misc-nonfree
+   ```
+
+   With NVIDIA's `.run` installer, do not use `--no-kernel-module` on a normal
+   server: without the kernel module the GPU does not work. That option is only
+   for an LXC container whose host already has the driver. Check the driver:
+
+   ```bash
+   nvidia-smi
+   ```
+2. **NVIDIA Container Toolkit.** Add NVIDIA's package source and install it
+   (NVIDIA's guide "Installing the NVIDIA Container Toolkit", apt section):
+
+   ```bash
+   curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg && curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
+   ```
+
+   ```bash
+   sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
+   ```
+3. **Connect it to Docker.**
+
+   ```bash
+   sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+   ```
+
+   In an LXC container, also run:
+
+   ```bash
+   sudo nvidia-ctk config --set nvidia-container-cli.no-cgroups --in-place && sudo systemctl restart docker
+   ```
+4. **Test.** Docker must see the GPU:
+
+   ```bash
+   docker run --rm --gpus all debian:trixie-slim nvidia-smi
+   ```
+5. **Build the detector for the GPU.** In `.env` on the server
+   (`~/Gundil-NVR/.env`), set `DETECTOR_GPU=1`, then deploy:
+
+   ```bash
+   scripts/deploy.sh user@server
+   ```
+
+   `remote-deploy.sh` then adds `docker-compose.gpu.yml` (it sets
+   `COMPOSE_FILE` in `.env`), and stops with a message when Docker has no
+   NVIDIA runtime.
+6. **Choose the GPU.** **Settings → Automations → AI processing: GPU**, then
+   **Save**. The status line shows **Running on GPU: <name>**. A warning means
+   the detector runs on the CPU; it says why.
+
+To go back to the CPU, choose **CPU** in Settings. To also remove the GPU
+image, set `DETECTOR_GPU=0` and deploy again.
 
 ## Backup and restore
 
