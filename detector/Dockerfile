@@ -7,8 +7,7 @@ FROM python:3.12-slim
 ARG GPU=0
 WORKDIR /app
 COPY requirements.txt fetch_model.py ./
-# One package per pip run: less memory on small servers.
-RUN while read -r pkg; do [ -z "$pkg" ] || pip install --no-cache-dir "$pkg" || exit 1; done < requirements.txt \
+RUN pip install --no-cache-dir -r requirements.txt \
  && if [ "$GPU" = 1 ]; then pip install --no-cache-dir "onnxruntime-gpu[cuda,cudnn]==1.32.0"; \
     else pip install --no-cache-dir onnxruntime==1.32.0; fi \
  && python fetch_model.py /app/model \
