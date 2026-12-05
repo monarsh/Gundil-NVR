@@ -5,6 +5,7 @@
 #
 #   scripts/deploy.sh user@server
 #   scripts/deploy.sh user@server --dir Gundil-NVR --public-host cams.example.com
+#   scripts/deploy.sh user@server --https-domain cams.example.com   automatic HTTPS (Caddy)
 #   scripts/deploy.sh user@server --sudo          if your user is not in the docker group
 #   scripts/deploy.sh user@server --ssh-port 2222
 #
@@ -27,9 +28,10 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR="${2:?--dir needs a folder}"; shift ;;
     --public-host) REMOTE_ARGS+=(--public-host "${2:?--public-host needs a name}"); shift ;;
+    --https-domain) REMOTE_ARGS+=(--https-domain "${2:?--https-domain needs a DNS name}"); shift ;;
     --sudo) SUDO="sudo" ;;
     --ssh-port) SSH_OPTS+=(-p "${2:?--ssh-port needs a number}"); shift ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     -*) echo "Unknown option: $1" >&2; exit 2 ;;
     *) [ -z "$TARGET" ] || { echo "Only one server, please." >&2; exit 2; }; TARGET="$1" ;;
   esac

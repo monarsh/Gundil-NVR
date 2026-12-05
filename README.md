@@ -103,13 +103,40 @@ its data folder until then). Later deployments keep the
 server's `.env` and all data (users, sites, cameras, recorders, activity
 log). The server needs Docker and Docker Compose, but not git.
 
-Options: `--dir <folder on the server>`, `--public-host <name>`, `--sudo`
-(when your server user is not in the `docker` group), `--ssh-port <port>`.
+Options: `--dir <folder on the server>`, `--public-host <name>`,
+`--https-domain <name>` (automatic HTTPS, below), `--sudo` (when your server
+user is not in the `docker` group), `--ssh-port <port>`.
 Use an SSH key so you are not asked for the password twice.
 
 To deploy by hand on the server instead, copy the files there and run
 `scripts/remote-deploy.sh` in that folder, or copy `.env.example` to `.env`,
 set `PUBLIC_HOST`, and run `docker compose up -d --build`.
+
+### Automatic HTTPS (Caddy)
+
+The portal can run [Caddy](https://caddyserver.com) in Docker in front of
+the dashboard. Caddy gets the certificate from Let's Encrypt by itself, renews
+it, and sends `http://` to `https://`. HTTPS is needed outside a trusted LAN,
+and for two-way audio (browsers give the microphone only to secure pages).
+
+1. Make a DNS name for the server (an A record), for example
+   `cams.example.com`, pointing to the server's public IP address.
+2. Open ports 80 and 443 (TCP; UDP 443 too for HTTP/3) to the server. Stop any
+   other web server on these ports (nginx, Apache).
+3. Deploy with the name once; it is kept in `.env` (`HTTPS_DOMAIN`):
+
+   ```bash
+   scripts/deploy.sh user@server --https-domain cams.example.com
+   ```
+
+4. Open `https://cams.example.com`.
+
+The deploy waits for the certificate and tells you when it is valid. If it is
+not, it lists what to check; Caddy keeps trying by itself. The certificates are
+kept in the Docker volume `caddy_data`. With `HTTPS_DOMAIN` set, the portal
+sets `COOKIE_SECURE=1` and `TRUST_PROXY=1` by itself. To turn HTTPS off,
+empty `HTTPS_DOMAIN` in `.env` and deploy again. With an IP address instead of
+a DNS name, Caddy makes its own certificate and browsers show a warning.
 
 ### Reset the portal
 
@@ -387,9 +414,10 @@ browser and network.
 | `ADMIN_USER`, `ADMIN_PASSWORD` | `admin`, random | First-run admin account |
 | `MTX_API` | `http://127.0.0.1:9997` | MediaMTX control API |
 | `MTX_WHEP` | `http://127.0.0.1:8889` | MediaMTX WebRTC signalling |
-| `COOKIE_SECURE` | `0` | Set `1` behind HTTPS |
-| `TRUST_PROXY` | `0` | Set `1` behind a reverse proxy (uses `X-Forwarded-For`) |
-| `COMPOSE_FILE` | `docker-compose.yml` | Docker only: set by `remote-deploy.sh` from `DETECTOR_GPU` (adds `docker-compose.gpu.yml`) |
+| `HTTPS_DOMAIN` | (empty) | Docker only: the DNS name for automatic HTTPS with Caddy; empty = no Caddy |
+| `COOKIE_SECURE` | `0` | Set `1` behind your own HTTPS proxy (Caddy sets it) |
+| `TRUST_PROXY` | `0` | Set `1` behind your own reverse proxy (uses `X-Forwarded-For`; Caddy sets it) |
+| `COMPOSE_FILE` | `docker-compose.yml` | Docker only: set by `remote-deploy.sh` (adds `docker-compose.gpu.yml` for `DETECTOR_GPU=1`, `docker-compose.https.yml` for `HTTPS_DOMAIN`) |
 | `COMPOSE_PROJECT_NAME` | `gundil-nvr` | Docker only: names of the containers and the data volume |
 | `TZ` | `UTC` | Time zone of the automation hours |
 | `DETECTOR_TOKEN` | made by `remote-deploy.sh` | Shared secret between the portal and the detector container |
@@ -398,29 +426,11 @@ browser and network.
 
 ## Security notes
 
-- Serve the dashboard over HTTPS (reverse proxy) outside a trusted LAN, and
-  set `COOKIE_SECURE=1` and `TRUST_PROXY=1`. A minimal nginx site:
-
-  ```nginx
-  server {
-      listen 80;
-      server_name cams.example.com;
-      return 301 https://$host$request_uri;
-  }
-  server {
-      listen 443 ssl;
-      server_name cams.example.com;
-      ssl_certificate     /etc/letsencrypt/live/cams.example.com/fullchain.pem;
-      ssl_certificate_key /etc/letsencrypt/live/cams.example.com/privkey.pem;
-      location / {
-          proxy_pass http://127.0.0.1:3000;
-          proxy_http_version 1.1;
-          proxy_set_header Host $host;
-          proxy_set_header X-Forwarded-For $remote_addr;
-          proxy_set_header X-Forwarded-Proto $scheme;
-      }
-  }
-  ```
+- Serve the dashboard over HTTPS outside a trusted LAN: set `HTTPS_DOMAIN`
+  (see [Automatic HTTPS (Caddy)](#automatic-https-caddy)). With your own
+  reverse proxy instead, pass `Host`, `X-Forwarded-For` and
+  `X-Forwarded-Proto` to `127.0.0.1:3000`, and set `COOKIE_SECURE=1` and
+  `TRUST_PROXY=1`.
 - Never expose MediaMTX ports 9997 and 8889; they have no password. Only the
   app talks to them. Browsers reach video only after the app checks their
   session and site access.

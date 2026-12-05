@@ -3,7 +3,7 @@
 # on your computer after it has copied the files here. It can also be run by
 # hand on the server, from the Gundil-NVR folder:
 #
-#   scripts/remote-deploy.sh [--public-host cams.example.com]
+#   scripts/remote-deploy.sh [--public-host cams.example.com] [--https-domain cams.example.com]
 #
 # Keeps .env and the data volume (users, sites, cameras, recorders, activity
 # log); builds and restarts the containers.
@@ -12,9 +12,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PUBLIC_HOST_ARG=""
+HTTPS_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --public-host) PUBLIC_HOST_ARG="${2:-}"; shift ;;
+    --https-domain) HTTPS_ARG="${2:-}"; shift ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
@@ -82,16 +84,33 @@ if [ -z "$(env_value DETECTOR_TOKEN)" ]; then
   set_env DETECTOR_TOKEN "$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)"
   echo "Created DETECTOR_TOKEN in .env."
 fi
-# AI on an NVIDIA GPU (DETECTOR_GPU=1) needs the NVIDIA Container Toolkit, and
-# docker-compose.gpu.yml next to docker-compose.yml (COMPOSE_FILE in .env).
+# Compose files (COMPOSE_FILE in .env): docker-compose.yml, plus the GPU and
+# HTTPS files when they are turned on.
+FILES="docker-compose.yml"
+# AI on an NVIDIA GPU (DETECTOR_GPU=1) needs the NVIDIA Container Toolkit.
 if [ "$(env_value DETECTOR_GPU)" = 1 ]; then
   docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia \
     || die "DETECTOR_GPU=1 needs the NVIDIA Container Toolkit on this server (docker info lists no nvidia runtime). Install it, or set DETECTOR_GPU=0."
-  [ "$(env_value COMPOSE_FILE)" = "docker-compose.yml:docker-compose.gpu.yml" ] || set_env COMPOSE_FILE "docker-compose.yml:docker-compose.gpu.yml"
+  FILES="$FILES:docker-compose.gpu.yml"
   echo "Person detector: built for NVIDIA GPUs (choose GPU in Settings to use it)."
-else
-  [ "$(env_value COMPOSE_FILE)" = "docker-compose.yml" ] || set_env COMPOSE_FILE "docker-compose.yml"
 fi
+# Automatic HTTPS (Caddy) for HTTPS_DOMAIN.
+[ -z "$HTTPS_ARG" ] || set_env HTTPS_DOMAIN "$HTTPS_ARG"
+HTTPS_DOMAIN="$(env_value HTTPS_DOMAIN)"
+if [ -n "$HTTPS_DOMAIN" ]; then
+  printf '%s' "$HTTPS_DOMAIN" | grep -qE '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' \
+    || die "HTTPS_DOMAIN must be a DNS name such as cams.example.com (no https://, no port)."
+  # Caddy needs ports 80 and 443 of this server. Another web server (nginx,
+  # Apache) on them stops it.
+  if [ -z "$(COMPOSE_FILE="$FILES:docker-compose.https.yml" compose ps -q caddy 2>/dev/null)" ] && command -v ss >/dev/null 2>&1; then
+    BUSY="$(ss -Hltn 2>/dev/null | awk '{print $4}' | grep -E '[:.](80|443)$' || true)"
+    [ -z "$BUSY" ] || die "Port 80 or 443 is used by another program on this server ($(printf '%s' "$BUSY" | tr '\n' ' ')). Stop it (for example: sudo systemctl disable --now nginx), or leave HTTPS_DOMAIN empty in .env."
+  fi
+  FILES="$FILES:docker-compose.https.yml"
+  echo "HTTPS: Caddy for https://$HTTPS_DOMAIN (the certificate is made automatically)."
+fi
+[ "$(env_value COMPOSE_FILE)" = "$FILES" ] || set_env COMPOSE_FILE "$FILES"
+export COMPOSE_FILE="$FILES"
 
 # 2. Build and start. Images left over from earlier deploys are removed
 # first (the running containers keep theirs); the build needs about 1 GB
@@ -116,6 +135,7 @@ if [ -n "$MEM_MB" ] && [ "$MEM_MB" -lt 1500 ]; then
   die "WARNING: only ${MEM_MB} MB of memory free on the server (RAM + swap); the build needs about 1500 MB. Add RAM (or swap) and deploy again. Nothing was built; the running containers are not changed."
 fi
 compose pull --quiet mediamtx
+[ -z "$HTTPS_DOMAIN" ] || compose pull --quiet caddy
 compose up -d --build --remove-orphans
 docker image prune -f >/dev/null 2>&1 || true
 
@@ -128,6 +148,24 @@ for _ in $(seq 1 60); do
   echo -n "."; sleep 1
 done
 [ "${code:-}" = 401 ] || [ "${code:-}" = 200 ] || die "The dashboard did not start. Check the log: docker logs $(compose ps -q app)"
+
+# 3b. HTTPS: Caddy gets the certificate at the first start (a few seconds).
+HTTPS_OK=""
+if [ -n "$HTTPS_DOMAIN" ]; then
+  echo -n "Waiting for https://$HTTPS_DOMAIN "
+  for _ in $(seq 1 45); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --resolve "$HTTPS_DOMAIN:443:127.0.0.1" "https://$HTTPS_DOMAIN/api/status" || true)"
+    if [ "$code" = 401 ] || [ "$code" = 200 ]; then HTTPS_OK=1; echo " up, with a valid certificate."; break; fi
+    echo -n "."; sleep 2
+  done
+  if [ -z "$HTTPS_OK" ]; then
+    echo
+    echo "WARNING: https://$HTTPS_DOMAIN has no valid certificate yet. Check that:"
+    echo "  - the DNS name $HTTPS_DOMAIN points to this server's public IP address;"
+    echo "  - ports 80 and 443 (TCP) reach this server (firewall, router port forward)."
+    echo "  Caddy retries by itself. Its log: docker logs $(compose ps -q caddy)"
+  fi
+fi
 
 # 4. The first admin account, while its first password is not changed yet.
 # The portal keeps it in /data/initial-admin-password until then (also when the
@@ -156,9 +194,17 @@ elif [ "$(compose exec -T app node -e "const d=require('/data/db.json');process.
   echo "  If you do not know it, run scripts/reset-portal.sh from your computer: it prints a new one."
 fi
 
+if [ -n "$HTTPS_DOMAIN" ]; then
+cat <<EOF
+
+Done. Open https://$HTTPS_DOMAIN
+Keep ports 80, 443 (TCP, and UDP for HTTP/3) and 8189 (UDP and TCP) open in the firewall.
+EOF
+else
 cat <<EOF
 
 Done. The dashboard listens on 127.0.0.1:$PORT (HTTP_BIND in .env changes that).
-Behind HTTPS (nginx), set COOKIE_SECURE=1 and TRUST_PROXY=1 in .env and run this
+For automatic HTTPS, set HTTPS_DOMAIN in .env (or pass --https-domain) and run this
 deploy again. Keep ports 80, 443 and 8189 (UDP and TCP) open in the firewall.
 EOF
+fi

@@ -153,6 +153,20 @@ Two programs:
   - Sound already plays through WebRTC when the camera sends G.711 or Opus (Tapo: G.711).
   - Tested with a fake Tapo-like camera (`server/tests/onvif.test.js`), not yet with the
     owner's Tapo.
+- **Automatic HTTPS (Caddy)**: `Caddyfile` + `docker-compose.https.yml` (image
+  `caddy:2.11.9-alpine`, ports 80, 443 TCP and 443 UDP, volumes `caddy_data` and
+  `caddy_config`).
+  - On when `.env` has `HTTPS_DOMAIN` (`--https-domain` of `deploy.sh` sets it).
+    `remote-deploy.sh` builds `COMPOSE_FILE` from `DETECTOR_GPU` and `HTTPS_DOMAIN`, stops when
+    another program listens on port 80 or 443, and after the start waits up to 90 s for a
+    valid certificate (`curl --resolve` to 127.0.0.1); without one it warns and lists the DNS
+    and port checks.
+  - The override sets `COOKIE_SECURE=1` and `TRUST_PROXY=1` for the app. Caddy sets
+    `X-Forwarded-For`/`-Proto`, so the internal detector routes stay refused (404) through it.
+  - Checked in the cloud: `caddy validate`; Caddy (host network, `HTTPS_DOMAIN=localhost`,
+    its own CA) in front of the portal: 308 to HTTPS, HSTS, `Secure` cookie, internal route 404.
+    The full compose build was not run (Docker Hub rate limit); not yet run on the owner's
+    server.
 - **Two-way audio (Tapo)** (`server/tapo-talk.js`, a Node port of Intercom `tapo_client.dart`,
   which follows go2rtc `pkg/tapo`, MIT).
   - Not ONVIF: the Tapo stream port 8800, `POST /stream` with HTTP digest as `admin` and the
@@ -167,7 +181,7 @@ Two programs:
     `POST /api/talk/:talkId` (keeps at most 1 s queued). Start `POST /api/cameras/:id/talk`,
     end `DELETE /api/talk/:talkId`; the portal ends a talk after 10 s without a chunk, when the
     camera hangs up, or when the camera is edited or deleted. HTTP posts, not WebSocket, so
-    the nginx site in the README needs no change.
+    any reverse proxy (Caddy, nginx) needs no WebSocket set-up.
   - Camera fields: `talk`, `tapoPassword` (never sent to any browser: `camPublic()` gives
     `hasTapoPassword`; empty on edit keeps it), `talkPort` (8800). Host: the main RTSP URL.
   - One talker per camera (409 for another user). Activity: "Talked through camera", seconds.
