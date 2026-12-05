@@ -151,7 +151,7 @@ cd detector && pip install -r requirements.txt onnxruntime==1.32.0 && python fet
 ```
 
 ```bash
-DETECTOR_TOKEN=<token> PORTAL_URL=http://127.0.0.1:3000 RTSP_BASE=rtsp://127.0.0.1:8554 MODEL_PATH=model/yolox_nano.onnx python detector.py
+DETECTOR_TOKEN=<token> PORTAL_URL=http://127.0.0.1:3000 RTSP_BASE=rtsp://127.0.0.1:8554 MODEL_DIR=model python detector.py
 ```
 
 ## Person detection and smart devices
@@ -169,7 +169,7 @@ on/off switch in the app.
   switches off the devices it switched on.
 - **Where the AI runs.** The `detector` container on the portal server reads
   each watched camera through MediaMTX (sub-stream when the camera has one),
-  about 2 frames per second, and looks for a moving person (YOLOX-Nano model,
+  about 2 frames per second, and looks for a moving person (YOLOX model,
   Apache-2.0). It reports only "person on camera X" with a picture; the rules,
   the Tuya keys and the devices stay in the portal. Watched cameras stay
   connected all the time, so video flows from their site to the portal.
@@ -178,6 +178,18 @@ on/off switch in the app.
   1). An NVIDIA GPU handles many more cameras and frames: see
   [Enable the NVIDIA GPU](#enable-the-nvidia-gpu). When the GPU cannot start,
   the detector uses the CPU and Settings shows why.
+- **Video for AI and AI model.** Two more settings, for CPU and GPU alike:
+
+  | Setting | Default | Other choice |
+  |---|---|---|
+  | Video for AI | Sub-stream: less CPU to decode and less bandwidth | Main stream: sharper pictures for far people and sharper snapshots; more CPU to decode, more bandwidth from the site |
+  | AI model | Standard (YOLOX-Nano, 416 px): about 15 ms per frame on one CPU core | Large (YOLOX-S, 640 px): about 140 ms per frame on one CPU core (9 times more work) |
+
+  The Large model finds more small and far people, mostly at a lower minimum
+  confidence; for people near the camera both find about the same. On the CPU
+  Large handles only 2-3 cameras per core at 2 frames per second: use it with
+  the GPU, or with few cameras. A camera without a sub-stream always uses the
+  main stream. Both models are in the detector image (+36 MB).
 
 ### Set up
 
@@ -206,7 +218,7 @@ on/off switch in the app.
    very short times can switch off while someone is there), and the
    minimum confidence (default 60%). Then tick **Person detection** and
    **Save**. The status line shows whether the detector runs, on CPU or GPU,
-   and which devices are on.
+   with which model, and which devices are on.
 
 The hours use the server's time zone, `TZ` in `.env` (default UTC). Every
 detection and every device switched on or off goes in the activity log too.

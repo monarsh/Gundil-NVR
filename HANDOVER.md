@@ -99,8 +99,8 @@ Two programs:
     the label it was saved with until it is edited. Not yet checked with the owner's devices.
   - Settings cards: **Smart devices** (field **Service**; one choice today, Tuya / Smart Life)
     and **Automations**. Admin page **Detections**.
-  - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second
-    (`DEFAULT_DETECTION` in `server/store.js`). A restored backup without these keys gets the
+  - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second, Video for AI
+    sub-stream, AI model Standard (`DEFAULT_DETECTION` in `server/store.js`). A restored backup without these keys gets the
     defaults.
   - Data: `db.integrations.tuya` (Access Secret never sent to the browser; only its last 4
     characters), `db.detection`, `db.automations`, and devices switched on in `db.meta.devicesOn`
@@ -111,7 +111,15 @@ Two programs:
     The portal shortens long texts in the detector's report (e.g. a CUDA error) and never
     refuses the report for them; a refused report hid the GPU error on the owner's server.
   - The detector reads the sub-stream (`c<id>s`) when the camera has one, from MediaMTX RTSP
-    (`:8554`, compose network only).
+    (`:8554`, compose network only). With **Video for AI** = Main stream (`db.detection.stream
+    = 'main'`) the config route gives the main path (`c<id>`); a changed path restarts that
+    camera's worker.
+  - **AI model** (`db.detection.model`): `standard` = `yolox_nano.onnx` (416 px), `large` =
+    `yolox_s.onnx` (640 px, YOLOX 0.1.1rc0 release, SHA-256 checked in `fetch_model.py`). The
+    detector takes the input size from the model. A changed model reloads at the next check
+    (0.2 s later it reports it). Measured on the CPU in the cloud: Nano 15 ms, S 141 ms per
+    frame. S found 3 of the smallest people (about 60 px tall in 1080p) at 30% where Nano found
+    none; near people about the same. Same Pascal GPU image for both.
   - A person is reported only when the person box also moves. One event per camera at most
     every 5 s. An episode ends after 60 s without a person; each episode is one detection.
   - GPU set-up steps for the owner (driver, NVIDIA Container Toolkit, `DETECTOR_GPU=1`, Settings):

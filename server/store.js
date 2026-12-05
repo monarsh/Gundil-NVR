@@ -18,7 +18,7 @@ const DEFAULT_SETTINGS = {
 };
 
 // Person detection (owner's defaults): off, and AI on the CPU, not the GPU.
-const DEFAULT_DETECTION = { enabled: false, processor: 'cpu', fps: 2 };
+const DEFAULT_DETECTION = { enabled: false, processor: 'cpu', fps: 2, stream: 'sub', model: 'standard' };
 
 const db = {
   users: [], groups: [], cameras: [], sessions: [], recorders: [], settings: { ...DEFAULT_SETTINGS }, meta: {},

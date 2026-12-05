@@ -1739,6 +1739,12 @@ async function loadAutomationSection() {
     h('option', { value: 'cpu', selected: det.processor === 'cpu' }, 'CPU'),
     h('option', { value: 'gpu', selected: det.processor === 'gpu', disabled: !st.gpuAvailable && det.processor !== 'gpu' }, st.gpuAvailable ? `GPU (${st.gpuName || 'NVIDIA'})` : 'GPU (not available)'));
   const fps = h('input', { type: 'number', min: 1, max: 10, value: det.fps });
+  const stream = h('select', {},
+    h('option', { value: 'sub', selected: det.stream !== 'main' }, 'Sub-stream (default)'),
+    h('option', { value: 'main', selected: det.stream === 'main' }, 'Main stream'));
+  const model = h('select', {},
+    h('option', { value: 'standard', selected: det.model !== 'large' }, 'Standard (default)'),
+    h('option', { value: 'large', selected: det.model === 'large' }, 'Large'));
   const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
 
   const statusBox = h('div', { class: 'detect-status' });
@@ -1781,7 +1787,7 @@ async function loadAutomationSection() {
         e.preventDefault();
         msg.textContent = '';
         try {
-          await api('PUT', '/api/detection', { enabled: enabled.checked, processor: processor.value, fps: Number(fps.value) });
+          await api('PUT', '/api/detection', { enabled: enabled.checked, processor: processor.value, fps: Number(fps.value), stream: stream.value, model: model.value });
           toast('Person detection saved.', 'ok');
           loadAutomationSection();
         } catch (err) { msg.textContent = err.message; }
@@ -1791,6 +1797,8 @@ async function loadAutomationSection() {
     h('label', { class: 'check' }, enabled, h('span', {}, 'Person detection')),
     h('small', { class: 'muted' }, 'Off by default. While it is off, no camera is watched and no device is switched.'),
     field('AI processing', processor, st.gpuAvailable ? 'CPU by default. The GPU handles more cameras and frames.' : 'CPU. For the GPU, deploy with DETECTOR_GPU=1 on a server with an NVIDIA GPU.'),
+    field('Video for AI', stream, 'Sub-stream: less CPU and bandwidth. Main stream: sharper pictures for far people, but more CPU to decode. Cameras without a sub-stream always use the main stream.'),
+    field('AI model', model, 'Standard: fast. Large: finds smaller and farther people, but needs about 9 times more work. Best with the GPU.'),
     field('Frames per second per camera', fps, '1-10. 2 is enough to see a person walking; more needs more CPU or a GPU.'),
     h('div', { class: 'form-actions' }, msg, h('button', { class: 'btn primary', type: 'submit' }, 'Save'))),
     h('div', { class: 'section-head' }, h('h3', {}, 'Rules'), h('button', { class: 'btn primary', type: 'button', onclick: () => automationDialog(null) }, 'Add automation')),
@@ -1840,15 +1848,15 @@ function drawDetectorStatus(box, det) {
   const st = det.status;
   const cams = Object.values(st.cameras || {});
   const count = (s) => cams.filter((c) => c.state === s).length;
-  // The detector applies a new CPU/GPU choice at its next check (a few seconds).
-  const switching = det.enabled && st.online && cams.length > 0 && st.processor !== det.processor;
+  // The detector applies a new CPU/GPU or model choice at its next check (a few seconds).
+  const switching = det.enabled && st.online && cams.length > 0 && (st.processor !== det.processor || (st.model || 'standard') !== det.model);
   const chip = !det.enabled
     ? h('span', { class: 'chip dim' }, 'Person detection is off')
     : !st.online
       ? h('span', { class: 'chip err', title: st.lastSeen ? `Last seen ${new Date(st.lastSeen).toLocaleString()}` : 'Never seen' }, 'Detector not running')
       : switching
-        ? h('span', { class: 'chip info' }, `Switching to ${det.processor.toUpperCase()}…`)
-        : h('span', { class: 'chip ok' }, `Running on ${st.device || 'CPU (no camera to watch)'}`);
+        ? h('span', { class: 'chip info' }, `Switching to ${det.processor.toUpperCase()}, ${det.model} model…`)
+        : h('span', { class: 'chip ok' }, st.device ? `Running on ${st.device}, ${st.model || 'standard'} model` : 'Running on CPU (no camera to watch)');
   box.replaceChildren(...[
     h('div', { class: 'detect-line' }, chip,
       det.enabled && st.online && h('small', { class: 'muted' }, cams.length ? `Watching ${cams.length} camera(s): ${count('running')} running${count('error') ? `, ${count('error')} with errors` : ''}` : 'No enabled automation: no camera is watched')),

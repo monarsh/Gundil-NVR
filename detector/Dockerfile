@@ -18,5 +18,5 @@ RUN pip install --no-cache-dir -r requirements.txt \
  && useradd --system --create-home detector
 COPY detector.py ./
 USER detector
-ENV PYTHONUNBUFFERED=1 MODEL_PATH=/app/model/yolox_nano.onnx
+ENV PYTHONUNBUFFERED=1 MODEL_DIR=/app/model
 CMD ["python", "detector.py"]

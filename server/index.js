@@ -1168,7 +1168,7 @@ let detectorStatus = null; // what the detector last reported
 const detectorPublic = () => {
   const s = detectorStatus;
   const online = !!s && Date.now() - s.at < 90000;
-  return { online, lastSeen: s ? new Date(s.at).toISOString() : null, device: online ? s.device : '', processor: online ? s.processor || '' : '', gpuAvailable: online && !!s.gpuAvailable, gpuName: online ? s.gpuName || '' : '', gpuError: online ? s.gpuError || '' : '', cameras: online ? s.cameras || {} : {} };
+  return { online, lastSeen: s ? new Date(s.at).toISOString() : null, device: online ? s.device : '', processor: online ? s.processor || '' : '', model: online ? s.model || '' : '', gpuAvailable: online && !!s.gpuAvailable, gpuName: online ? s.gpuName || '' : '', gpuError: online ? s.gpuError || '' : '', cameras: online ? s.cameras || {} : {} };
 };
 route('GET', '/api/detection', 'admin', async (req, res) => {
   send(res, 200, { ...db.detection, status: detectorPublic(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, devicesOn: automations.devicesOn().map((l) => ({ name: l.name, offAt: Number.isFinite(l.offAt) ? new Date(l.offAt).toISOString() : new Date().toISOString() })) });
@@ -1179,16 +1179,22 @@ route('PUT', '/api/detection', 'admin', async (req, res, { user }) => {
   if (!['cpu', 'gpu'].includes(body.processor)) throw new HttpError(400, 'AI processing must be CPU or GPU');
   const fps = Number(body.fps);
   if (!Number.isInteger(fps) || fps < 1 || fps > 10) throw new HttpError(400, 'Frames per second must be 1-10');
+  const stream = body.stream === undefined ? db.detection.stream : body.stream;
+  if (!['sub', 'main'].includes(stream)) throw new HttpError(400, 'Video for AI must be the sub-stream or the main stream');
+  const model = body.model === undefined ? db.detection.model : body.model;
+  if (!['standard', 'large'].includes(model)) throw new HttpError(400, 'AI model must be Standard or Large');
   if (body.processor === 'gpu' && db.detection.processor !== 'gpu' && !detectorPublic().gpuAvailable) {
     throw new HttpError(400, 'The detector reports no GPU. Deploy with DETECTOR_GPU=1 on a server with an NVIDIA GPU first.');
   }
   const old = { ...db.detection };
-  db.detection = { enabled: body.enabled, processor: body.processor, fps };
+  db.detection = { enabled: body.enabled, processor: body.processor, fps, stream, model };
   store.save();
   const what = [];
   if (old.enabled !== body.enabled) what.push(body.enabled ? 'on' : 'off');
   if (old.processor !== body.processor) what.push(`AI on ${body.processor.toUpperCase()}`);
   if (old.fps !== fps) what.push(`${fps} frames per second`);
+  if (old.stream !== stream) what.push(stream === 'main' ? 'main stream' : 'sub-stream');
+  if (old.model !== model) what.push(`${model} model`);
   logActivity(req, user, 'Changed person detection', what.join(', ') || 'no changes');
   if (old.enabled && !body.enabled) automations.allOff('person detection turned off').catch(() => {});
   send(res, 200, { ...db.detection, status: detectorPublic() });
@@ -1290,6 +1296,7 @@ route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
     at: Date.now(),
     device: clip(body.device, 120),
     processor: ['cpu', 'gpu'].includes(body.processor) ? body.processor : '',
+    model: ['standard', 'large'].includes(body.model) ? body.model : '',
     gpuAvailable: body.gpuAvailable === true,
     gpuName: clip(body.gpuName, 120),
     gpuError: clip(body.gpuError, 600),
@@ -1302,10 +1309,10 @@ route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
       if (!a.enabled || !c || !c.enabled) continue;
       const cur = cams.get(c.id);
       if (cur) { cur.minConfidence = Math.min(cur.minConfidence, a.minConfidence); continue; }
-      cams.set(c.id, { cameraId: c.id, name: c.name, path: mtx.pathName(c.id, c.subUrl ? 'sub' : 'main'), minConfidence: a.minConfidence });
+      cams.set(c.id, { cameraId: c.id, name: c.name, path: mtx.pathName(c.id, c.subUrl && db.detection.stream !== 'main' ? 'sub' : 'main'), minConfidence: a.minConfidence });
     }
   }
-  send(res, 200, { enabled: db.detection.enabled, processor: db.detection.processor, fps: db.detection.fps, cameras: [...cams.values()] });
+  send(res, 200, { enabled: db.detection.enabled, processor: db.detection.processor, model: db.detection.model, fps: db.detection.fps, cameras: [...cams.values()] });
 });
 route('POST', '/api/internal/detector/events', 'public', async (req, res) => {
   detectorAuth(req);

@@ -8,7 +8,8 @@ snapshot. It knows no secrets and no rules: the portal decides what to do
 
 Per camera, a few frames per second:
   1. Motion check (frame difference, cheap). No motion: nothing else runs.
-  2. Person model (YOLOX-Nano, ONNX Runtime, CPU or NVIDIA GPU).
+  2. Person model (ONNX Runtime, CPU or NVIDIA GPU): "standard" YOLOX-Nano
+     (416x416) or "large" YOLOX-S (640x640, finds smaller and farther people).
   3. A person counts only when the motion is inside the person's box
      ("human movement"): a poster or a parked person-shaped thing does not.
 
@@ -16,7 +17,7 @@ Environment:
   PORTAL_URL      http://app:3000
   DETECTOR_TOKEN  shared secret with the portal (required)
   RTSP_BASE       rtsp://mediamtx:8554
-  MODEL_PATH      /app/model/yolox_nano.onnx
+  MODEL_DIR       /app/model (yolox_nano.onnx and yolox_s.onnx)
 """
 import base64
 import json
@@ -37,10 +38,10 @@ log = logging.getLogger("detector")
 PORTAL_URL = os.environ.get("PORTAL_URL", "http://app:3000").rstrip("/")
 TOKEN = os.environ.get("DETECTOR_TOKEN", "")
 RTSP_BASE = os.environ.get("RTSP_BASE", "rtsp://mediamtx:8554").rstrip("/")
-MODEL_PATH = os.environ.get("MODEL_PATH", "/app/model/yolox_nano.onnx")
+MODEL_DIR = os.environ.get("MODEL_DIR", "/app/model")
+MODELS = {"standard": "yolox_nano.onnx", "large": "yolox_s.onnx"}  # setting -> file
 POLL_SECONDS = 5
 EVENT_EVERY = 5.0  # seconds between events for one camera while a person stays
-INPUT = 416  # YOLOX-Nano input size
 PERSON = 0  # COCO class id
 
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
@@ -145,8 +146,10 @@ class PersonModel:
         if processor == "gpu" and not self.on_gpu and not self.gpu_error:
             self.gpu_error = "no NVIDIA GPU reachable from the container"
         self.gpu_name = gpu_name() if self.gpu_available else ""
-        self.input_name = self.session.get_inputs()[0].name
-        self.grids, self.strides = self._grids()
+        inp = self.session.get_inputs()[0]
+        self.input_name = inp.name
+        self.size = inp.shape[2] if isinstance(inp.shape[2], int) else 416  # 416 nano, 640 YOLOX-S
+        self.grids, self.strides = self._grids(self.size)
         self.lock = threading.Lock()
 
     @property
@@ -154,10 +157,10 @@ class PersonModel:
         return f"GPU: {self.gpu_name or 'NVIDIA'}" if self.on_gpu else "CPU"
 
     @staticmethod
-    def _grids():
+    def _grids(size):
         grids, strides = [], []
         for s in (8, 16, 32):
-            n = INPUT // s
+            n = size // s
             xv, yv = np.meshgrid(np.arange(n), np.arange(n))
             grids.append(np.stack((xv, yv), 2).reshape(-1, 2))
             strides.append(np.full((n * n, 1), s))
@@ -166,8 +169,9 @@ class PersonModel:
     def detect(self, frame, min_score=0.3):
         """[(x1, y1, x2, y2, score)] of persons, in frame pixels."""
         h, w = frame.shape[:2]
-        r = min(INPUT / h, INPUT / w)
-        img = np.full((INPUT, INPUT, 3), 114, dtype=np.uint8)
+        size = self.size
+        r = min(size / h, size / w)
+        img = np.full((size, size, 3), 114, dtype=np.uint8)
         img[: round(h * r), : round(w * r)] = cv2.resize(frame, (round(w * r), round(h * r)), interpolation=cv2.INTER_LINEAR)
         blob = img.transpose(2, 0, 1)[None].astype(np.float32)
         with self.lock:
@@ -302,6 +306,7 @@ class App:
     def __init__(self):
         self.model = None
         self.processor = None
+        self.model_name = None  # "standard" or "large" 
         self.fps = 2
         self.workers = {}
         self.model_error = ""
@@ -323,6 +328,7 @@ class App:
         return {
             "device": m.device if m else "",
             "processor": self.processor or "",  # the choice applied (cpu/gpu), "" when no model
+            "model": self.model_name or "",
             "gpuAvailable": self.gpu[0],
             "gpuName": self.gpu[1],
             "gpuError": (m.gpu_error if m else "") or self.model_error,
@@ -335,11 +341,12 @@ class App:
         cams = {c["cameraId"]: c for c in conf.get("cameras", [])} if conf.get("enabled") else {}
         self.fps = int(conf.get("fps") or 2)
         processor = conf.get("processor") or "cpu"
-        if cams and (self.model is None or processor != self.processor):
+        name = conf.get("model") if conf.get("model") in MODELS else "standard"
+        if cams and (self.model is None or processor != self.processor or name != self.model_name):
             try:
-                self.model = PersonModel(MODEL_PATH, processor)
-                self.processor, self.model_error = processor, ""
-                log.info("AI processing on %s%s", self.model.device, f" ({self.model.gpu_error})" if self.model.gpu_error else "")
+                self.model = PersonModel(os.path.join(MODEL_DIR, MODELS[name]), processor)
+                self.processor, self.model_name, self.model_error = processor, name, ""
+                log.info("AI processing on %s, %s model%s", self.model.device, name, f" ({self.model.gpu_error})" if self.model.gpu_error else "")
             except Exception as e:  # noqa: BLE001 - report it to the portal
                 self.model_error = f"the person model could not start: {e}"
                 log.error(self.model_error)
@@ -353,7 +360,7 @@ class App:
                     log.info("stopped watching %s", w.cam["name"])
         if not cams and self.model is not None:
             self.model = None  # detection off: free the memory (and the GPU)
-            self.processor = None
+            self.processor = self.model_name = None
         for cid, cam in cams.items():
             if cid not in self.workers:
                 w = CameraWorker(cam, self)

@@ -1,6 +1,7 @@
 """Detector tests. Run from detector/: python -m unittest discover -s tests
 
-The model tests need the model (python fetch_model.py model) and, for the
+The model tests need the models (python fetch_model.py model; MODEL_DIR to use
+another folder) and, for the
 person checks, sample media named in the environment:
   TEST_PERSON_IMAGE  a photo with a person (e.g. OpenCV's samples/data/messi5.jpg)
   TEST_PERSON_VIDEO  a video of people walking (e.g. OpenCV's samples/data/vtest.avi)
@@ -16,7 +17,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import detector as d  # noqa: E402
 
-MODEL = os.environ.get("MODEL_PATH") or os.path.join(os.path.dirname(HERE), "model", "yolox_nano.onnx")
+MODEL_DIR = os.environ.get("MODEL_DIR") or os.path.join(os.path.dirname(HERE), "model")
+MODEL = os.path.join(MODEL_DIR, "yolox_nano.onnx")
+LARGE = os.path.join(MODEL_DIR, "yolox_s.onnx")
 
 
 def frame(value=0, w=320, h=240):
@@ -138,6 +141,33 @@ class ModelTests(unittest.TestCase):
             if a.analyse(img):
                 events += 1
         self.assertGreaterEqual(events, 2)  # throttled to one per EVENT_EVERY seconds
+
+
+@unittest.skipUnless(os.path.exists(LARGE), "large model not downloaded (python fetch_model.py model)")
+class LargeModelTests(unittest.TestCase):
+    def test_large_model_uses_640_input(self):
+        self.assertEqual(640, d.PersonModel(LARGE, "cpu").size)
+        self.assertEqual(416, d.PersonModel(MODEL, "cpu").size)
+
+    @unittest.skipUnless(os.environ.get("TEST_PERSON_IMAGE"), "TEST_PERSON_IMAGE not set")
+    def test_large_model_finds_the_person(self):
+        import cv2
+
+        persons = d.PersonModel(LARGE, "cpu").detect(cv2.imread(os.environ["TEST_PERSON_IMAGE"]), 0.5)
+        self.assertGreaterEqual(len(persons), 1)
+
+    def test_app_switches_model_while_on(self):
+        d.MODEL_DIR = MODEL_DIR
+        app = d.App()
+        cam = [{"cameraId": "x", "name": "x", "path": "cx", "minConfidence": 0.6}]
+        try:
+            app.apply({"enabled": True, "processor": "cpu", "model": "standard", "fps": 2, "cameras": cam})
+            self.assertEqual(("standard", 416), (app.status()["model"], app.model.size))
+            self.assertTrue(app.apply({"enabled": True, "processor": "cpu", "model": "large", "fps": 2, "cameras": cam}))
+            self.assertEqual(("large", 640), (app.status()["model"], app.model.size))
+        finally:
+            for w in app.workers.values():
+                w.stop()
 
 
 if __name__ == "__main__":
