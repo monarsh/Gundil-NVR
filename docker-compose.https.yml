@@ -27,6 +27,9 @@ services:
     environment:
       COOKIE_SECURE: "1"        # cookies only over HTTPS
       HTTPS_DOMAIN: "${HTTPS_DOMAIN:-}"  # pages opened over plain HTTP go to https://HTTPS_DOMAIN
+      LOCAL_CA: /caddy/caddy/pki/authorities/local/root.crt   # offered for download (local addresses)
+    volumes:
+      - caddy_data:/caddy:ro    # only to read Caddy's local root certificate
       TRUST_PROXY: "1"          # the client address from Caddy's X-Forwarded-For
 
 volumes:

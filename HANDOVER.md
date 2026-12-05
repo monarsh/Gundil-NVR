@@ -166,6 +166,16 @@ Two programs:
   - Caddy needs a value for every site address and does not apply `{$VAR:default}` to an empty
     variable: `docker-compose.https.yml` gives the defaults (`localhost`, `127.0.0.1`) and
     `REDIRECT_HOST` (`HTTPS_DOMAIN`, else `{host}`).
+  - Microphone: a browser gives `getUserMedia` only to a secure context. Checked in Chromium:
+    `http://nvr.lan` is not one (no `navigator.mediaDevices`); `https://nvr.lan` with Caddy's
+    own certificate, warning accepted, is one, and talking reached the fake Tapo.
+  - Local certificate download: the app mounts `caddy_data` read-only at `/caddy` and reads
+    `LOCAL_CA` (`/caddy/caddy/pki/authorities/local/root.crt`, Caddy's root, valid 10 years).
+    Public routes `GET /api/https/local-ca` (available, SHA-256 fingerprint, validTo, domain)
+    and `/api/https/local-ca.crt`. The sign-in page shows "Stop the browser warning" when the
+    host is not `HTTPS_DOMAIN`; Settings has the card "HTTPS on the local network" with the
+    install steps (`caSteps()`). The text warns: install only on your own devices (the root
+    is not name-constrained).
   - HSTS only on the domain: with HSTS, browsers refuse to pass the warning of the local
     certificate.
     `remote-deploy.sh` builds `COMPOSE_FILE` from `DETECTOR_GPU` and `HTTPS_DOMAIN`, stops when

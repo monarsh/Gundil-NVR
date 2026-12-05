@@ -587,10 +587,48 @@ function passwordWithEye(input) {
   return h('div', { class: 'pw-wrap' }, input, btn);
 }
 
+// ---------- local HTTPS certificate ----------
+// HTTPS on a local address (LOCAL_HOSTS) uses Caddy's own certificate.
+// Installed on a device, the browser stops warning; talking works either way
+// once the page is on https://.
+function caSteps() {
+  const li = (os, text) => h('li', {}, h('b', {}, os + ': '), text);
+  return h('div', { class: 'ca-steps' },
+    h('ol', {},
+      li('Windows', 'Open the file → Install Certificate → Local Machine → Place all certificates in "Trusted Root Certification Authorities" → Finish. Restart the browser.'),
+      li('macOS', 'Open the file: it goes into Keychain Access. Double-click "Caddy Local Authority" → Trust → When using this certificate: Always Trust.'),
+      li('iPhone / iPad', 'Download it in Safari → Settings → Profile Downloaded → Install. Then Settings → General → About → Certificate Trust Settings → turn it on.'),
+      li('Android', 'Settings → Security → More security settings → Encryption & credentials → Install a certificate → CA certificate → choose the file.'),
+      li('Linux', 'Chrome: chrome://certificate-manager → Local certificates → Custom → Import. Firefox: Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import.')),
+    h('p', { class: 'muted small' }, 'Install it only on your own devices: the server that made it could make certificates for any site those devices visit.'));
+}
+function caDialog(info) {
+  const dlg = h('dialog', {},
+    h('h2', {}, 'Stop the browser warning on the local network'),
+    h('p', { class: 'muted' }, 'This portal uses its own certificate on local addresses. Install it once on each device; then the browser trusts this address. Talking through a camera works without it too, once you accept the warning.'),
+    h('div', { class: 'form-actions', style: 'justify-content: flex-start' }, h('a', { class: 'btn primary', href: '/api/https/local-ca.crt', download: 'gundil-nvr-local.crt' }, 'Download certificate')),
+    h('p', { class: 'muted small' }, 'Check after the install: SHA-256 fingerprint ', h('code', {}, info.fingerprint)),
+    caSteps(),
+    h('div', { class: 'form-actions' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close')));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+// On the sign-in page: the link, on a local address only.
+async function caHint(box) {
+  try {
+    const info = await fetch('/api/https/local-ca').then((r) => r.json());
+    if (!info.available || location.hostname === info.domain) return;
+    box.replaceChildren(h('small', { class: 'muted' }, 'Local network address. ',
+      h('a', { href: '#', onclick: (e) => { e.preventDefault(); caDialog(info); } }, 'Stop the browser warning'), '.'));
+  } catch { /* no hint */ }
+}
+
 function loginView() {
   const error = h('div', { class: 'form-error', role: 'alert' });
   const user = h('input', { type: 'text', required: true, autocomplete: 'username', autocapitalize: 'none', spellcheck: false });
   const pass = h('input', { type: 'password', required: true, autocomplete: 'current-password' });
+  const caBox = h('div', { class: 'login-ca' });
   root.replaceChildren(h('main', { class: 'content' }, h('div', { class: 'login-wrap' },
     h('div', { class: 'login-card' },
       brand('login-brand'),
@@ -608,7 +646,9 @@ function loginView() {
       h('label', { class: 'field' }, h('span', {}, 'Username'), user),
       h('label', { class: 'field' }, h('span', {}, 'Password'), passwordWithEye(pass)),
       error,
-      h('button', { class: 'btn primary wide', type: 'submit' }, 'Sign in'))))));
+      h('button', { class: 'btn primary wide', type: 'submit' }, 'Sign in')),
+    caBox))));
+  caHint(caBox);
   user.focus();
 }
 
@@ -1476,6 +1516,7 @@ async function settingsView(main) {
     field('Sign out after inactivity (minutes)', f.idleMinutes, 'Signs users out when there is no mouse, keyboard or touch input. 0 turns it off; use 0 for unattended wall displays. Otherwise 5-1440.'),
     h('div', { class: 'form-actions' }, msg, h('button', { class: 'btn primary', type: 'submit' }, 'Save settings'))),
     brandingSection(),
+    localHttpsSection(),
     devicesSection,
     automationSection,
     recorderSection,
@@ -1485,6 +1526,22 @@ async function settingsView(main) {
   automationSection.replaceChildren();
   loadAutomationSection();
   loadRecorderSection();
+}
+
+// ---------- Settings → HTTPS on the local network ----------
+function localHttpsSection() {
+  const sec = h('section', { class: 'card settings-section', hidden: true });
+  fetch('/api/https/local-ca').then((r) => r.json()).then((info) => {
+    if (!info.available) return;
+    sec.hidden = false;
+    sec.append(
+      h('h2', {}, 'HTTPS on the local network'),
+      h('p', { class: 'muted small' }, `The local addresses (LOCAL_HOSTS) use this portal's own certificate${info.domain ? `; ${info.domain} uses Let's Encrypt` : ''}. Browsers warn once on each device. To stop the warning, install the certificate on the device. Talking through cameras needs https:// (not http://), with or without it.`),
+      h('div', { class: 'settings-actions' }, h('a', { class: 'btn primary', href: '/api/https/local-ca.crt', download: 'gundil-nvr-local.crt' }, 'Download certificate')),
+      h('p', { class: 'muted small' }, 'SHA-256 fingerprint: ', h('code', {}, info.fingerprint), `. Valid until ${new Date(info.validTo).toLocaleDateString()}.`),
+      caSteps());
+  }).catch(() => {});
+  return sec;
 }
 
 // ---------- Settings → Logo and icon ----------

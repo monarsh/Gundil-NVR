@@ -28,6 +28,18 @@ const COOKIE_SECURE = process.env.COOKIE_SECURE === '1';
 // reached directly) goes to https://HTTPS_DOMAIN. Only pages: API calls (the
 // detector, the deploy check) keep working over the compose network.
 const HTTPS_DOMAIN = /^[A-Za-z0-9.-]+$/.test(process.env.HTTPS_DOMAIN || '') ? process.env.HTTPS_DOMAIN : '';
+// Caddy's own root certificate (the local addresses' HTTPS): installed on a
+// device, its browsers stop warning on https://<local IP>.
+const LOCAL_CA = process.env.LOCAL_CA || '';
+function localCa() {
+  if (!LOCAL_CA) return null;
+  try {
+    const pem = fs.readFileSync(LOCAL_CA, 'utf8');
+    if (!pem.includes('BEGIN CERTIFICATE')) return null;
+    const cert = new crypto.X509Certificate(pem);
+    return { pem, fingerprint: cert.fingerprint256, validTo: cert.validTo, subject: cert.subject.replace(/\n/g, ', ') };
+  } catch { return null; }
+}
 
 // ---------- helpers ----------
 class HttpError extends Error {
@@ -460,6 +472,19 @@ route('DELETE', '/api/cameras/:id', 'operator', async (req, res, { user, params 
   mtx.sync();
   camSync.schedule([cam.groupId], user.username);
   send(res, 200, { ok: true });
+});
+
+// ---------- local HTTPS certificate ----------
+// Public: the sign-in page offers it on a local address. A certificate, not a secret.
+route('GET', '/api/https/local-ca', 'public', async (req, res) => {
+  const ca = localCa();
+  send(res, 200, ca ? { available: true, fingerprint: ca.fingerprint, validTo: ca.validTo, domain: HTTPS_DOMAIN } : { available: false, domain: HTTPS_DOMAIN });
+});
+route('GET', '/api/https/local-ca.crt', 'public', async (req, res) => {
+  const ca = localCa();
+  if (!ca) throw new HttpError(404, 'No local certificate: HTTPS for local addresses is off');
+  res.writeHead(200, { 'content-type': 'application/x-x509-ca-cert', 'content-disposition': 'attachment; filename="gundil-nvr-local.crt"', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
+  res.end(ca.pem);
 });
 
 // ---------- logo and icon ----------

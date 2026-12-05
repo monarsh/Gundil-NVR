@@ -156,6 +156,16 @@ Then open the addresses the deploy prints, for example
 - The deploy waits for the domain's certificate. If there is none, it lists
   what to check; Caddy keeps trying by itself. Certificates are kept in the
   Docker volume `caddy_data`.
+- **Microphone on a local address.** Browsers give the microphone (two-way
+  audio) only to `https://` pages. `http://192.168.1.50` goes to
+  `https://192.168.1.50` by itself; accept the warning once, and talking works.
+- **No warning on the local network.** Install the portal's local certificate
+  on each device: the sign-in page on a local address shows **Stop the browser
+  warning**, and **Settings → HTTPS on the local network** has **Download
+  certificate** with the steps for Windows, macOS, iPhone, Android and Linux.
+  Install it only on your own devices. Another way: if your router sends the
+  domain back inside the network (NAT loopback), use `https://cams.example.com`
+  on the local network too.
 - The portal sets `COOKIE_SECURE=1` and `TRUST_PROXY=1` by itself with Caddy.
 - To turn HTTPS off, empty `HTTPS_DOMAIN` and `LOCAL_HOSTS` in `.env` and
   deploy again.
