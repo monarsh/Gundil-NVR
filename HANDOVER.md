@@ -80,6 +80,10 @@ Two programs:
     (`withDefaults` in `server/store.js`); a device whose switch-off time is broken is switched
     off at the next check. Before this, such an automation gave "Internal error" in Settings →
     Automations (`GET /api/detection`) and kept the device on (owner's server, 2026-12-05).
+  - Changing CPU/GPU while detection is on: the detector reloads the model at its next check
+    and reports at once; it sends the `processor` it applied. Settings shows "Switching to
+    GPU…" until then and checks every 2 s (about 3-8 s in all). Before, the card showed the old
+    status for up to 15 s, which looked as if the change did not work.
   - Settings cards: **Smart devices** (field **Service**; one choice today, Tuya / Smart Life)
     and **Automations**. Admin page **Detections**.
   - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second

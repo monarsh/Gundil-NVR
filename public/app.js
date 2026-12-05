@@ -1732,7 +1732,7 @@ async function loadAutomationSection() {
   const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
 
   const statusBox = h('div', { class: 'detect-status' });
-  drawDetectorStatus(statusBox, det);
+  let switching = drawDetectorStatus(statusBox, det);
   const camOptions = cams.map((c) => ({ value: c.id, label: c.name + (c.enabled ? '' : ' (disabled)') }));
   async function automationDialog(a) {
     if (!cams.length) return toast('Add a camera first (Cameras page).', 'err');
@@ -1799,10 +1799,10 @@ async function loadAutomationSection() {
   // Keep the detector status fresh while the page is open.
   const refresh = async () => {
     if (!statusBox.isConnected) return;
-    try { drawDetectorStatus(statusBox, await api('GET', '/api/detection')); } catch { /* next time */ }
-    automationTimer = setTimeout(refresh, 15000);
+    try { switching = drawDetectorStatus(statusBox, await api('GET', '/api/detection')); } catch { /* next time */ }
+    automationTimer = setTimeout(refresh, switching ? 2000 : 15000);
   };
-  automationTimer = setTimeout(refresh, 15000);
+  automationTimer = setTimeout(refresh, switching ? 2000 : 15000);
 }
 
 // What the detector reports: running or not, CPU or GPU, cameras, devices on.
@@ -1810,18 +1810,23 @@ function drawDetectorStatus(box, det) {
   const st = det.status;
   const cams = Object.values(st.cameras || {});
   const count = (s) => cams.filter((c) => c.state === s).length;
+  // The detector applies a new CPU/GPU choice at its next check (a few seconds).
+  const switching = det.enabled && st.online && cams.length > 0 && st.processor !== det.processor;
   const chip = !det.enabled
     ? h('span', { class: 'chip dim' }, 'Person detection is off')
     : !st.online
       ? h('span', { class: 'chip err', title: st.lastSeen ? `Last seen ${new Date(st.lastSeen).toLocaleString()}` : 'Never seen' }, 'Detector not running')
-      : h('span', { class: 'chip ok' }, `Running on ${st.device || 'CPU (no camera to watch)'}`);
+      : switching
+        ? h('span', { class: 'chip info' }, `Switching to ${det.processor.toUpperCase()}…`)
+        : h('span', { class: 'chip ok' }, `Running on ${st.device || 'CPU (no camera to watch)'}`);
   box.replaceChildren(...[
     h('div', { class: 'detect-line' }, chip,
       det.enabled && st.online && h('small', { class: 'muted' }, cams.length ? `Watching ${cams.length} camera(s): ${count('running')} running${count('error') ? `, ${count('error')} with errors` : ''}` : 'No enabled automation: no camera is watched')),
-    det.processor === 'gpu' && st.online && st.device && !st.device.startsWith('GPU')
+    !switching && det.processor === 'gpu' && st.online && st.device && !st.device.startsWith('GPU')
       && h('div', { class: 'banner' }, `GPU chosen, but the AI runs on the CPU${st.gpuError ? `: ${st.gpuError}` : '.'}`),
     det.devicesOn.length > 0 && h('small', { class: 'muted' }, 'Switched on now: ' + det.devicesOn.map((l) => `${l.name} (off at ${new Date(l.offAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`).join(', ')),
   ].filter(Boolean));
+  return switching;
 }
 
 // ---------- Detections ----------

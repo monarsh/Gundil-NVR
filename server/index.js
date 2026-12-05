@@ -1168,7 +1168,7 @@ let detectorStatus = null; // what the detector last reported
 const detectorPublic = () => {
   const s = detectorStatus;
   const online = !!s && Date.now() - s.at < 90000;
-  return { online, lastSeen: s ? new Date(s.at).toISOString() : null, device: online ? s.device : '', gpuAvailable: online && !!s.gpuAvailable, gpuName: online ? s.gpuName || '' : '', gpuError: online ? s.gpuError || '' : '', cameras: online ? s.cameras || {} : {} };
+  return { online, lastSeen: s ? new Date(s.at).toISOString() : null, device: online ? s.device : '', processor: online ? s.processor || '' : '', gpuAvailable: online && !!s.gpuAvailable, gpuName: online ? s.gpuName || '' : '', gpuError: online ? s.gpuError || '' : '', cameras: online ? s.cameras || {} : {} };
 };
 route('GET', '/api/detection', 'admin', async (req, res) => {
   send(res, 200, { ...db.detection, status: detectorPublic(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, devicesOn: automations.devicesOn().map((l) => ({ name: l.name, offAt: Number.isFinite(l.offAt) ? new Date(l.offAt).toISOString() : new Date().toISOString() })) });
@@ -1278,6 +1278,7 @@ route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
   detectorStatus = {
     at: Date.now(),
     device: clip(body.device, 120),
+    processor: ['cpu', 'gpu'].includes(body.processor) ? body.processor : '',
     gpuAvailable: body.gpuAvailable === true,
     gpuName: clip(body.gpuName, 120),
     gpuError: clip(body.gpuError, 600),

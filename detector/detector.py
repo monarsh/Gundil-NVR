@@ -322,6 +322,7 @@ class App:
             self.gpu = gpu_probe()
         return {
             "device": m.device if m else "",
+            "processor": self.processor or "",  # the choice applied (cpu/gpu), "" when no model
             "gpuAvailable": self.gpu[0],
             "gpuName": self.gpu[1],
             "gpuError": (m.gpu_error if m else "") or self.model_error,
@@ -329,6 +330,8 @@ class App:
         }
 
     def apply(self, conf):
+        """Start/stop cameras and (re)load the model. True when the model changed."""
+        before = self.model
         cams = {c["cameraId"]: c for c in conf.get("cameras", [])} if conf.get("enabled") else {}
         self.fps = int(conf.get("fps") or 2)
         processor = conf.get("processor") or "cpu"
@@ -357,17 +360,19 @@ class App:
                 self.workers[cid] = w
                 w.start()
                 log.info("watching %s", cam["name"])
+        return self.model is not before
 
     def run(self):
         if len(TOKEN) < 16:
             raise SystemExit("DETECTOR_TOKEN is missing (scripts/remote-deploy.sh creates it in .env)")
         log.info("detector started; portal %s", PORTAL_URL)
         while True:
+            changed = False
             try:
-                self.apply(portal("/api/internal/detector/config", self.status()))
+                changed = self.apply(portal("/api/internal/detector/config", self.status()))
             except (urllib.error.URLError, OSError, ValueError) as e:
                 log.warning("portal not reachable: %s", e)
-            time.sleep(POLL_SECONDS)
+            time.sleep(0.2 if changed else POLL_SECONDS)  # report a new CPU/GPU choice at once
 
 
 if __name__ == "__main__":
