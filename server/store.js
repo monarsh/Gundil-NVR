@@ -23,7 +23,7 @@ const DEFAULT_DETECTION = { enabled: false, processor: 'cpu', fps: 2, stream: 's
 const db = {
   users: [], groups: [], cameras: [], sessions: [], recorders: [], settings: { ...DEFAULT_SETTINGS }, meta: {},
   // Admin-only data, never sent to other users (db.settings goes to everyone).
-  integrations: { tuya: {} }, detection: { ...DEFAULT_DETECTION }, automations: [],
+  integrations: { tuya: {} }, branding: {}, detection: { ...DEFAULT_DETECTION }, automations: [],
 };
 
 // Fills in what a file or backup made before these features lacks.
@@ -31,6 +31,8 @@ function withDefaults(raw) {
   const tuya = raw.integrations && raw.integrations.tuya && typeof raw.integrations.tuya === 'object' ? raw.integrations.tuya : {};
   return {
     integrations: { tuya },
+    // Custom logo and icons (PNG, base64); empty = the Gundil images.
+    branding: raw.branding && typeof raw.branding === 'object' ? raw.branding : {},
     detection: { ...DEFAULT_DETECTION, ...(raw.detection && typeof raw.detection === 'object' ? raw.detection : {}) },
     // An automation without a valid switch-off time gets the default (300 s).
     automations: (Array.isArray(raw.automations) ? raw.automations : []).filter((a) => a && typeof a === 'object')

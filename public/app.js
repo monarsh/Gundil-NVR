@@ -40,9 +40,20 @@ function toast(msg, type = 'info', ms = 3500) {
   return el;
 }
 
-const brand = (cls) => h('div', { class: cls },
-  h('img', { class: 'brand-logo', src: '/img/gundil-logo.svg', alt: 'Gundil' }),
-  h('div', { class: 'brand-text' }, h('strong', {}, 'Gundil'), h('span', {}, state.settings.appName || 'NVR')));
+// The logo: the Gundil mark with "Gundil" and the dashboard name, or the
+// custom logo (with the dashboard name when the admin chose so).
+const brand = (cls) => {
+  const b = state.branding;
+  const logo = h('img', { class: 'brand-logo' + (b.custom ? ' custom' : ''), src: `/api/branding/logo?v=${b.v}`, alt: b.custom ? (state.settings.appName || 'Logo') : 'Gundil' });
+  if (!b.custom) return h('div', { class: cls }, logo, h('div', { class: 'brand-text' }, h('strong', {}, 'Gundil'), h('span', {}, state.settings.appName || 'NVR')));
+  return h('div', { class: cls }, logo, b.showName && state.settings.appName && h('div', { class: 'brand-text' }, h('strong', {}, state.settings.appName)));
+};
+// Browser tab icon and phone home-screen icon follow the custom icon.
+function applyIcons() {
+  const v = state.branding.v;
+  document.getElementById('favicon').href = `/api/branding/icon?v=${v}`;
+  document.getElementById('touchicon').href = `/api/branding/touch-icon?v=${v}`;
+}
 const pageHead = (title, sub, ...actions) => h('div', { class: 'page-head' },
   h('div', {}, h('h1', {}, title), h('p', { class: 'sub' }, sub)),
   h('div', { class: 'actions' }, actions));
@@ -54,7 +65,7 @@ const prefs = {
   set(k, v) { try { localStorage.setItem('camwall.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
 
-const state = { user: null, settings: {}, layouts: [], maxCams: 64 };
+const state = { user: null, settings: {}, layouts: [], maxCams: 64, branding: { custom: false, customIcon: false, showName: true, v: 0 } };
 const root = document.getElementById('app');
 let cleanup = null; // teardown for the current page (stop players, timers)
 const isAdmin = () => state.user && state.user.role === 'admin';
@@ -1346,6 +1357,7 @@ async function settingsView(main) {
     field('Sign-in session length (hours)', f.sessionHours, 'Users must sign in again after this long, active or not.'),
     field('Sign out after inactivity (minutes)', f.idleMinutes, 'Signs users out when there is no mouse, keyboard or touch input. 0 turns it off; use 0 for unattended wall displays. Otherwise 5-1440.'),
     h('div', { class: 'form-actions' }, msg, h('button', { class: 'btn primary', type: 'submit' }, 'Save settings'))),
+    brandingSection(),
     devicesSection,
     automationSection,
     recorderSection,
@@ -1355,6 +1367,181 @@ async function settingsView(main) {
   automationSection.replaceChildren();
   loadAutomationSection();
   loadRecorderSection();
+}
+
+// ---------- Settings → Logo and icon ----------
+// The browser turns the chosen images into PNG files of fixed sizes; the
+// portal only checks and keeps them.
+const LOGO_MAX = { w: 1024, h: 256, bytes: 400 * 1024 };
+
+async function loadImage(src) {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  return img;
+}
+// Width and height of an image; an SVG without a size gets 512 wide.
+function imageSize(img) {
+  const w = img.naturalWidth || 512;
+  const hgt = img.naturalHeight || Math.round(w / 4);
+  return { w, h: hgt };
+}
+// The logo as a PNG data URL: at most 1024×256, and small enough to keep.
+function logoPng(img, isSvg) {
+  const { w, h: hh } = imageSize(img);
+  let scale = Math.min(LOGO_MAX.w / w, LOGO_MAX.h / hh);
+  if (!isSvg) scale = Math.min(1, scale);
+  for (;;) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * scale));
+    c.height = Math.max(1, Math.round(hh * scale));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/png');
+    if (url.length * 0.75 < LOGO_MAX.bytes || c.width < 64) return url;
+    scale *= 0.8;
+  }
+}
+// A square icon of `size` pixels from an image: the whole image, its left
+// square or its center square, on a background color (or transparent).
+function iconPng(img, size, part, bg) {
+  const { w, h: hh } = imageSize(img);
+  let sx = 0, sy = 0, sw = w, sh = hh;
+  if (part !== 'whole') {
+    const side = Math.min(w, hh);
+    sw = sh = side;
+    sx = part === 'left' ? 0 : (w - side) / 2;
+    sy = (hh - side) / 2;
+  }
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  if (bg) { g.fillStyle = bg; g.fillRect(0, 0, size, size); }
+  const pad = bg ? size * 0.1 : 0;
+  const scale = Math.min((size - 2 * pad) / sw, (size - 2 * pad) / sh);
+  const dw = sw * scale, dh = sh * scale;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, sx, sy, sw, sh, (size - dw) / 2, (size - dh) / 2, dw, dh);
+  return c.toDataURL('image/png');
+}
+// A "Browse…" button with a hidden file input; onFile(file).
+function browseButton(label, onFile) {
+  const input = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml', hidden: true });
+  input.addEventListener('change', () => { if (input.files[0]) onFile(input.files[0]); input.value = ''; });
+  return h('span', {}, input, h('button', { class: 'btn', type: 'button', onclick: () => input.click() }, label));
+}
+
+function brandingSection() {
+  const b = state.branding;
+  const sec = h('section', { class: 'card settings-section' });
+  const msg = h('span', { class: 'muted', role: 'status' });
+  // The images now chosen, and the logo image the icon is made from.
+  let logoUrl = null; // new logo (PNG data URL), null = unchanged
+  let logoImg = null; // the logo as an image (new or current)
+  let iconImg = null; // another image for the icon
+  let changed = false;
+  const logoPreview = h('img', { class: 'brand-preview-logo', alt: 'Logo', src: `/api/branding/logo?v=${b.v}` });
+  const iconPreviews = [64, 32].map((s) => h('img', { class: 'brand-preview-icon', width: s, height: s, alt: `Icon ${s} px` }));
+  const touchPreview = h('img', { class: 'brand-preview-touch', width: 60, height: 60, alt: 'Phone icon' });
+  const iconFrom = h('select', {}, h('option', { value: 'logo' }, 'Made from the logo'), h('option', { value: 'image' }, 'Another image'));
+  const part = h('select', {},
+    h('option', { value: 'whole' }, 'The whole logo'),
+    h('option', { value: 'left' }, 'The left square of the logo (the mark)'),
+    h('option', { value: 'center' }, 'The center square of the logo'));
+  const bg = h('input', { type: 'color', value: '#1e1e1d' });
+  const clear = h('input', { type: 'checkbox' });
+  const showName = h('input', { type: 'checkbox', checked: b.showName });
+  const iconBrowse = browseButton('Browse…', async (file) => {
+    try { iconImg = await fileImage(file); iconFrom.value = 'image'; changed = true; draw(); } catch (e) { msg.textContent = e.message; }
+  });
+  const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
+
+  async function fileImage(file) {
+    if (file.size > 10 * 1024 * 1024) throw new Error('The image is too big (max 10 MB).');
+    const url = URL.createObjectURL(file);
+    try { return await loadImage(url); } catch { throw new Error('This file is not an image the browser can read.'); } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+  }
+  // Icons from the current choices: { icon, touch } data URLs, or null.
+  function icons() {
+    const src = iconFrom.value === 'image' ? iconImg : logoImg;
+    if (!src) return null;
+    const p = iconFrom.value === 'image' ? 'whole' : part.value;
+    return {
+      icon: iconPng(src, 256, p, clear.checked ? '' : bg.value),
+      // A phone home-screen icon cannot be transparent.
+      touch: iconPng(src, 180, p, clear.checked ? '#ffffff' : bg.value),
+    };
+  }
+  function draw() {
+    part.disabled = iconFrom.value !== 'logo';
+    iconBrowse.hidden = iconFrom.value !== 'image';
+    const ic = icons();
+    if (ic) {
+      iconPreviews.forEach((p) => { p.src = ic.icon; });
+      touchPreview.src = ic.touch;
+    } else {
+      iconPreviews.forEach((p) => { p.src = `/api/branding/icon?v=${b.v}`; });
+      touchPreview.src = `/api/branding/touch-icon?v=${b.v}`;
+    }
+  }
+  for (const el of [iconFrom, part, bg, clear]) el.addEventListener('input', () => { changed = true; draw(); });
+  showName.addEventListener('change', () => { changed = true; });
+
+  const logoBrowse = browseButton('Browse…', async (file) => {
+    msg.textContent = '';
+    try {
+      const img = await fileImage(file);
+      logoUrl = logoPng(img, file.type === 'image/svg+xml');
+      logoImg = await loadImage(logoUrl);
+      logoPreview.src = logoUrl;
+      iconFrom.value = 'logo';
+      changed = true;
+      draw();
+    } catch (e) { msg.textContent = e.message; }
+  });
+
+  async function save() {
+    msg.textContent = '';
+    if (!changed) { msg.textContent = 'Nothing changed.'; return; }
+    const body = { showName: showName.checked };
+    if (logoUrl) body.logo = logoUrl;
+    const ic = icons();
+    if (ic && (logoUrl || iconImg || b.custom)) Object.assign(body, ic);
+    try {
+      state.branding = await api('PUT', '/api/branding', body);
+      applyIcons();
+      toast('Logo and icon saved.', 'ok');
+      render();
+    } catch (e) { msg.textContent = e.message; }
+  }
+  function reset() {
+    confirmDialog('Use the Gundil logo', 'Remove the custom logo and icon, and use the Gundil logo and icon again?', 'Use the Gundil logo', async () => {
+      state.branding = await api('DELETE', '/api/branding');
+      applyIcons();
+      toast('The Gundil logo is back.', 'ok');
+      render();
+    });
+  }
+
+  sec.append(
+    h('h2', {}, 'Logo and icon'),
+    h('p', { class: 'muted small' }, 'Your own logo on the top bar and the sign-in page, and your own icon in the browser tab and on phone home screens. PNG, JPEG, WebP, GIF or SVG. The logo is made at most 1024×256 pixels. Everyone sees the change at the next page load.'),
+    h('div', { class: 'field' }, h('span', {}, 'Logo'), h('div', { class: 'brand-logo-row' }, h('div', { class: 'brand-preview-bar' }, logoPreview), logoBrowse)),
+    h('label', { class: 'check' }, showName, h('span', {}, 'Show the dashboard name next to a custom logo')),
+    h('div', { class: 'brand-icon-grid' },
+      field('Icon', iconFrom),
+      h('div', { class: 'field' }, h('span', {}, 'Icon image'), h('div', { class: 'brand-icon-src' }, part, iconBrowse))),
+    h('div', { class: 'brand-icon-grid' },
+      field('Icon background', bg),
+      h('label', { class: 'check brand-clear' }, clear, h('span', {}, 'Transparent (browser tab; the phone icon gets white)'))),
+    h('div', { class: 'field' }, h('span', {}, 'Icon preview'), h('div', { class: 'brand-icons' }, ...iconPreviews, touchPreview)),
+    h('div', { class: 'form-actions' }, msg,
+      b.custom || b.customIcon ? h('button', { class: 'btn', type: 'button', onclick: reset }, 'Use the Gundil logo') : null,
+      h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Save logo and icon')));
+
+  // The icon is made from the current logo until another one is chosen.
+  loadImage(`/api/branding/logo?v=${b.v}`).then((img) => { if (!logoImg) logoImg = img; if (b.custom) draw(); }).catch(() => {});
+  draw();
+  return sec;
 }
 
 // ---------- Settings → Backup ----------
@@ -2032,6 +2219,10 @@ async function detectionsView(main) {
 
 // ---------- boot ----------
 async function boot() {
+  try {
+    state.branding = await fetch('/api/branding').then((r) => r.json());
+    applyIcons();
+  } catch { /* keep the Gundil images */ }
   try {
     const me = await fetch('/api/me').then((r) => (r.ok ? r.json() : null));
     if (me) Object.assign(state, { user: me.user, settings: me.settings, layouts: me.layouts, maxCams: me.maxCamerasPerGroup });

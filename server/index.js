@@ -12,6 +12,7 @@ const recorderPackage = require('./recorder-package');
 const recorderInstall = require('./recorder-install');
 const makeRecorderSync = require('./recorder-sync');
 const onvif = require('./onvif');
+const branding = require('./branding');
 
 const { db } = store;
 const PORT = Number(process.env.PORT) || 3000;
@@ -437,6 +438,48 @@ route('DELETE', '/api/cameras/:id', 'operator', async (req, res, { user, params 
   mtx.sync();
   camSync.schedule([cam.groupId], user.username);
   send(res, 200, { ok: true });
+});
+
+// ---------- logo and icon ----------
+route('GET', '/api/branding', 'public', async (req, res) => send(res, 200, branding.publicInfo(db.branding)));
+for (const [name, kind] of [['logo', 'logo'], ['icon', 'icon'], ['touch-icon', 'touch']]) {
+  route('GET', `/api/branding/${name}`, 'public', async (req, res) => {
+    const img = branding.image(db.branding, kind);
+    const headers = { 'content-type': img.type, 'cache-control': 'no-cache', etag: img.etag, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" };
+    if (req.headers['if-none-match'] === img.etag) { res.writeHead(304, headers); return res.end(); }
+    res.writeHead(200, headers);
+    res.end(img.body);
+  });
+}
+// { logo, icon, touch }: a PNG data URL to set, null to keep. showName: the
+// dashboard name next to the logo.
+route('PUT', '/api/branding', 'admin', async (req, res, { user }) => {
+  let body;
+  try { body = JSON.parse((await readBody(req, 1536 * 1024)).toString('utf8')); } catch { throw new HttpError(400, 'Bad request'); }
+  if (!body || typeof body !== 'object') throw new HttpError(400, 'Bad request');
+  const next = { ...db.branding };
+  const what = [];
+  for (const kind of ['logo', 'icon', 'touch']) {
+    if (body[kind] == null) continue;
+    try { next[kind] = branding.checkPng(kind, body[kind]).buf.toString('base64'); } catch (e) { throw new HttpError(400, e.message); }
+    what.push(kind === 'touch' ? 'phone icon' : kind);
+  }
+  if (typeof body.showName === 'boolean' && body.showName !== (db.branding.showName !== false)) {
+    next.showName = body.showName;
+    what.push(body.showName ? 'name shown' : 'name hidden');
+  }
+  if (!what.length) return send(res, 200, branding.publicInfo(db.branding));
+  next.updatedAt = Date.now();
+  db.branding = next;
+  store.save();
+  logActivity(req, user, 'Changed logo and icon', what.join(', '));
+  send(res, 200, branding.publicInfo(db.branding));
+});
+route('DELETE', '/api/branding', 'admin', async (req, res, { user }) => {
+  db.branding = { updatedAt: Date.now() };
+  store.save();
+  logActivity(req, user, 'Changed logo and icon', 'back to the Gundil logo');
+  send(res, 200, branding.publicInfo(db.branding));
 });
 
 // ONVIF: find the streams of a camera (Add/Edit camera). The answer holds the
@@ -1396,7 +1439,7 @@ function serveStatic(req, res, pathname) {
       'x-content-type-options': 'nosniff',
       'x-frame-options': 'DENY',
       'referrer-policy': 'no-referrer',
-      'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; frame-ancestors 'none'",
+      'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'",
     });
     res.end(data);
   });

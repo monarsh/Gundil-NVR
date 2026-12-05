@@ -155,6 +155,17 @@ Two programs:
     not ONVIF.
   - Tested with a fake Tapo-like camera (`server/tests/onvif.test.js`), not yet with the
     owner's Tapo.
+- **Logo and icon** (Settings → Logo and icon, admins; `server/branding.js`).
+  - The browser makes the PNG files (canvas): logo at most 1024×256 and 400 KB, icon
+    256×256, phone icon 180×180. SVG is drawn to PNG first, so the portal never serves an
+    uploaded SVG. The portal checks the PNG signature and the IHDR size.
+  - Kept in `db.branding` (`logo`, `icon`, `touch` as base64, `showName`, `updatedAt`), so the
+    backup has them.
+  - Public routes (the sign-in page needs them): `GET /api/branding` and
+    `/api/branding/logo|icon|touch-icon` (custom PNG, else the Gundil file from
+    `public/img/`; ETag + `no-cache`). `index.html` points its icons there; `applyIcons()`
+    adds `?v=updatedAt` after a change.
+  - The page CSP allows `img-src data: blob:` for the previews.
 - **Login page.** The password field has an eye button (`passwordWithEye()` in `public/app.js`)
   that shows or hides the password. Only on the login page.
 - **CSRF.** Every non-GET API request must send the header `x-requested-with: camwall`.

@@ -429,3 +429,18 @@ dialog.snapshot .bar { display: flex; align-items: center; gap: 10px; padding: 1
 .ptz-btn.down { grid-area: 3 / 2; }
 .ptz-msg { max-width: 220px; background: rgba(30, 30, 29, 0.85); color: var(--danger); font-size: 12px; padding: 3px 8px; border-radius: 6px; text-align: right; }
 .ptz-msg:empty { display: none; }
+
+/* Settings: Logo and icon */
+.brand-logo.custom { height: 34px; max-width: 240px; object-fit: contain; }
+.login-brand .brand-logo.custom { height: 56px; max-width: 300px; }
+.brand-logo-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.brand-preview-bar { display: flex; align-items: center; min-height: 56px; padding: 10px 14px; background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; }
+.brand-preview-logo { display: block; height: 36px; max-width: 320px; object-fit: contain; }
+.brand-icon-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+.brand-icon-src { display: flex; gap: 8px; align-items: center; }
+.brand-icon-src select { flex: 1; }
+.brand-clear { padding-bottom: 8px; }
+.brand-icons { display: flex; align-items: end; gap: 14px; padding: 10px 14px; background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; width: fit-content; }
+.brand-preview-icon, .brand-preview-touch { display: block; image-rendering: auto; }
+.brand-preview-touch { border-radius: 13px; }
+input[type="color"] { width: 64px; height: 34px; padding: 2px; background: var(--bg-3); border: 1px solid var(--border); border-radius: 7px; }

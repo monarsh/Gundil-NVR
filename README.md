@@ -290,6 +290,23 @@ and needs more memory to build.
 To go back to the CPU, choose **CPU** in Settings. To also remove the GPU
 image, set `DETECTOR_GPU=0` and deploy again.
 
+## Logo and icon
+
+Admins put their own logo and icon in **Settings → Logo and icon**:
+
+1. Click **Browse…** next to **Logo** and choose the image (PNG, JPEG, WebP,
+   GIF or SVG). The browser makes it a PNG of at most 1024×256 pixels.
+2. **Icon**: **Made from the logo** (the whole logo, its left square or its
+   center square) or **Another image** (**Browse…**). Choose the background
+   colour, or **Transparent** (the phone icon then gets white).
+3. Check the previews (browser tab sizes and the phone icon), then **Save logo
+   and icon**.
+
+The logo shows on the top bar and the sign-in page; tick **Show the dashboard
+name next to a custom logo** to keep the name beside it. The icon is the
+browser tab icon and the phone home-screen icon. **Use the Gundil logo** goes
+back to the Gundil images. The images are in the backup.
+
 ## Backup and restore
 
 **Settings → Backup** (admins):
