@@ -1636,6 +1636,7 @@ async function loadRecorderSection() {
 
 // 300 -> "5 min", 90 -> "1 min 30 s", 45 -> "45 s"
 function duration(sec) {
+  if (!Number.isFinite(sec)) return '?';
   const m = Math.floor(sec / 60); const s = sec % 60;
   return [m && `${m} min`, (s || !m) && `${s} s`].filter(Boolean).join(' ');
 }

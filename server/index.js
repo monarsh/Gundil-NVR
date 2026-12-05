@@ -1171,7 +1171,7 @@ const detectorPublic = () => {
   return { online, lastSeen: s ? new Date(s.at).toISOString() : null, device: online ? s.device : '', gpuAvailable: online && !!s.gpuAvailable, gpuName: online ? s.gpuName || '' : '', gpuError: online ? s.gpuError || '' : '', cameras: online ? s.cameras || {} : {} };
 };
 route('GET', '/api/detection', 'admin', async (req, res) => {
-  send(res, 200, { ...db.detection, status: detectorPublic(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, devicesOn: automations.devicesOn().map((l) => ({ name: l.name, offAt: new Date(l.offAt).toISOString() })) });
+  send(res, 200, { ...db.detection, status: detectorPublic(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, devicesOn: automations.devicesOn().map((l) => ({ name: l.name, offAt: Number.isFinite(l.offAt) ? new Date(l.offAt).toISOString() : new Date().toISOString() })) });
 });
 route('PUT', '/api/detection', 'admin', async (req, res, { user }) => {
   const body = await readJson(req);

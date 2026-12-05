@@ -14,6 +14,7 @@ const OFF_RETRY_MS = 30 * 1000; // wait after a failed switch-off
 
 // 300 -> "5 min", 90 -> "1 min 30 s", 45 -> "45 s"
 function duration(sec) {
+  if (!Number.isFinite(sec)) return '?';
   const m = Math.floor(sec / 60); const s = sec % 60;
   return [m && `${m} min`, (s || !m) && `${s} s`].filter(Boolean).join(' ');
 }
@@ -67,17 +68,18 @@ function create({ db, store, activity, detections, tuya }) {
         continue;
       }
       const key = `${a.deviceId}|${a.switchCode}`;
-      const offAt = now + a.offAfterSec * 1000;
+      const offAfterSec = Number.isInteger(a.offAfterSec) && a.offAfterSec > 0 ? a.offAfterSec : 300;
+      const offAt = now + offAfterSec * 1000;
       const st = devicesOn()[key];
       if (st) { // already on (by this feature): keep it on longer
-        if (offAt > st.offAt) { st.offAt = offAt; st.offAfterSec = a.offAfterSec; store.save(); }
+        if (!(st.offAt >= offAt)) { st.offAt = offAt; st.offAfterSec = offAfterSec; store.save(); }
         continue;
       }
       if (busy.has(key)) continue;
       busy.add(key);
       try {
         await tuya().setSwitch(a.deviceId, a.switchCode, true);
-        devicesOn()[key] = { deviceId: a.deviceId, code: a.switchCode, name: deviceName(a), onAt: now, offAt, offAfterSec: a.offAfterSec, fails: 0 };
+        devicesOn()[key] = { deviceId: a.deviceId, code: a.switchCode, name: deviceName(a), onAt: now, offAt, offAfterSec, fails: 0 };
         store.save();
         detections.addAction(ep.id, `${deviceName(a)} switched on`);
         log('Device switched on', `${deviceName(a)}: person on ${cam.name}`);
@@ -114,7 +116,8 @@ function create({ db, store, activity, detections, tuya }) {
   async function tick() {
     const now = Date.now();
     for (const [key, st] of Object.entries(devicesOn())) {
-      if (st.offAt <= now) await switchOff(key, `no person for ${duration(st.offAfterSec)}`);
+      // A missing or broken time switches off now rather than never.
+      if (!Number.isFinite(st.offAt) || st.offAt <= now) await switchOff(key, `no person for ${duration(st.offAfterSec)}`);
     }
   }
 

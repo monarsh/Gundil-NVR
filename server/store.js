@@ -32,7 +32,9 @@ function withDefaults(raw) {
   return {
     integrations: { tuya },
     detection: { ...DEFAULT_DETECTION, ...(raw.detection && typeof raw.detection === 'object' ? raw.detection : {}) },
-    automations: Array.isArray(raw.automations) ? raw.automations : [],
+    // An automation without a valid switch-off time gets the default (300 s).
+    automations: (Array.isArray(raw.automations) ? raw.automations : []).filter((a) => a && typeof a === 'object')
+      .map((a) => (Number.isInteger(a.offAfterSec) && a.offAfterSec >= 10 && a.offAfterSec <= 14400 ? a : { ...a, offAfterSec: 300 })),
   };
 }
 

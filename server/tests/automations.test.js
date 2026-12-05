@@ -99,3 +99,21 @@ test('switch-off time in seconds', async () => {
   await s.auto.tick();
   assert.ok(s.logs.some((l) => l.action === 'Device switched off' && /no person for 30 s/.test(l.detail)));
 });
+
+test('automation without a switch-off time: default 300 s, nothing breaks', async () => {
+  const s = setup();
+  delete s.db.automations[0].offAfterSec;
+  const before = Date.now();
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
+  const st = s.db.meta.devicesOn['dev1|switch_led'];
+  assert.ok(st.offAt >= before + 300000 && Number.isFinite(st.offAt));
+  st.offAt = null; // broken time: switched off at the next check
+  await s.auto.tick();
+  assert.deepStrictEqual(s.db.meta.devicesOn, {});
+});
+
+test('store defaults: invalid switch-off time becomes 300 s', () => {
+  const { withDefaults } = require('../store');
+  const d = withDefaults({ automations: [{ id: 'a', offAfterMin: 5 }, { id: 'b', offAfterSec: 45 }] });
+  assert.deepStrictEqual(d.automations.map((a) => a.offAfterSec), [300, 45]);
+});

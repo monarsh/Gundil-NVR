@@ -76,6 +76,10 @@ Two programs:
   - Tuya data centres: seven (China, Western and Eastern America, Central and Western Europe,
     India, Singapore), from developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4
     (`REGIONS` in `server/tuya.js`).
+  - An automation without a valid `offAfterSec` gets 300 s when the data is loaded
+    (`withDefaults` in `server/store.js`); a device whose switch-off time is broken is switched
+    off at the next check. Before this, such an automation gave "Internal error" in Settings →
+    Automations (`GET /api/detection`) and kept the device on (owner's server, 2026-12-05).
   - Settings cards: **Smart devices** (field **Service**; one choice today, Tuya / Smart Life)
     and **Automations**. Admin page **Detections**.
   - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second
