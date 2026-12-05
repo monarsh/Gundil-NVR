@@ -167,10 +167,14 @@ Two programs:
     variable: `docker-compose.https.yml` gives the defaults (`localhost`, `127.0.0.1`). The
     catch-all redirect uses `{env.HTTPS_DOMAIN}`, or `{host}` when it is `localhost` (a Caddy
     `expression` matcher); no braces in compose defaults.
-  - The port check names what holds 80/443: Docker containers (`docker ps --filter publish=`)
-    and, when run as root, the program (`ss -ltnp`). The owner's server had something on both
-    ports at the first `--local-hosts` deploy (2026-12-05; likely the nginx from the old
-    README).
+  - The port check skips this portal's own Caddy, found by its compose labels
+    (`com.docker.compose.project`/`service=caddy`), and names anything else on 80/443 (Docker
+    containers, and the program when run as root).
+  - 2026-12-05, owner's server: the `--local-hosts` deploy stopped with "Port 80 or 443 is used
+    by another program", but it was the portal's own Caddy. Cause: commit 2ae00d6 put
+    `volumes:` inside the app's `environment:` in `docker-compose.https.yml`; `compose ps`
+    failed (error hidden), so the check did not see its own Caddy. Fixed, and
+    `server/tests/compose.test.js` checks the block structure of every compose file.
   - Microphone: a browser gives `getUserMedia` only to a secure context. Checked in Chromium:
     `http://nvr.lan` is not one (no `navigator.mediaDevices`); `https://nvr.lan` with Caddy's
     own certificate, warning accepted, is one, and talking reached the fake Tapo.
@@ -188,8 +192,8 @@ Two programs:
     valid certificate (`curl --resolve` to 127.0.0.1); without one it warns and lists the DNS
     and port checks.
   - HTTP to HTTPS: Caddy redirects the domain and each local host to itself (its automatic
-    redirect, 308), and any other name or IP on port 80 (`http://` catch-all, 301 to
-    `https://REDIRECT_HOST`). The app gets
+    redirect, 308), and any other name or IP on port 80 (`http://` catch-all, 301 to the domain, or to the same
+    address without a domain). The app gets
     `HTTPS_DOMAIN` too and redirects page requests (not `/api/`) that did not come through
     Caddy as HTTPS (`X-Forwarded-Proto`), e.g. port 3000 with `HTTP_BIND=0.0.0.0`. `/api/`
     stays on plain HTTP for the detector and the deploy check.
