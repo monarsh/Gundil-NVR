@@ -167,6 +167,10 @@ Then open the addresses the deploy prints, for example
   domain back inside the network (NAT loopback), use `https://cams.example.com`
   on the local network too.
 - The portal sets `COOKIE_SECURE=1` and `TRUST_PROXY=1` by itself with Caddy.
+- Caddy uses the server's own network (`network_mode: host`) and reaches the
+  portal on `HTTP_BIND:HTTP_PORT`. A browser sends no server name for an IP
+  address; inside a Docker network Caddy then finds no certificate, and the
+  browser shows `ERR_SSL_PROTOCOL_ERROR`.
 - To turn HTTPS off, empty `HTTPS_DOMAIN` and `LOCAL_HOSTS` in `.env` and
   deploy again.
 

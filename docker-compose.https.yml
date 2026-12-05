@@ -1,14 +1,19 @@
 # Automatic HTTPS with Caddy. scripts/remote-deploy.sh adds this file
 # (COMPOSE_FILE in .env) when .env has HTTPS_DOMAIN or LOCAL_HOSTS. Caddy
 # answers on ports 80 and 443 of the server and passes the dashboard on to the
-# app container. For HTTPS_DOMAIN, its DNS must point to this server, and
+# app's published port. Caddy uses the server's own network: a browser sends
+# no server name for an IP address, so Caddy picks the certificate by the
+# address the connection came to. In a Docker network that is the container's
+# address, and the browser gets ERR_SSL_PROTOCOL_ERROR. For HTTPS_DOMAIN, its DNS must point to this server, and
 # ports 80 and 443 must be open from the internet.
 services:
   caddy:
     image: caddy:2.11.9-alpine
     restart: unless-stopped
     depends_on: [app]
+    network_mode: host          # ports 80, 443 and 443/udp of the server
     environment:
+      APP_UPSTREAM: "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-3000}"   # the app's published port
       # Caddy needs a value for every site: unused ones get a harmless name.
       HTTPS_DOMAIN: "${HTTPS_DOMAIN:-localhost}"
       LOCAL_HOSTS: "${LOCAL_HOSTS:-127.0.0.1}"
@@ -16,10 +21,6 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data        # certificates: keep them, or Let's Encrypt limits new ones
       - caddy_config:/config
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"           # HTTP/3
 
   app:
     environment:

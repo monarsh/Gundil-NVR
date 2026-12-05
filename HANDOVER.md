@@ -154,8 +154,9 @@ Two programs:
   - Tested with a fake Tapo-like camera (`server/tests/onvif.test.js`), not yet with the
     owner's Tapo.
 - **Automatic HTTPS (Caddy)**: `Caddyfile` + `docker-compose.https.yml` (image
-  `caddy:2.11.9-alpine`, ports 80, 443 TCP and 443 UDP, volumes `caddy_data` and
-  `caddy_config`).
+  `caddy:2.11.9-alpine`, `network_mode: host` on ports 80, 443 TCP and 443 UDP, volumes
+  `caddy_data` and `caddy_config`). Caddy proxies to `APP_UPSTREAM`
+  (`HTTP_BIND:HTTP_PORT`, the app's published port).
   - On when `.env` has `HTTPS_DOMAIN` (`--https-domain`) or `LOCAL_HOSTS` (`--local-hosts`,
     spaces between; Caddy needs "a b", it refuses "a,b"). Domain: Let's Encrypt. Local
     hosts: `tls internal` (Caddy's own CA; the browser warns once). With a domain and no
@@ -175,6 +176,11 @@ Two programs:
     `volumes:` inside the app's `environment:` in `docker-compose.https.yml`; `compose ps`
     failed (error hidden), so the check did not see its own Caddy. Fixed, and
     `server/tests/compose.test.js` checks the block structure of every compose file.
+  - 2026-12-05, owner's server: `https://<LAN IP>` gave ERR_SSL_PROTOCOL_ERROR. Cause: a
+    browser sends no SNI for an IP; Caddy then picks the certificate by the local address of
+    the connection, which was the container's bridge address, so TLS failed with "internal
+    error". Fixed with host networking for Caddy. Reproduced and checked with curl (no SNI):
+    bridge fails, host gives the IP certificate.
   - Microphone: a browser gives `getUserMedia` only to a secure context. Checked in Chromium:
     `http://nvr.lan` is not one (no `navigator.mediaDevices`); `https://nvr.lan` with Caddy's
     own certificate, warning accepted, is one, and talking reached the fake Tapo.
