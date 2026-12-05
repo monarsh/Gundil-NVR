@@ -139,9 +139,42 @@ function createClient(conf) {
       if (!Array.isArray(status)) {
         try { status = await call('GET', `/v1.0/iot-03/devices/${encodeURIComponent(d.id)}/status`); } catch { status = []; }
       }
-      out.push({ id: String(d.id), name: String(d.name || d.customName || d.id), online: d.online !== false && d.isOnline !== false, category: String(d.category || ''), switchCodes: switchCodes(status) });
+      const codes = switchCodes(status);
+      out.push({
+        id: String(d.id),
+        // The name set in the app (customName / name), not the product name.
+        name: String(d.customName || d.custom_name || d.name || d.id),
+        online: d.online !== false && d.isOnline !== false,
+        category: String(d.category || ''),
+        switchCodes: codes,
+        switches: codes.length > 1 ? await switchNames(d.id, codes) : codes.map((code) => ({ code, name: '' })),
+      });
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // Names of the switches of a multi-switch device: the names set in the app
+  // (multiple-names), else the product model's names ("Switch 1"), else the code.
+  async function switchNames(id, codes) {
+    const names = {};
+    try {
+      const r = await call('GET', `/v1.0/devices/${encodeURIComponent(id)}/multiple-names`);
+      for (const x of Array.isArray(r) ? r : []) {
+        const ident = String((x && x.identifier) || ''); const name = String((x && x.name) || '').trim();
+        if (!ident || !name) continue;
+        const code = codes.find((c) => c === ident || c === `switch_${ident}` || c.endsWith(`_${ident}`));
+        if (code) names[code] = name;
+      }
+    } catch { /* not a multi-outlet device for Tuya, or no permission */ }
+    if (codes.some((c) => !names[c])) {
+      try {
+        const r = await call('GET', `/v1.0/iot-03/devices/${encodeURIComponent(id)}/functions`);
+        for (const f of (r && r.functions) || []) {
+          if (f && codes.includes(f.code) && !names[f.code] && typeof f.name === 'string' && f.name.trim()) names[f.code] = f.name.trim();
+        }
+      } catch { /* the code is shown */ }
+    }
+    return codes.map((code) => ({ code, name: (names[code] || code).slice(0, 60) }));
   }
 
   async function setSwitch(deviceId, code, value) {

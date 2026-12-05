@@ -37,3 +37,39 @@ test('all seven Tuya data centres, Singapore included', () => {
   assert.strictEqual(Object.keys(REGIONS).length, 7);
   assert.strictEqual(REGIONS.sg.host, 'https://openapi-sg.iotbing.com');
 });
+
+test('device list: the app name, not the product name; switch names from the app', async () => {
+  const http = require('http');
+  const { createClient } = require('../tuya');
+  const ok = (res, result) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ success: true, result })); };
+  const server = http.createServer((req, res) => {
+    const u = req.url;
+    if (u.startsWith('/v1.0/token')) return ok(res, { access_token: 'tok', expire_time: 7200 });
+    if (u.startsWith('/v2.0/cloud/thing/device')) {
+      return ok(res, [
+        { id: 'lamp1', name: 'Smart Bulb-x1', customName: 'Porch lamp', productName: 'Smart Bulb', isOnline: true, status: [{ code: 'switch_led', value: false }] },
+        { id: 'gang2', name: '2 Gang Switch', customName: 'Hall switch', isOnline: true, status: [{ code: 'switch_1', value: false }, { code: 'switch_2', value: true }] },
+        { id: 'gang3', name: '3 Gang Switch', isOnline: true, status: [{ code: 'switch_1', value: false }, { code: 'switch_2', value: false }, { code: 'switch_3', value: false }] },
+      ]);
+    }
+    if (u === '/v1.0/devices/gang2/multiple-names') return ok(res, [{ identifier: 'switch_1', name: 'Ceiling' }, { identifier: '2', name: 'Stairs' }]);
+    if (u === '/v1.0/devices/gang3/multiple-names') return ok(res, []);
+    if (u === '/v1.0/iot-03/devices/gang3/functions') return ok(res, { functions: [{ code: 'switch_1', name: 'Switch 1' }, { code: 'switch_2', name: 'Switch 2' }] });
+    res.statusCode = 404; res.end('{}');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  process.env.TUYA_BASE = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const list = await createClient({ region: 'eu', accessId: 'id', accessSecret: 'secret', uid: '' }).devices();
+    const byId = Object.fromEntries(list.map((d) => [d.id, d]));
+    assert.strictEqual(byId.lamp1.name, 'Porch lamp');
+    assert.deepStrictEqual(byId.lamp1.switches, [{ code: 'switch_led', name: '' }]);
+    assert.strictEqual(byId.gang2.name, 'Hall switch');
+    assert.deepStrictEqual(byId.gang2.switches, [{ code: 'switch_1', name: 'Ceiling' }, { code: 'switch_2', name: 'Stairs' }]);
+    assert.strictEqual(byId.gang3.name, '3 Gang Switch'); // no custom name: the name field
+    assert.deepStrictEqual(byId.gang3.switches.map((s) => s.name), ['Switch 1', 'Switch 2', 'switch_3']);
+  } finally {
+    delete process.env.TUYA_BASE;
+    server.close();
+  }
+});

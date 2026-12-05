@@ -1646,6 +1646,11 @@ function duration(sec) {
   return [m && `${m} min`, (s || !m) && `${s} s`].filter(Boolean).join(' ');
 }
 
+// A Tuya device's switches: [{ code, name }]; name '' for a one-switch device.
+const switchList = (d) => (Array.isArray(d.switches) ? d.switches : (d.switchCodes || []).map((code) => ({ code, name: '' })));
+// "Lamp" for a one-switch device, "Wall switch: Porch" for one switch of several.
+const switchLabel = (d, sw) => (sw.name ? `${d.name}: ${sw.name}` : d.name);
+
 // ---------- Settings → Smart devices ----------
 // The service that switches the devices (lights, plugs, fans, ...). Today: Tuya Cloud (Smart Life / Tuya Smart app).
 const devicesSection = h('section', { class: 'card settings-section' });
@@ -1682,13 +1687,13 @@ async function loadDevicesSection() {
         h('tbody', {}, list.map((d) => h('tr', {},
           h('td', {}, d.name),
           h('td', {}, h('span', { class: 'chip ' + (d.online ? 'ok' : 'err') }, d.online ? 'Online' : 'Offline')),
-          h('td', { class: 'actions' }, d.switchCodes.length ? d.switchCodes.map((code) => h('button', {
-            class: 'btn small', type: 'button', title: 'Switch on for 5 seconds',
+          h('td', { class: 'actions' }, switchList(d).length ? switchList(d).map((sw) => h('button', {
+            class: 'btn small', type: 'button', title: `Switch on for 5 seconds (${sw.code})`,
             onclick: async (e) => {
               e.target.disabled = true;
-              try { await api('POST', `/api/tuya/devices/${encodeURIComponent(d.id)}/test`, { code, name: d.name }); toast(`${d.name}: on for 5 seconds.`, 'ok'); } catch (err) { toast(err.message, 'err', 8000); } finally { e.target.disabled = false; }
+              try { await api('POST', `/api/tuya/devices/${encodeURIComponent(d.id)}/test`, { code: sw.code, name: switchLabel(d, sw) }); toast(`${switchLabel(d, sw)}: on for 5 seconds.`, 'ok'); } catch (err) { toast(err.message, 'err', 8000); } finally { e.target.disabled = false; }
             },
-          }, `Test ${code}`)) : h('span', { class: 'muted' }, 'no on/off switch')))))))
+          }, sw.name ? `Test ${sw.name}` : 'Test')) : h('span', { class: 'muted' }, 'no on/off switch')))))))
       : h('span', { class: 'muted' }, 'No devices in this Tuya project. Link the Smart Life app account to the project (see the README).'));
   }
   sec.replaceChildren(
@@ -1743,7 +1748,7 @@ async function loadAutomationSection() {
     if (!cams.length) return toast('Add a camera first (Cameras page).', 'err');
     let devs;
     try { devs = await api('GET', '/api/tuya/devices'); } catch (e) { return toast(e.message, 'err', 8000); }
-    const choices = devs.flatMap((d) => d.switchCodes.map((code) => ({ value: `${d.id}|${code}`, label: d.switchCodes.length > 1 ? `${d.name} (${code})` : d.name, name: d.name })));
+    const choices = devs.flatMap((d) => switchList(d).map((sw) => ({ value: `${d.id}|${sw.code}`, label: switchLabel(d, sw), name: switchLabel(d, sw) })));
     for (const x of (a && a.actions) || []) {
       if (!choices.some((c) => c.value === `${x.deviceId}|${x.switchCode}`)) choices.unshift({ value: `${x.deviceId}|${x.switchCode}`, label: `${x.deviceName} (not found)`, name: x.deviceName });
     }

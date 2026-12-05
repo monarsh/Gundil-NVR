@@ -91,6 +91,12 @@ Two programs:
     and stays off (it also cancels a pending switch-off of that device). Outside the hours
     nothing is switched. A rule saved before `actions` existed shows "no device: Edit" and does
     nothing until it is edited.
+  - Tuya names: a device shows `customName` (the name set in the app), else `name`, never the
+    product name. A device with several switches gets each switch's name from
+    `GET /v1.0/devices/{id}/multiple-names` (names set in the app; `identifier` matched to
+    `switch_1` or `1`), else from the product model (`/v1.0/iot-03/devices/{id}/functions`,
+    e.g. "Switch 1"), else the code. Labels: "Lamp", or "Hall switch: Stairs". A rule keeps
+    the label it was saved with until it is edited. Not yet checked with the owner's devices.
   - Settings cards: **Smart devices** (field **Service**; one choice today, Tuya / Smart Life)
     and **Automations**. Admin page **Detections**.
   - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second
