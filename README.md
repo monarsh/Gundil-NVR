@@ -213,7 +213,8 @@ portal.
 ### Enable the NVIDIA GPU
 
 GPU processing is off by default. The server needs an NVIDIA GPU, the NVIDIA
-driver and the NVIDIA Container Toolkit. The GPU image is about 2 GB bigger
+driver and the NVIDIA Container Toolkit. Supported GPUs: Pascal (GeForce GTX
+10xx, Quadro P) and newer; the detector uses CUDA 12. The GPU image is about 2 GB bigger
 and needs more memory to build.
 
 1. **Driver.** On Debian, add `contrib non-free non-free-firmware` to the apt

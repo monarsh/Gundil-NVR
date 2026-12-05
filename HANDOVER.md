@@ -95,6 +95,13 @@ Two programs:
     every 5 s. An episode ends after 60 s without a person; each episode is one detection.
   - GPU set-up steps for the owner (driver, NVIDIA Container Toolkit, `DETECTOR_GPU=1`, Settings):
     README, section Enable the NVIDIA GPU.
+  - GPU image: `onnxruntime-gpu` 1.22.0 + `nvidia-cudnn-cu12` 9.10.2.21 (CUDA 12), for Pascal
+    and newer. The owner's Quadro P620 (Pascal, sm_61) failed with 1.32.0 (CUDA 13:
+    "CUBLAS failure 8: the function requires an architectural feature absent from the
+    device"). ONNX Runtime 1.27+ needs CUDA 13; cuDNN 9.11+ drops Pascal. 1.22.0's CUDA
+    library has kernels for sm_60-sm_90 + PTX (checked in its fatbin); its packages install and
+    `preload_dlls()` loads the CUDA libraries (checked without a GPU). Not yet tested on the
+    owner's GPU.
   - GPU: `DETECTOR_GPU=1` builds the image with `onnxruntime-gpu` and adds
     `docker-compose.gpu.yml` (through `COMPOSE_FILE` in `.env`). The admin then chooses GPU in
     Settings; the portal allows it only when the detector reports a GPU. Without one, the
