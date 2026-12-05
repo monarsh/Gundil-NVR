@@ -1634,16 +1634,17 @@ async function loadRecorderSection() {
   updateBtn.onclick = () => updateAllDialog(recs, () => loadRecorderSection()).catch((e) => toast(e.message, 'err'));
 }
 
-// ---------- Settings → Smart lights (Tuya) ----------
-// The Tuya Cloud project that controls the Smart Life / Tuya lights.
+// ---------- Settings → Smart lights ----------
+// The service that switches the lights. Today: Tuya Cloud (Smart Life / Tuya Smart app).
 const lightsSection = h('section', { class: 'card settings-section' });
 async function loadLightsSection() {
   const sec = lightsSection;
-  sec.replaceChildren(h('h2', {}, 'Smart lights (Tuya)'), h('span', { class: 'muted' }, 'Loading…'));
+  sec.replaceChildren(h('h2', {}, 'Smart lights'), h('span', { class: 'muted' }, 'Loading…'));
   let t;
   try { t = await api('GET', '/api/tuya'); } catch (e) { sec.lastChild.textContent = e.message; return; }
   const msg = h('span', { class: 'muted', role: 'status' });
   const f = {
+    service: h('select', {}, h('option', { value: 'tuya', selected: true }, 'Tuya / Smart Life (Tuya Cloud)')),
     region: h('select', {}, t.regions.map((r) => h('option', { value: r.id, selected: r.id === t.region }, r.label))),
     accessId: h('input', { type: 'text', value: t.accessId, maxLength: 64, autocomplete: 'off', spellcheck: false }),
     accessSecret: h('input', { type: 'password', maxLength: 64, autocomplete: 'new-password', placeholder: t.secretHint ? `saved (ends in ${t.secretHint}); type to replace` : '' }),
@@ -1679,8 +1680,8 @@ async function loadLightsSection() {
       : h('span', { class: 'muted' }, 'No devices in this Tuya project. Link the Smart Life app account to the project (see the README).'));
   }
   sec.replaceChildren(
-    h('h2', {}, 'Smart lights (Tuya)'),
-    h('p', { class: 'muted small' }, 'Lights in the Smart Life or Tuya Smart app, switched through a Tuya Cloud project (iot.tuya.com). Make a Cloud project, link your app account to it, and enter its Access ID and Access Secret here. The secret is never shown again.'),
+    h('h2', {}, 'Smart lights'),
+    h('p', { class: 'muted small' }, 'The lights that the automations switch on and off.'),
     h('form', {
       class: 'settings-form',
       onsubmit: async (e) => {
@@ -1693,6 +1694,8 @@ async function loadLightsSection() {
         } catch (err) { msg.textContent = err.message; }
       },
     },
+    field('Service', f.service),
+    h('small', { class: 'muted' }, 'Tuya / Smart Life: lights in the Smart Life or Tuya Smart app, switched through a Tuya Cloud project (iot.tuya.com). Make a Cloud project, link your app account to it, and enter its Access ID and Access Secret here. The secret is never shown again.'),
     field('Data centre', f.region, 'The data centre of the Cloud project (Overview page of the project).'),
     field('Access ID', f.accessId),
     field('Access Secret', f.accessSecret),
@@ -1729,7 +1732,7 @@ async function loadAutomationSection() {
     let devs;
     try { devs = await api('GET', '/api/tuya/devices'); } catch (e) { return toast(e.message, 'err', 8000); }
     const lights = devs.flatMap((d) => d.switchCodes.map((code) => ({ value: `${d.id}|${code}`, label: d.switchCodes.length > 1 ? `${d.name} (${code})` : d.name, name: d.name })));
-    if (a && !lights.some((l) => l.value === `${a.deviceId}|${a.switchCode}`)) lights.unshift({ value: `${a.deviceId}|${a.switchCode}`, label: `${a.deviceName} (not found in Tuya)`, name: a.deviceName });
+    if (a && !lights.some((l) => l.value === `${a.deviceId}|${a.switchCode}`)) lights.unshift({ value: `${a.deviceId}|${a.switchCode}`, label: `${a.deviceName} (not found)`, name: a.deviceName });
     if (!lights.length) return toast('No lights with an on/off switch in the Tuya project.', 'err');
     const v = a ? { ...a, light: `${a.deviceId}|${a.switchCode}`, minConfidence: Math.round(a.minConfidence * 100) }
       : { name: '', cameraId: cams[0].id, light: lights[0].value, from: '19:00', to: '07:00', offAfterMin: 5, minConfidence: 60, enabled: true };

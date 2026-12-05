@@ -73,6 +73,8 @@ Two programs:
   `recorder/windows/gundil.ico`. The mark is a "G" made from a camera lens, with a red record
   dot. To change it, edit the SVG files, then render the PNG and ICO files again.
 - **Person detection.**
+  - Settings cards: **Smart lights** (field **Service**; one choice today, Tuya / Smart Life)
+    and **Automations**. Admin page **Detections**.
   - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second
     (`DEFAULT_DETECTION` in `server/store.js`). A restored backup without these keys gets the
     defaults.

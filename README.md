@@ -186,7 +186,7 @@ shows each detection with a picture and what the lights did.
 2. **Link the app.** In the project: **Devices → Link App Account → Add App
    Account**, then scan the QR code in the Smart Life or Tuya Smart app (**Me**,
    the scan icon at the top). The app's devices then show in the project.
-3. **Settings → Smart lights (Tuya).** Choose the data centre, enter the
+3. **Settings → Smart lights**, Service **Tuya / Smart Life**. Choose the data centre, enter the
    project's **Access ID** and **Access Secret** (project **Overview**), and
    **Save**. **Test connection**, then **Show lights**: **Test** switches a
    light on for 5 seconds. The app account UID is optional (**Devices → Link
