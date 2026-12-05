@@ -1272,12 +1272,15 @@ function detectorAuth(req) {
 route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
   detectorAuth(req);
   const body = await readJson(req);
+  // Shortened, never refused: a refused report would hide the newest status
+  // (e.g. a long CUDA error message).
+  const clip = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
   detectorStatus = {
     at: Date.now(),
-    device: text(body.device, 'device', { max: 120, required: false }),
+    device: clip(body.device, 120),
     gpuAvailable: body.gpuAvailable === true,
-    gpuName: text(body.gpuName, 'gpuName', { max: 120, required: false }),
-    gpuError: text(body.gpuError, 'gpuError', { max: 300, required: false }),
+    gpuName: clip(body.gpuName, 120),
+    gpuError: clip(body.gpuError, 600),
     cameras: body.cameras && typeof body.cameras === 'object' ? body.cameras : {},
   };
   const cams = new Map();

@@ -87,6 +87,8 @@ Two programs:
   - The detector knows no rules or keys. It polls `POST /api/internal/detector/config` every
     5 s and sends `POST /api/internal/detector/events` (person + JPEG). Both need
     `DETECTOR_TOKEN` and are refused (404) through the reverse proxy (`X-Forwarded-*`).
+    The portal shortens long texts in the detector's report (e.g. a CUDA error) and never
+    refuses the report for them; a refused report hid the GPU error on the owner's server.
   - The detector reads the sub-stream (`c<id>s`) when the camera has one, from MediaMTX RTSP
     (`:8554`, compose network only).
   - A person is reported only when the person box also moves. One event per camera at most
