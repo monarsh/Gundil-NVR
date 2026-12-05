@@ -47,11 +47,22 @@ fi
 # Log lines of the app container since a time (works with either Compose version).
 app_logs_since() { docker logs --since "$1" "$(compose ps -q app)" 2>&1; }
 
-# 1. Configuration (.env). Created once from .env.example, then left alone.
+# 1. Configuration (.env). Created once from .env.example; later deploys only add
+# the settings that are new in .env.example.
 if [ ! -f .env ]; then
   cp .env.example .env
   chmod 600 .env
   echo "Created .env from .env.example."
+fi
+# Settings added to .env.example after .env was made (e.g. DETECTOR_GPU): add
+# them with their comments and default values; existing lines stay as they are.
+MISSING="$(awk -F= 'NR == FNR { if ($0 ~ /^[A-Z_]+=/) have[$1] = 1; next }
+  /^#/ { note = note $0 "\n"; next }
+  /^[A-Z_]+=/ { if (!have[$1]) printf "%s%s\n", note, $0; note = ""; next }
+  { note = "" }' .env .env.example)"
+if [ -n "$MISSING" ]; then
+  printf '\n%s\n' "$MISSING" >> .env
+  echo "Added new settings to .env: $(printf '%s\n' "$MISSING" | grep -E '^[A-Z_]+=' | cut -d= -f1 | tr '\n' ' ')"
 fi
 if [ -n "$PUBLIC_HOST_ARG" ]; then
   set_env PUBLIC_HOST "$PUBLIC_HOST_ARG"

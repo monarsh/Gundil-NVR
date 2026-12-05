@@ -188,6 +188,9 @@ scripts/deploy.sh user@server
 - It stops before the build when the server has less than 1500 MB of memory free (RAM + swap,
   from `/proc/meminfo`). The portal and detector images build at the same time. The detector image needs about 650 MB
   (about 2 GB more with `DETECTOR_GPU=1`).
+- It adds settings that are new in `.env.example` (with their comments and defaults) to an
+  existing `.env`; it never changes existing lines. Example: `DETECTOR_GPU` on servers set up
+  before person detection.
 - It creates `DETECTOR_TOKEN` in `.env` once. With `DETECTOR_GPU=1` it sets `COMPOSE_FILE` to
   add `docker-compose.gpu.yml`, and stops when Docker has no `nvidia` runtime (NVIDIA
   Container Toolkit missing).
