@@ -1,25 +1,38 @@
-# HTTPS for Gundil NVR (docker-compose.https.yml). Caddy gets and renews the
-# certificate by itself (Let's Encrypt or ZeroSSL) for HTTPS_DOMAIN in .env,
-# and sends plain HTTP (port 80) to HTTPS.
-# With an IP address instead of a DNS name, Caddy makes its own certificate:
-# browsers then show a warning once.
-{$HTTPS_DOMAIN} {
+# HTTPS for Gundil NVR (docker-compose.https.yml). Two kinds of address:
+#
+# - HTTPS_DOMAIN (in .env), e.g. cams.example.com: Caddy gets and renews a
+#   Let's Encrypt (or ZeroSSL) certificate by itself.
+# - LOCAL_HOSTS (in .env), e.g. 192.168.1.50: addresses on the local network.
+#   Caddy makes their certificate with its own authority: browsers show a
+#   warning once.
+#
+# Plain HTTP (port 80) goes to HTTPS: on the same address for these names,
+# and to HTTPS_DOMAIN for any other name or IP address.
+# docker-compose.https.yml fills in the empty settings (localhost, 127.0.0.1).
+
+(portal) {
 	# Caddy sets X-Forwarded-For and X-Forwarded-Proto for the portal
 	# (TRUST_PROXY=1 in docker-compose.https.yml).
 	reverse_proxy app:3000
-
-	header {
-		Strict-Transport-Security "max-age=31536000"
-		-Server
-	}
+	header -Server
 	log {
 		output stderr
 		level ERROR
 	}
 }
 
-# Plain HTTP with any other name (the server's IP address, an old name): to
-# the HTTPS address too.
+{$HTTPS_DOMAIN} {
+	import portal
+	# Only here: with HSTS, browsers refuse to pass the warning of Caddy's own
+	# certificate on the local addresses.
+	header Strict-Transport-Security "max-age=31536000"
+}
+
+{$LOCAL_HOSTS} {
+	tls internal
+	import portal
+}
+
 http:// {
-	redir https://{$HTTPS_DOMAIN}{uri} permanent
+	redir https://{$REDIRECT_HOST}{uri} permanent
 }

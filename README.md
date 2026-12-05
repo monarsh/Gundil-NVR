@@ -115,32 +115,50 @@ set `PUBLIC_HOST`, and run `docker compose up -d --build`.
 ### Automatic HTTPS (Caddy)
 
 The portal can run [Caddy](https://caddyserver.com) in Docker in front of
-the dashboard. Caddy gets the certificate from Let's Encrypt by itself, renews
-it, and sends `http://` to `https://`. HTTPS is needed outside a trusted LAN,
-and for two-way audio (browsers give the microphone only to secure pages).
+the dashboard. HTTPS is needed outside a trusted LAN, and for two-way audio
+(browsers give the microphone only to secure pages). Use a web domain, local
+addresses, or both:
+
+| Setting in `.env` | Example | Certificate |
+|---|---|---|
+| `HTTPS_DOMAIN` | `cams.example.com` | Let's Encrypt, made and renewed by Caddy: no browser warning |
+| `LOCAL_HOSTS` (spaces between) | `192.168.1.50 nvr.lan` | Caddy's own: the browser warns once per device; accept it |
+
+**Web domain:**
 
 1. Make a DNS name for the server (an A record), for example
    `cams.example.com`, pointing to the server's public IP address.
 2. Open ports 80 and 443 (TCP; UDP 443 too for HTTP/3) to the server. Stop any
    other web server on these ports (nginx, Apache).
-3. Deploy with the name once; it is kept in `.env` (`HTTPS_DOMAIN`):
+3. Deploy with the name once; it is kept in `.env`:
 
    ```bash
    scripts/deploy.sh user@server --https-domain cams.example.com
    ```
 
-4. Open `https://cams.example.com`.
+   The deploy also fills in `LOCAL_HOSTS` with the server's local network
+   address, so `https://192.168.1.50` keeps working inside the network.
 
-Every plain HTTP address goes to `https://` + `HTTPS_DOMAIN`: the DNS name,
-the server's IP address on port 80, and the dashboard port (3000) when
-`HTTP_BIND=0.0.0.0`.
+**Local network only** (no domain):
 
-The deploy waits for the certificate and tells you when it is valid. If it is
-not, it lists what to check; Caddy keeps trying by itself. The certificates are
-kept in the Docker volume `caddy_data`. With `HTTPS_DOMAIN` set, the portal
-sets `COOKIE_SECURE=1` and `TRUST_PROXY=1` by itself. To turn HTTPS off,
-empty `HTTPS_DOMAIN` in `.env` and deploy again. With an IP address instead of
-a DNS name, Caddy makes its own certificate and browsers show a warning.
+```bash
+scripts/deploy.sh user@server --local-hosts "192.168.1.50"
+```
+
+Then open the addresses the deploy prints, for example
+`https://cams.example.com` and `https://192.168.1.50`.
+
+- Plain HTTP goes to HTTPS: on the same address for `HTTPS_DOMAIN` and
+  `LOCAL_HOSTS`; any other name or IP address goes to `HTTPS_DOMAIN`. Pages on
+  the dashboard port (3000, with `HTTP_BIND=0.0.0.0`) go to `HTTPS_DOMAIN` too.
+- The deploy adds both settings to `PUBLIC_HOST`, so video plays on every
+  address.
+- The deploy waits for the domain's certificate. If there is none, it lists
+  what to check; Caddy keeps trying by itself. Certificates are kept in the
+  Docker volume `caddy_data`.
+- The portal sets `COOKIE_SECURE=1` and `TRUST_PROXY=1` by itself with Caddy.
+- To turn HTTPS off, empty `HTTPS_DOMAIN` and `LOCAL_HOSTS` in `.env` and
+  deploy again.
 
 ### Reset the portal
 
@@ -410,7 +428,7 @@ browser and network.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PUBLIC_HOST` | (asked by the deploy) | Docker only: the IP or DNS name browsers use to reach the server (WebRTC) |
+| `PUBLIC_HOST` | (asked by the deploy) | Docker only: the IP addresses or DNS names browsers use to reach the server, separated by commas (WebRTC); the deploy adds `HTTPS_DOMAIN` and `LOCAL_HOSTS` |
 | `HTTP_BIND` | `127.0.0.1` | Docker only: address the dashboard port is published on |
 | `HTTP_PORT` | `3000` | Docker only: published dashboard port |
 | `PORT` | `3000` | Dashboard port inside the container / without Docker |
@@ -418,10 +436,11 @@ browser and network.
 | `ADMIN_USER`, `ADMIN_PASSWORD` | `admin`, random | First-run admin account |
 | `MTX_API` | `http://127.0.0.1:9997` | MediaMTX control API |
 | `MTX_WHEP` | `http://127.0.0.1:8889` | MediaMTX WebRTC signalling |
-| `HTTPS_DOMAIN` | (empty) | Docker only: the DNS name for automatic HTTPS with Caddy; empty = no Caddy |
+| `HTTPS_DOMAIN` | (empty) | Docker only: the DNS name for automatic HTTPS with Caddy (Let's Encrypt) |
+| `LOCAL_HOSTS` | (empty) | Docker only: local network addresses for HTTPS with Caddy's own certificate, separated by spaces; filled in by the deploy when `HTTPS_DOMAIN` is set. Both empty = no Caddy |
 | `COOKIE_SECURE` | `0` | Set `1` behind your own HTTPS proxy (Caddy sets it) |
 | `TRUST_PROXY` | `0` | Set `1` behind your own reverse proxy (uses `X-Forwarded-For`; Caddy sets it) |
-| `COMPOSE_FILE` | `docker-compose.yml` | Docker only: set by `remote-deploy.sh` (adds `docker-compose.gpu.yml` for `DETECTOR_GPU=1`, `docker-compose.https.yml` for `HTTPS_DOMAIN`) |
+| `COMPOSE_FILE` | `docker-compose.yml` | Docker only: set by `remote-deploy.sh` (adds `docker-compose.gpu.yml` for `DETECTOR_GPU=1`, `docker-compose.https.yml` for `HTTPS_DOMAIN` or `LOCAL_HOSTS`) |
 | `COMPOSE_PROJECT_NAME` | `gundil-nvr` | Docker only: names of the containers and the data volume |
 | `TZ` | `UTC` | Time zone of the automation hours |
 | `DETECTOR_TOKEN` | made by `remote-deploy.sh` | Shared secret between the portal and the detector container |
@@ -431,6 +450,7 @@ browser and network.
 ## Security notes
 
 - Serve the dashboard over HTTPS outside a trusted LAN: set `HTTPS_DOMAIN`
+  and/or `LOCAL_HOSTS`
   (see [Automatic HTTPS (Caddy)](#automatic-https-caddy)). With your own
   reverse proxy instead, pass `Host`, `X-Forwarded-For` and
   `X-Forwarded-Proto` to `127.0.0.1:3000`, and set `COOKIE_SECURE=1` and

@@ -156,20 +156,34 @@ Two programs:
 - **Automatic HTTPS (Caddy)**: `Caddyfile` + `docker-compose.https.yml` (image
   `caddy:2.11.9-alpine`, ports 80, 443 TCP and 443 UDP, volumes `caddy_data` and
   `caddy_config`).
-  - On when `.env` has `HTTPS_DOMAIN` (`--https-domain` of `deploy.sh` sets it).
+  - On when `.env` has `HTTPS_DOMAIN` (`--https-domain`) or `LOCAL_HOSTS` (`--local-hosts`,
+    spaces between; Caddy needs "a b", it refuses "a,b"). Domain: Let's Encrypt. Local
+    hosts: `tls internal` (Caddy's own CA; the browser warns once). With a domain and no
+    `LOCAL_HOSTS`, the deploy fills in the private IPv4 of the default-route interface
+    (`ip -4 route get 1.1.1.1`; not Docker's bridge or a VPN). The deploy adds both to
+    `PUBLIC_HOST` (comma list, MediaMTX `webrtcAdditionalHosts`) so video plays on every
+    address.
+  - Caddy needs a value for every site address and does not apply `{$VAR:default}` to an empty
+    variable: `docker-compose.https.yml` gives the defaults (`localhost`, `127.0.0.1`) and
+    `REDIRECT_HOST` (`HTTPS_DOMAIN`, else `{host}`).
+  - HSTS only on the domain: with HSTS, browsers refuse to pass the warning of the local
+    certificate.
     `remote-deploy.sh` builds `COMPOSE_FILE` from `DETECTOR_GPU` and `HTTPS_DOMAIN`, stops when
     another program listens on port 80 or 443, and after the start waits up to 90 s for a
     valid certificate (`curl --resolve` to 127.0.0.1); without one it warns and lists the DNS
     and port checks.
-  - HTTP to HTTPS: Caddy redirects the domain (its automatic redirect, 308) and any other
-    name or IP on port 80 (`http://` catch-all, 301 to `https://HTTPS_DOMAIN`). The app gets
+  - HTTP to HTTPS: Caddy redirects the domain and each local host to itself (its automatic
+    redirect, 308), and any other name or IP on port 80 (`http://` catch-all, 301 to
+    `https://REDIRECT_HOST`). The app gets
     `HTTPS_DOMAIN` too and redirects page requests (not `/api/`) that did not come through
     Caddy as HTTPS (`X-Forwarded-Proto`), e.g. port 3000 with `HTTP_BIND=0.0.0.0`. `/api/`
     stays on plain HTTP for the detector and the deploy check.
   - The override sets `COOKIE_SECURE=1` and `TRUST_PROXY=1` for the app. Caddy sets
     `X-Forwarded-For`/`-Proto`, so the internal detector routes stay refused (404) through it.
   - Checked in the cloud: `caddy validate`; Caddy (host network, `HTTPS_DOMAIN=localhost`,
-    its own CA) in front of the portal: 308 to HTTPS, HSTS, `Secure` cookie, internal route 404.
+    its own CA) in front of the portal: 308 to HTTPS, HSTS, `Secure` cookie, internal route 404;
+    with `LOCAL_HOSTS` (an IP and a name): HTTPS on each, HTTP to the same address, other names
+    to the domain. The deploy's address logic was run on sample `.env` files.
     The full compose build was not run (Docker Hub rate limit); not yet run on the owner's
     server.
 - **Two-way audio (Tapo)** (`server/tapo-talk.js`, a Node port of Intercom `tapo_client.dart`,

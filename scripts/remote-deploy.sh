@@ -4,6 +4,7 @@
 # hand on the server, from the Gundil-NVR folder:
 #
 #   scripts/remote-deploy.sh [--public-host cams.example.com] [--https-domain cams.example.com]
+#                            [--local-hosts "192.168.1.50 nvr.lan"]
 #
 # Keeps .env and the data volume (users, sites, cameras, recorders, activity
 # log); builds and restarts the containers.
@@ -13,10 +14,12 @@ cd "$(dirname "$0")/.."
 
 PUBLIC_HOST_ARG=""
 HTTPS_ARG=""
+LOCAL_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --public-host) PUBLIC_HOST_ARG="${2:-}"; shift ;;
     --https-domain) HTTPS_ARG="${2:-}"; shift ;;
+    --local-hosts) LOCAL_ARG="${2:-}"; shift ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
@@ -94,20 +97,46 @@ if [ "$(env_value DETECTOR_GPU)" = 1 ]; then
   FILES="$FILES:docker-compose.gpu.yml"
   echo "Person detector: built for NVIDIA GPUs (choose GPU in Settings to use it)."
 fi
-# Automatic HTTPS (Caddy) for HTTPS_DOMAIN.
+# Automatic HTTPS (Caddy): HTTPS_DOMAIN (Let's Encrypt) and/or LOCAL_HOSTS
+# (local network addresses, Caddy's own certificate).
 [ -z "$HTTPS_ARG" ] || set_env HTTPS_DOMAIN "$HTTPS_ARG"
+[ -z "$LOCAL_ARG" ] || set_env LOCAL_HOSTS "$(printf '%s' "$LOCAL_ARG" | tr ',' ' ' | xargs)"
 HTTPS_DOMAIN="$(env_value HTTPS_DOMAIN)"
+NAME_RE='^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$'
 if [ -n "$HTTPS_DOMAIN" ]; then
-  printf '%s' "$HTTPS_DOMAIN" | grep -qE '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' \
+  printf '%s' "$HTTPS_DOMAIN" | grep -qE "$NAME_RE" \
     || die "HTTPS_DOMAIN must be a DNS name such as cams.example.com (no https://, no port)."
+  # The local network keeps working: the server's private IPv4 address on its
+  # main interface (the one of the default route; not Docker's or a VPN's).
+  if [ -z "$(env_value LOCAL_HOSTS)" ]; then
+    LAN="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | grep -E '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' || true)"
+    if [ -n "$LAN" ]; then
+      set_env LOCAL_HOSTS "$LAN"
+      echo "LOCAL_HOSTS=$LAN (this server's local network address; edit .env to change)."
+    fi
+  fi
+fi
+LOCAL_HOSTS="$(env_value LOCAL_HOSTS)"
+for h in $LOCAL_HOSTS; do
+  printf '%s' "$h" | grep -qE "$NAME_RE" || die "LOCAL_HOSTS: '$h' is not an IP address or a host name (separate them with spaces)."
+  [ "$h" != "$HTTPS_DOMAIN" ] || die "LOCAL_HOSTS must not repeat HTTPS_DOMAIN ($h)."
+done
+if [ -n "$HTTPS_DOMAIN$LOCAL_HOSTS" ]; then
   # Caddy needs ports 80 and 443 of this server. Another web server (nginx,
   # Apache) on them stops it.
   if [ -z "$(COMPOSE_FILE="$FILES:docker-compose.https.yml" compose ps -q caddy 2>/dev/null)" ] && command -v ss >/dev/null 2>&1; then
     BUSY="$(ss -Hltn 2>/dev/null | awk '{print $4}' | grep -E '[:.](80|443)$' || true)"
-    [ -z "$BUSY" ] || die "Port 80 or 443 is used by another program on this server ($(printf '%s' "$BUSY" | tr '\n' ' ')). Stop it (for example: sudo systemctl disable --now nginx), or leave HTTPS_DOMAIN empty in .env."
+    [ -z "$BUSY" ] || die "Port 80 or 443 is used by another program on this server ($(printf '%s' "$BUSY" | tr '\n' ' ')). Stop it (for example: sudo systemctl disable --now nginx), or leave HTTPS_DOMAIN and LOCAL_HOSTS empty in .env."
   fi
   FILES="$FILES:docker-compose.https.yml"
-  echo "HTTPS: Caddy for https://$HTTPS_DOMAIN (the certificate is made automatically)."
+  # Video (WebRTC) must be offered on every address browsers use.
+  PH="$(env_value PUBLIC_HOST)"
+  for h in $HTTPS_DOMAIN $LOCAL_HOSTS; do
+    case ",$PH," in *",$h,"*) ;; *) PH="${PH:+$PH,}$h" ;; esac
+  done
+  [ "$PH" = "$(env_value PUBLIC_HOST)" ] || { set_env PUBLIC_HOST "$PH"; echo "PUBLIC_HOST=$PH (added the HTTPS addresses for video)."; }
+  [ -z "$HTTPS_DOMAIN" ] || echo "HTTPS: https://$HTTPS_DOMAIN (Let's Encrypt certificate, made automatically)."
+  for h in $LOCAL_HOSTS; do echo "HTTPS: https://$h (local network; Caddy's own certificate, browsers warn once)."; done
 fi
 [ "$(env_value COMPOSE_FILE)" = "$FILES" ] || set_env COMPOSE_FILE "$FILES"
 export COMPOSE_FILE="$FILES"
@@ -135,7 +164,7 @@ if [ -n "$MEM_MB" ] && [ "$MEM_MB" -lt 1500 ]; then
   die "WARNING: only ${MEM_MB} MB of memory free on the server (RAM + swap); the build needs about 1500 MB. Add RAM (or swap) and deploy again. Nothing was built; the running containers are not changed."
 fi
 compose pull --quiet mediamtx
-[ -z "$HTTPS_DOMAIN" ] || compose pull --quiet caddy
+[ -z "$HTTPS_DOMAIN$LOCAL_HOSTS" ] || compose pull --quiet caddy
 compose up -d --build --remove-orphans
 docker image prune -f >/dev/null 2>&1 || true
 
@@ -150,8 +179,8 @@ done
 [ "${code:-}" = 401 ] || [ "${code:-}" = 200 ] || die "The dashboard did not start. Check the log: docker logs $(compose ps -q app)"
 
 # 3b. HTTPS: Caddy gets the certificate at the first start (a few seconds).
-HTTPS_OK=""
 if [ -n "$HTTPS_DOMAIN" ]; then
+  HTTPS_OK=""
   echo -n "Waiting for https://$HTTPS_DOMAIN "
   for _ in $(seq 1 45); do
     code="$(curl -s -o /dev/null -w '%{http_code}' --resolve "$HTTPS_DOMAIN:443:127.0.0.1" "https://$HTTPS_DOMAIN/api/status" || true)"
@@ -166,6 +195,18 @@ if [ -n "$HTTPS_DOMAIN" ]; then
     echo "  Caddy retries by itself. Its log: docker logs $(compose ps -q caddy)"
   fi
 fi
+for h in $LOCAL_HOSTS; do
+  # Caddy's own certificate: not checked here (-k), only that it answers.
+  code=""
+  for _ in $(seq 1 15); do
+    # A name: reach it on this server. An IP address is this server's own.
+    case "$h" in *[!0-9.]*) R=(--resolve "$h:443:127.0.0.1") ;; *) R=() ;; esac
+    code="$(curl -sk -o /dev/null -w '%{http_code}' "${R[@]}" "https://$h/api/status" 2>/dev/null || true)"
+    { [ "$code" = 401 ] || [ "$code" = 200 ]; } && break
+    sleep 2
+  done
+  if [ "$code" = 401 ] || [ "$code" = 200 ]; then echo "https://$h is up."; else echo "WARNING: https://$h does not answer yet. Caddy's log: docker logs $(compose ps -q caddy)"; fi
+done
 
 # 4. The first admin account, while its first password is not changed yet.
 # The portal keeps it in /data/initial-admin-password until then (also when the
@@ -194,17 +235,18 @@ elif [ "$(compose exec -T app node -e "const d=require('/data/db.json');process.
   echo "  If you do not know it, run scripts/reset-portal.sh from your computer: it prints a new one."
 fi
 
-if [ -n "$HTTPS_DOMAIN" ]; then
-cat <<EOF
-
-Done. Open https://$HTTPS_DOMAIN
-Keep ports 80, 443 (TCP, and UDP for HTTP/3) and 8189 (UDP and TCP) open in the firewall.
-EOF
+if [ -n "$HTTPS_DOMAIN$LOCAL_HOSTS" ]; then
+  echo
+  echo "Done. Open:"
+  [ -z "$HTTPS_DOMAIN" ] || echo "  https://$HTTPS_DOMAIN"
+  for h in $LOCAL_HOSTS; do echo "  https://$h   (local network: accept the browser's warning once)"; done
+  echo "Keep ports 80, 443 (TCP, and UDP for HTTP/3) and 8189 (UDP and TCP) open in the firewall."
 else
 cat <<EOF
 
 Done. The dashboard listens on 127.0.0.1:$PORT (HTTP_BIND in .env changes that).
-For automatic HTTPS, set HTTPS_DOMAIN in .env (or pass --https-domain) and run this
-deploy again. Keep ports 80, 443 and 8189 (UDP and TCP) open in the firewall.
+For automatic HTTPS, set HTTPS_DOMAIN and/or LOCAL_HOSTS in .env (or pass
+--https-domain / --local-hosts) and run this deploy again. Keep ports 80, 443 and
+8189 (UDP and TCP) open in the firewall.
 EOF
 fi
