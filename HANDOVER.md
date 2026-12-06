@@ -194,6 +194,30 @@ errors (warnings for the trust code are known).
   - Sound already plays through WebRTC when the camera sends G.711 or Opus (Tapo: G.711).
   - Tested with a fake Tapo-like camera (`server/tests/onvif.test.js`), not yet with the
     owner's Tapo.
+- **Automatic portal updates (2026-12-06)**: `scripts/self-update.sh` on the server, hourly
+  from cron (line tagged `# gundil-nvr-self-update`, minute from a checksum of the folder).
+  Owner's choices: releases are tags `portal-v<version>` (version = `package.json`, now 1.1.0);
+  install at once; read-only GitHub deploy key; recorders update automatically after.
+  - `.env`: `UPDATE_REPO` (SSH URL; `scripts/deploy.sh` passes `--update-repo` from the local
+    git remote; `off` = no updates), `UPDATE_KEY` (default `~/.ssh/gundil-nvr-update`, made by
+    `remote-deploy.sh` step 3c, which prints the .pub to add in GitHub → Deploy keys when
+    `git ls-remote` fails). Needs git, cron and ssh-keygen on the server (warnings only).
+  - The script runs from a copy (`.update/self-update-run.sh`; it replaces itself), `flock`
+    on `.update/lock`, `git ls-remote` for the newest tag (`sort -V`), fetch `--depth 1` into
+    `.update/repo.git`, `git archive` to `.update/new`, checks package.json version, saves the
+    current files to `.update/previous.tar.gz` (not .env, data, backups, .update), copies the
+    release over the folder and runs `remote-deploy.sh` (log `.update/deploy.log`). On failure:
+    restores the tarball, deploys again (`rollback.log`), writes `.update/failed-version` (that
+    version is not tried again; a newer one is). Files deleted in a release stay (as with
+    `deploy.sh`). Data volume: no migration; a rollback keeps data written by the new version.
+  - `.update/status.json` {state ok|available|updating|failed|error|off, message, current,
+    latest, checkedAt}; mounted read-only into the app at `/update` (`docker-compose.yml`);
+    `GET /api/portal-update` (admin) → Settings card "Portal updates".
+  - Release: `.github/workflows/portal-release.yml` (workflow_dispatch, self-hosted runner)
+    makes tag + release `portal-v<package.json version>`, refuses an existing one. Raise the
+    version in `package.json` first. The cloud session starts it through the API.
+  - Tests: `server/tests/self-update.test.js` (local bare repo in place of GitHub: install,
+    `--check`, rollback, no retry of a failed version, off).
 - **Automatic recorder updates**: `server/recorder-autoupdate.js`, started in `index.js`
   (`recorderUpdates`). Every 10 min (first 1 min after start), one recorder at a time: GET
   `/api/info`; another build → `recorders.pushUpdate` (as the Update button). Waits 1 h after

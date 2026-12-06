@@ -579,6 +579,17 @@ route('GET', '/api/https/local-ca.crt', 'public', async (req, res) => {
   res.end(ca.pem);
 });
 
+// ---------- portal version and automatic updates ----------
+// scripts/self-update.sh (on the server, hourly) writes .update/status.json,
+// mounted read-only at /update.
+const PORTAL_VERSION = require('../package.json').version;
+const UPDATE_STATUS = process.env.UPDATE_STATUS || '/update/status.json';
+route('GET', '/api/portal-update', 'admin', async (req, res) => {
+  let st = null;
+  try { st = JSON.parse(fs.readFileSync(UPDATE_STATUS, 'utf8')); } catch { /* not set up */ }
+  send(res, 200, { version: PORTAL_VERSION, status: st });
+});
+
 // ---------- Android app ----------
 // Its version, for the app's self update. android/build.sh writes the file
 // next to the APK (public/download/).

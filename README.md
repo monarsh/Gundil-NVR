@@ -246,6 +246,27 @@ the keystore and its password outside git. Android installs an update only
 when it has the same signature. Raise `versionCode` in `android/app/build.gradle`
 for each new APK.
 
+### Automatic updates
+
+The server installs new portal releases by itself, and the portal then
+updates the recorders.
+
+- A release is a git tag `portal-v<version>`, with the same version in
+  `package.json`. Make one in GitHub: **Actions → Portal release → Run
+  workflow** (after raising `version` in `package.json` on `main`).
+- Every hour, `scripts/self-update.sh` on the server looks for a newer
+  release. It saves the current files, installs the release, and deploys it.
+  If the dashboard does not start, it puts the old version back and does not
+  try that version again.
+- Set up once: `scripts/deploy.sh` makes a read-only SSH key on the server
+  and prints it. Add it in GitHub: repository → **Settings → Deploy keys →
+  Add deploy key**, with **Allow write access** off. The deploy also adds the
+  hourly cron line (it needs `cron`: `sudo apt install cron`).
+- **Settings → Portal updates** shows the version and the last check. The
+  log is `.update/update.log` in the server's Gundil-NVR folder.
+- `.env` and the data volume stay as they are. Turn updates off with
+  `UPDATE_REPO=off` in `.env`.
+
 ### Reset the portal
 
 From your computer, like a deployment:
@@ -524,6 +545,8 @@ browser and network.
 | `MTX_WHEP` | `http://127.0.0.1:8889` | MediaMTX WebRTC signalling |
 | `HTTPS_DOMAIN` | (empty) | Docker only: the DNS name for automatic HTTPS with Caddy (Let's Encrypt) |
 | `LOCAL_HOSTS` | (empty) | Docker only: local network addresses for HTTPS with Caddy's own certificate, separated by spaces; filled in by the deploy when `HTTPS_DOMAIN` is set. Both empty = no Caddy |
+| `UPDATE_REPO` | (from your git remote) | Docker only: the GitHub repository (SSH form) the server takes `portal-v*` releases from, every hour. `off` turns automatic updates off |
+| `UPDATE_KEY` | `~/.ssh/gundil-nvr-update` | The read-only deploy key for `UPDATE_REPO` (made by the deploy) |
 | `COOKIE_SECURE` | `0` | Set `1` behind your own HTTPS proxy (Caddy sets it) |
 | `TRUST_PROXY` | `0` | Set `1` behind your own reverse proxy (uses `X-Forwarded-For`; Caddy sets it) |
 | `COMPOSE_FILE` | `docker-compose.yml` | Docker only: set by `remote-deploy.sh` (adds `docker-compose.gpu.yml` for `DETECTOR_GPU=1`, `docker-compose.https.yml` for `HTTPS_DOMAIN` or `LOCAL_HOSTS`) |

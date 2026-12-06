@@ -28,6 +28,7 @@ services:
       DETECTOR_TOKEN: "${DETECTOR_TOKEN:-}"
     volumes:
       - data:/data
+      - ./.update:/update:ro   # automatic update status (scripts/self-update.sh)
     ports:
       - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-3000}:3000"   # localhost only: put nginx/HTTPS in front
 

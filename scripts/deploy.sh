@@ -46,6 +46,19 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 command -v ssh >/dev/null 2>&1 || die "ssh is not installed on this computer"
 case "$DIR" in *"'"*) die "--dir cannot contain a quote" ;; esac
 
+# Automatic updates read releases from this repository's GitHub remote (SSH
+# form, for the server's read-only deploy key). The server keeps it in .env.
+if [ -d .git ] && command -v git >/dev/null 2>&1; then
+  ORIGIN="$(git remote get-url origin 2>/dev/null || true)"
+  case "$ORIGIN" in
+    https://github.com/*) ORIGIN="git@github.com:${ORIGIN#https://github.com/}" ;;
+    *@github.com:*) ;;
+    *) ORIGIN="" ;;
+  esac
+  case "$ORIGIN" in *.git|"") ;; *) ORIGIN="$ORIGIN.git" ;; esac
+  [ -z "$ORIGIN" ] || REMOTE_ARGS+=(--update-repo "$ORIGIN")
+fi
+
 # What is being deployed (a warning only: uncommitted changes are deployed as they are).
 if [ -d .git ] && command -v git >/dev/null 2>&1; then
   echo "Deploying $(git log -1 --format='%h %s' 2>/dev/null || echo 'local files')"
@@ -61,7 +74,7 @@ echo "Copying files to $TARGET:$DIR ..."
 # COPYFILE_DISABLE: no macOS ._ resource files in the archive.
 COPYFILE_DISABLE=1 tar czf - \
   --exclude=./.git --exclude=./.env --exclude=./data --exclude=./backups \
-  --exclude='./portal-backup-*' --exclude=./recorder-dist --exclude=node_modules --exclude=__pycache__ \
+  --exclude='./portal-backup-*' --exclude=./recorder-dist --exclude=./.update --exclude=node_modules --exclude=__pycache__ \
   . | ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p '$DIR' && tar xzf - -C '$DIR'" \
   || die "copying to the server failed"
 

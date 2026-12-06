@@ -1672,6 +1672,7 @@ async function settingsView(main) {
     h('small', { class: 'muted' }, 'When this portal has a newer recorder program, it installs it on each recorder by itself (checked every 10 minutes). A recorder goes back to its old version if the new one fails.'),
     h('div', { class: 'form-actions' }, msg, h('button', { class: 'btn primary', type: 'submit' }, 'Save settings'))),
     brandingSection(),
+    portalUpdateSection(),
     localHttpsSection(),
     devicesSection,
     automationSection,
@@ -1697,6 +1698,27 @@ function localHttpsSection() {
       h('p', { class: 'muted small' }, 'SHA-256 fingerprint: ', h('code', {}, info.fingerprint), `. Valid until ${new Date(info.validTo).toLocaleDateString()}.`),
       caSteps());
   }).catch(() => {});
+  return sec;
+}
+
+// ---------- Settings → Portal updates ----------
+// The server installs new releases by itself (scripts/self-update.sh, hourly).
+function portalUpdateSection() {
+  const sec = h('section', { class: 'card settings-section' }, h('h2', {}, 'Portal updates'));
+  api('GET', '/api/portal-update').then((u) => {
+    const s = u.status;
+    const chip = !s ? null
+      : s.state === 'ok' ? h('span', { class: 'chip ok' }, 'up to date')
+        : s.state === 'available' ? h('span', { class: 'chip warn' }, `version ${s.latest} available`)
+          : s.state === 'updating' ? h('span', { class: 'chip warn' }, 'updating')
+            : s.state === 'off' ? h('span', { class: 'chip' }, 'off')
+              : h('span', { class: 'chip err' }, s.state);
+    sec.append(
+      h('p', {}, `Version ${u.version} `, chip),
+      s ? h('p', { class: 'muted small' }, s.message, ` Last check: ${new Date(s.checkedAt).toLocaleString()}.`)
+        : h('p', { class: 'muted small' }, 'Automatic updates are not set up on this server yet. Deploy once with scripts/deploy.sh; it sets them up.'),
+      h('p', { class: 'muted small' }, 'The server looks for a new release every hour and installs it by itself. If the new version does not start, it goes back to this one. Recorders then take the new recorder program (Update recorders automatically).'));
+  }).catch((e) => sec.append(h('p', { class: 'muted small' }, e.message)));
   return sec;
 }
 

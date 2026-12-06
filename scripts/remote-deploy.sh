@@ -5,6 +5,7 @@
 #
 #   scripts/remote-deploy.sh [--public-host cams.example.com] [--https-domain cams.example.com]
 #                            [--local-hosts "192.168.1.50 nvr.lan"]
+#                            [--update-repo git@github.com:owner/repo.git]
 #
 # Keeps .env and the data volume (users, sites, cameras, recorders, activity
 # log); builds and restarts the containers.
@@ -15,11 +16,13 @@ cd "$(dirname "$0")/.."
 PUBLIC_HOST_ARG=""
 HTTPS_ARG=""
 LOCAL_ARG=""
+UPDATE_REPO_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --public-host) PUBLIC_HOST_ARG="${2:-}"; shift ;;
     --https-domain) HTTPS_ARG="${2:-}"; shift ;;
     --local-hosts) LOCAL_ARG="${2:-}"; shift ;;
+    --update-repo) UPDATE_REPO_ARG="${2:-}"; shift ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
@@ -87,6 +90,15 @@ if [ -z "$(env_value DETECTOR_TOKEN)" ]; then
   set_env DETECTOR_TOKEN "$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)"
   echo "Created DETECTOR_TOKEN in .env."
 fi
+# Self update: the folder the portal shows the update status from (mounted
+# read-only into the app). Made here, so it belongs to this user, not root.
+mkdir -p .update
+# Where releases come from (portal-v* tags). Set once from the deploying
+# computer's git remote; UPDATE_REPO=off in .env turns updates off.
+if [ -n "$UPDATE_REPO_ARG" ] && [ -z "$(env_value UPDATE_REPO)" ]; then
+  set_env UPDATE_REPO "$UPDATE_REPO_ARG"
+fi
+
 # Compose files (COMPOSE_FILE in .env): docker-compose.yml, plus the GPU and
 # HTTPS files when they are turned on.
 FILES="docker-compose.yml"
@@ -218,6 +230,41 @@ for h in $LOCAL_HOSTS; do
   done
   if [ "$code" = 401 ] || [ "$code" = 200 ]; then echo "https://$h is up."; else echo "WARNING: https://$h does not answer yet. Caddy's log: docker logs $(compose ps -q caddy)"; fi
 done
+
+# 3c. Automatic portal updates (scripts/self-update.sh, every hour from cron).
+UPDATE_REPO="$(env_value UPDATE_REPO)"
+if [ -n "$UPDATE_REPO" ] && [ "$UPDATE_REPO" != off ] && ! command -v git >/dev/null 2>&1; then
+  echo "WARNING: automatic updates need git on this server: sudo apt install git, then deploy again."
+elif [ -n "$UPDATE_REPO" ] && [ "$UPDATE_REPO" != off ]; then
+  KEY="$(env_value UPDATE_KEY)"; KEY="${KEY:-$HOME/.ssh/gundil-nvr-update}"
+  if [ ! -f "$KEY" ]; then
+    mkdir -p "$(dirname "$KEY")" && chmod 700 "$(dirname "$KEY")" || true
+    ssh-keygen -q -t ed25519 -N "" -C "gundil-nvr-update@$(hostname)" -f "$KEY" </dev/null \
+      || echo "WARNING: could not make the update key $KEY (is ssh-keygen installed? sudo apt install openssh-client)."
+  fi
+  if command -v crontab >/dev/null 2>&1; then
+    MIN=$(( $(printf '%s' "$PWD" | cksum | cut -d' ' -f1) % 60 ))
+    LINE="$MIN * * * * cd '$PWD' && bash scripts/self-update.sh >> .update/update.log 2>&1 # gundil-nvr-self-update"
+    { crontab -l 2>/dev/null | grep -v 'gundil-nvr-self-update' || true; echo "$LINE"; } | crontab -
+    echo "Automatic updates: every hour at minute $MIN (releases portal-v* from $UPDATE_REPO)."
+  else
+    echo "WARNING: automatic updates need cron: sudo apt install cron, then deploy again."
+  fi
+  if GIT_SSH_COMMAND="ssh -i '$KEY' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20" \
+       timeout 60 git ls-remote --tags --refs "$UPDATE_REPO" 'portal-v*' >/dev/null 2>&1; then
+    echo "Automatic updates: the deploy key can read the releases."
+    bash scripts/self-update.sh --check >> .update/update.log 2>&1 || true
+  else
+    echo
+    echo "  Automatic updates need read access to the GitHub repository. Once, in GitHub:"
+    echo "  repository → Settings → Deploy keys → Add deploy key; title: $(hostname);"
+    echo "  leave \"Allow write access\" off; paste this key:"
+    echo
+    sed 's/^/    /' "$KEY.pub" 2>/dev/null || echo "    (no key: $KEY.pub is missing)"
+    echo
+    echo "  The server then finds new releases by itself within an hour."
+  fi
+fi
 
 # 4. The first admin account, while its first password is not changed yet.
 # The portal keeps it in /data/initial-admin-password until then (also when the
