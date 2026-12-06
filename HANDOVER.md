@@ -43,12 +43,40 @@ Two programs:
    - Person detection: the `detector` container (`detector/`, Python 3.12, ONNX Runtime,
      YOLOX-Nano) watches cameras and reports people to the portal. The portal switches Tuya
      devices (lights, plugs, fans and other appliances). Off by default.
+   - Android app (`android/`): the portal in a WebView, with the portal's own certificate,
+     fingerprint sign-in on an IP address and the microphone. See "Android app: the main
+     files".
 2. **Gundil Recorder** (`recorder/`)
    - Python 3, standard library only, version 1.0.0 in `recorder/sprec/__init__.py`.
    - It runs at each site, records cameras to 5-minute MP4 files with ffmpeg (no
      re-encoding), and serves them to the portal.
    - It runs on Linux (systemd), OpenWrt (procd + LuCI pages) and Windows (a WinSW service,
      NSIS setup).
+
+## Android app: the main files
+
+`android/` (Gradle, AGP 8.7.3, Java 17, no libraries, minSdk 30, targetSdk 35, package
+`com.gundil.nvr`). Build: `android/build.sh` (see README); `./gradlew lintRelease` has no
+errors (warnings for the trust code are known).
+- `MainActivity.java`: address screen (saved in SharedPreferences `gundil`/`server`), WebView
+  (same origin only; other links open in the browser), microphone (`onPermissionRequest` →
+  `RECORD_AUDIO`), full screen (`onShowCustomView`), back button, error screen with "Try
+  again" and "Change portal address". User agent ends with `GundilNVR-Android/<version>`.
+  JS bridge `window.GundilApp`: `version()`, `changeServer()`, `passkey(kind, json, id)` →
+  `window.__gundilAppDone(id, error, result)`.
+- `Trust.java`: when the system does not trust the portal, it downloads
+  `/api/https/local-ca.crt` once, shows its SHA-256 fingerprint, and saves it per origin after
+  "Trust". `onReceivedSslError` proceeds only when a new connection that trusts only that root
+  gets the same leaf certificate. Caddy's local leaf certificates last 12 hours: never pin
+  the leaf.
+- `Passkeys.java` + `WebAuthnFormat.java`: a Keystore P-256 key per account (alias
+  `pk-<id>`, needs BIOMETRIC_STRONG or the screen lock for each signature), answers in the
+  WebAuthn format with `fmt: none` and counter 0. The portal checks them with
+  `server/webauthn.js`, so the server accepts IP addresses as rpId (browsers never send
+  them). `server/tests/android-format.test.js` compiles `WebAuthnFormat.java` with
+  `android/test/FormatCheck.java` and checks the answers (skipped without javac).
+- Page side (`public/app.js`): `inApp()`, `appPasskey()`; the sign-in page shows "Change
+  portal address" in the app and "Get the Android app" in Chrome on Android.
 
 ## Portal: the main files
 
@@ -159,8 +187,8 @@ Two programs:
   discoverable keys (sign-in without a username).
   - Stored in `user.passkeys[]`: `{id, name, rpId, publicKey (SPKI base64), alg, counter,
     created, lastUsed}`. The `rpId` is the request's host name; `origin` is
-    `https://<Host>` (via `X-Forwarded-Proto` with `TRUST_PROXY`). IP addresses are refused
-    (browsers refuse them too); http only on `localhost`.
+    `https://<Host>` (via `X-Forwarded-Proto` with `TRUST_PROXY`). IP addresses are allowed
+    (browsers refuse them; the Android app uses them); http only on `localhost`.
   - Routes: `GET/POST /api/passkeys`, `POST /api/passkeys/options`, `DELETE
     /api/passkeys/:id` (own), `DELETE /api/users/:id/passkeys` (admin, lost phone),
     `POST /api/login/passkey/options` and `/api/login/passkey` (public, same failure throttle
@@ -397,8 +425,15 @@ switch works (light, plug, fan, ...).
 - Not tested: a real Tuya account and device, a real camera, an NVIDIA GPU. The owner sets up
   the Tuya project (README, section Person detection and smart devices).
 
-**Fingerprint sign-in (2026-12-06):** done; needs a name, not `192.168.70.2`. The owner adds
-`nvr.lan` (router DNS, `--local-hosts "192.168.70.2 nvr.lan"`) and installs the local CA.
+**Fingerprint sign-in (2026-12-06):** done. In a browser it needs a name, not `192.168.70.2`
+(router DNS `nvr.lan`, `--local-hosts "192.168.70.2 nvr.lan"`, local CA installed). The
+Android app works on the IP address.
+
+**Android app (2026-12-06):** version 1.0.0 (versionCode 1), `public/download/gundil-nvr.apk`
+(88 KB). Signed with the owner's release key (`CN=Gundil NVR`, certificate SHA-256
+`006e0eff3920c7ed9640e07d215ccfc634c8f5b20d872d5f20ccb8cc1547a7b1`). The keystore and password
+are NOT in git: the owner keeps them. A later session needs them from the owner to build an
+update. Not yet tested on a phone (no emulator in the cloud session: no KVM).
 
 **Portal deploy:** the portal on the owner's server does not run this version yet. The owner
 runs `scripts/deploy.sh user@server`.

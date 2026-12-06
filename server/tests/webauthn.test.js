@@ -90,11 +90,11 @@ test('passkey: a counter that goes back means a copied key', () => {
   assert.throws(() => w.verifyAssertion(a.get({ challenge: 'c3', ...RP }), { challenge: 'c3', ...RP }, reg), /copied/);
 });
 
-test('relying party: names only, https only (except localhost)', () => {
+test('relying party: https only (except localhost)', () => {
   assert.deepStrictEqual(w.relyingParty('NVR.lan', true), { rpId: 'nvr.lan', origin: 'https://nvr.lan' });
   assert.deepStrictEqual(w.relyingParty('localhost:3000', false), { rpId: 'localhost', origin: 'http://localhost:3000' });
-  assert.throws(() => w.relyingParty('192.168.70.2', true), /not an IP address/);
-  assert.throws(() => w.relyingParty('[fe80::1]:443', true), /not an IP address/);
+  // IP addresses: browsers refuse them, the Android app does not.
+  assert.deepStrictEqual(w.relyingParty('192.168.70.2', true), { rpId: '192.168.70.2', origin: 'https://192.168.70.2' });
   assert.throws(() => w.relyingParty('nvr.lan', false), /needs https/);
 });
 

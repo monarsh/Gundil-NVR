@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain http:// is allowed for portals without HTTPS on the local network.
+     The portal's own certificate is trusted by the app itself (Trust.java),
+     only after the user checked its fingerprint. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -196,6 +196,43 @@ key. The password keeps working.
     4. Open `https://nvr.lan` and add the passkey there.
 - Lost phone: an admin opens **Users** → **Remove fingerprints**. Each user can
   remove their own in the **Fingerprint sign-in** window.
+- The Android app (below) has fingerprint sign-in also on an IP address.
+
+## Android app
+
+`android/` holds the app **Gundil NVR** for Android 11 and newer. It shows the
+portal and adds what a browser tab cannot do on a local address:
+
+- It trusts the portal's own certificate (no warning, no install of the local
+  certificate). On the first start, it shows the certificate's SHA-256
+  fingerprint: compare it with **Settings → HTTPS on the local network**.
+- Fingerprint sign-in also on `https://192.168.x.x`. The key stays in the phone
+  (Android Keystore) and signs only after the fingerprint, face or screen lock.
+- The microphone for talking through cameras; full-screen video.
+
+Install:
+
+1. On the phone, open the portal's sign-in page in Chrome and tap **Get the
+   Android app** (or open `https://<portal>/download/gundil-nvr.apk`).
+2. Allow the install from Chrome when Android asks.
+3. Open **Gundil NVR**, type the portal address, for example
+   `https://192.168.70.2`, and tap **Connect**.
+4. Check the fingerprint and tap **Trust**.
+5. Sign in with the password. Tap **Fingerprint sign-in** → **Add this device**.
+
+To change the portal address, tap **Change portal address** (sign-in page or
+left menu).
+
+Build (JDK 17+, Android SDK platform 35):
+
+```bash
+ANDROID_HOME=~/android-sdk ANDROID_KEYSTORE=~/gundil-nvr-release.jks ANDROID_KEYSTORE_PASSWORD=... android/build.sh
+```
+
+It writes `public/download/gundil-nvr.apk`; the next deploy serves it. Keep
+the keystore and its password outside git. Android installs an update only
+when it has the same signature. Raise `versionCode` in `android/app/build.gradle`
+for each new APK.
 
 ### Reset the portal
 

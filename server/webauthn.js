@@ -111,14 +111,12 @@ function verifyAssertion({ clientDataJSON, authenticatorData, signature }, { cha
 }
 
 // The address the browser used: the passkey's "relying party". Browsers allow
-// passkeys on https:// names (and http://localhost), never on IP addresses.
+// passkeys on https:// names (and http://localhost), never on IP addresses;
+// the Android app (android/) makes its own answers and also works on an IP.
 function relyingParty(host, secure) {
   const h = String(host || '').toLowerCase();
   const rpId = h.startsWith('[') ? h.slice(1, h.indexOf(']')) : h.replace(/:\d+$/, '');
   if (!rpId) fail('No address in the request');
-  if (/^[\d.]+$/.test(rpId) || rpId.includes(':')) {
-    fail('Fingerprint sign-in needs a name for this portal, not an IP address. Open it by its name (for example https://nvr.lan).');
-  }
   if (!secure && rpId !== 'localhost') fail('Fingerprint sign-in needs https://');
   return { rpId, origin: `${secure ? 'https' : 'http'}://${h}` };
 }

@@ -505,6 +505,8 @@ function render() {
           h('button', { class: 'btn small danger', onclick: () => signOut() }, 'Logout')),
         h('div', { class: 'user-chip' },
           h('button', { class: 'btn small wide', onclick: passkeysDialog }, 'Fingerprint sign-in')),
+        inApp() && h('div', { class: 'user-chip' },
+          h('button', { class: 'btn small wide', onclick: () => window.GundilApp.changeServer() }, 'Change portal address')),
         h('div', { class: 'conn pending', id: 'conn', title: 'Streaming gateway status' }, h('span', { class: 'conn-dot' }), h('span', {}, 'checking…')))),
     main);
   if (lastGateway == null) getStatus().catch(() => setConn(false));
@@ -594,16 +596,37 @@ function passwordWithEye(input) {
 // signature. Browsers allow passkeys only on https:// names, not IP addresses.
 const b64uToBuf = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)).buffer;
 const bufToB64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const passkeysSupported = () => !!(window.PublicKeyCredential && navigator.credentials);
-const PASSKEY_NAME_HINT = 'Fingerprint sign-in needs a name for this portal, not an IP address, for example https://nvr.lan.';
-const onIpAddress = () => /^[\d.]+$/.test(location.hostname) || location.hostname.includes(':') || location.hostname.startsWith('[');
+// In the Android app (android/), window.GundilApp makes the passkey answers
+// with the phone's Keystore: this also works on an IP address.
+const inApp = () => !!window.GundilApp;
+const appCalls = new Map();
+let appCallId = 0;
+window.__gundilAppDone = (id, err, result) => {
+  const c = appCalls.get(id);
+  if (!c) return;
+  appCalls.delete(id);
+  if (err) { const e = new Error(err.message); e.name = err.name; c.reject(e); } else c.resolve(result);
+};
+function appPasskey(kind, options) {
+  return new Promise((resolve, reject) => {
+    const id = ++appCallId;
+    appCalls.set(id, { resolve, reject });
+    window.GundilApp.passkey(kind, JSON.stringify(options), id);
+  });
+}
+const passkeysSupported = () => inApp() || !!(window.PublicKeyCredential && navigator.credentials);
+const PASSKEY_NAME_HINT = 'In a browser, fingerprint sign-in needs a name for this portal, not an IP address, for example https://nvr.lan. The Android app works on an IP address too.';
+const onIpAddress = () => !inApp() && (/^[\d.]+$/.test(location.hostname) || location.hostname.includes(':') || location.hostname.startsWith('['));
+const ANDROID_APK = '/download/gundil-nvr.apk';
 function passkeyError(err) {
+  if (inApp()) return err;
   if (err && err.name === 'NotAllowedError') return new Error('Cancelled, or the device did not confirm.');
   if (err && err.name === 'InvalidStateError') return new Error('This device already has a passkey for this account.');
   if (err && err.name === 'SecurityError') return new Error('The browser refused: open the portal by its name over https://, with a trusted certificate.');
   return err;
 }
 function deviceName() {
+  if (inApp()) return 'Android app';
   const ua = navigator.userAgent;
   const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'This device';
   const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
@@ -612,6 +635,11 @@ function deviceName() {
 async function passkeySignIn() {
   if (onIpAddress()) throw new Error(PASSKEY_NAME_HINT);
   const o = await api('POST', '/api/login/passkey/options');
+  if (inApp()) {
+    let r;
+    try { r = await appPasskey('get', o); } catch (err) { throw passkeyError(err); }
+    return api('POST', '/api/login/passkey', r);
+  }
   let cred;
   try {
     cred = await navigator.credentials.get({ publicKey: { challenge: b64uToBuf(o.challenge), rpId: o.rpId, userVerification: o.userVerification, timeout: o.timeout } });
@@ -623,6 +651,11 @@ async function passkeySignIn() {
 }
 async function addPasskey(name) {
   const o = await api('POST', '/api/passkeys/options');
+  if (inApp()) {
+    let r;
+    try { r = await appPasskey('create', o); } catch (err) { throw passkeyError(err); }
+    return api('POST', '/api/passkeys', { name, ...r });
+  }
   let cred;
   try {
     cred = await navigator.credentials.create({ publicKey: {
@@ -738,8 +771,11 @@ function loginView() {
           await boot();
           if (state.user) toast(`Welcome, ${state.user.username}.`, 'ok');
         } catch (err) { error.textContent = err.message; }
-      } }, 'Sign in with fingerprint')),
-    caBox))));
+      } }, 'Sign in with fingerprint'),
+      inApp() && h('button', { class: 'btn wide', type: 'button', onclick: () => window.GundilApp.changeServer() }, 'Change portal address')),
+    caBox,
+    !inApp() && /Android/.test(navigator.userAgent) && h('div', { class: 'login-ca' }, h('small', { class: 'muted' },
+      h('a', { href: ANDROID_APK, download: 'gundil-nvr.apk' }, 'Get the Android app'), ': fingerprint sign-in and talking also on an IP address.'))))));
   caHint(caBox);
   user.focus();
 }
