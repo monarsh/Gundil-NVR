@@ -70,7 +70,12 @@ errors (warnings for the trust code are known).
   gets the same leaf certificate. Caddy's local leaf certificates last 12 hours: never pin
   the leaf.
 - `Passkeys.java` + `WebAuthnFormat.java`: a Keystore P-256 key per account (alias
-  `pk-<id>`, needs BIOMETRIC_STRONG or the screen lock for each signature), answers in the
+  `pk-<id>`, needs BIOMETRIC_STRONG or the screen lock for each signature). A new key is
+  `pending` until the page calls `GundilApp.passkeyAdded(id)` after the portal saved it; that
+  drops the phone's older keys of the same account and address, and the page deletes them
+  on the portal. Sign-in skips (and deletes) pending keys. When the portal answers "not known
+  here", the page calls `GundilApp.forgetPasskey(id)`. 2026-12-06, owner's phone showed
+  "admin" twice in "Sign in as": a key kept after a failed add, or a second add. Answers in the
   WebAuthn format with `fmt: none` and counter 0. The portal checks them with
   `server/webauthn.js`, so the server accepts IP addresses as rpId (browsers never send
   them). `server/tests/android-format.test.js` compiles `WebAuthnFormat.java` with
@@ -435,7 +440,7 @@ switch works (light, plug, fan, ...).
 (router DNS `nvr.lan`, `--local-hosts "192.168.70.2 nvr.lan"`, local CA installed). The
 Android app works on the IP address.
 
-**Android app (2026-12-06):** version 1.0.1 (versionCode 2; error message shows the cause), `public/download/gundil-nvr.apk`
+**Android app (2026-12-06):** version 1.0.2 (versionCode 3; one key per account on the phone), `public/download/gundil-nvr.apk`
 (88 KB). Signed with the owner's release key (`CN=Gundil NVR`, certificate SHA-256
 `006e0eff3920c7ed9640e07d215ccfc634c8f5b20d872d5f20ccb8cc1547a7b1`). The keystore and password
 are NOT in git: the owner keeps them. A later session needs them from the owner to build an

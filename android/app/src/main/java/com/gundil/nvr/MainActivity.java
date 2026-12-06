@@ -318,6 +318,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void changeServer() { runOnUiThread(() -> showSetup(null)); }
 
+        /** The portal saved the new key: returns the ids (JSON array) of the keys it replaced. */
+        @JavascriptInterface
+        public String passkeyAdded(String id) { return passkeys.added(id).toString(); }
+
+        /** The portal does not know this key: remove it from the phone. */
+        @JavascriptInterface
+        public void forgetPasskey(String id) { passkeys.forget(id); }
+
         /** kind: "create" or "get"; the answer comes back through window.__gundilAppDone(id, error, result). */
         @JavascriptInterface
         public void passkey(String kind, String optionsJson, int id) {

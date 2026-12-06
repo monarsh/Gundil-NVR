@@ -638,7 +638,16 @@ async function passkeySignIn() {
   if (inApp()) {
     let r;
     try { r = await appPasskey('get', o); } catch (err) { throw passkeyError(err); }
-    return api('POST', '/api/login/passkey', r);
+    try {
+      return await api('POST', '/api/login/passkey', r);
+    } catch (err) {
+      // A key the portal does not know (removed there, or an old one): drop it from the phone.
+      if (/not known here/.test(err.message) && window.GundilApp.forgetPasskey) {
+        window.GundilApp.forgetPasskey(r.id);
+        throw new Error('This phone had an old fingerprint key. It is removed now. Tap Sign in with fingerprint again, or sign in with your password.');
+      }
+      throw err;
+    }
   }
   let cred;
   try {
@@ -654,7 +663,13 @@ async function addPasskey(name) {
   if (inApp()) {
     let r;
     try { r = await appPasskey('create', o); } catch (err) { throw passkeyError(err); }
-    return api('POST', '/api/passkeys', { name, ...r });
+    const saved = await api('POST', '/api/passkeys', { name, ...r });
+    // One key per account on this phone: the app drops the older ones; remove them here too.
+    if (window.GundilApp.passkeyAdded) {
+      const old = JSON.parse(window.GundilApp.passkeyAdded(r.id) || '[]');
+      for (const id of old) await api('DELETE', '/api/passkeys/' + encodeURIComponent(id)).catch(() => {});
+    }
+    return saved;
   }
   let cred;
   try {

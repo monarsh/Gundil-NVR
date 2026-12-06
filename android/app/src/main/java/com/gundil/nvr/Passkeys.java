@@ -85,8 +85,9 @@ final class Passkeys {
                         ECPublicKey pub = (ECPublicKey) g.generateKeyPair().getPublic();
                         byte[] att = WebAuthnFormat.attestationObject(WebAuthnFormat.registrationAuthData(rpId, credId, pub));
                         byte[] clientData = WebAuthnFormat.clientData("webauthn.create", challenge, origin);
+                        // Pending until the portal saved it (added()); a failed add leaves no key behind.
                         JSONArray a = list();
-                        a.put(new JSONObject().put("id", id).put("rpId", rpId).put("userId", user.getString("id")).put("name", user.getString("name")));
+                        a.put(new JSONObject().put("id", id).put("rpId", rpId).put("userId", user.getString("id")).put("name", user.getString("name")).put("pending", true));
                         saveList(a);
                         done.ok(new JSONObject().put("id", id)
                                 .put("clientDataJSON", b64u(clientData))
@@ -102,6 +103,49 @@ final class Passkeys {
         }
     }
 
+    /**
+     * The portal saved key `id`: it is now the phone's only key for that account
+     * on that address. Returns the ids of the keys it replaced (the page removes
+     * them from the portal too).
+     */
+    JSONArray added(String id) {
+        JSONArray replaced = new JSONArray();
+        try {
+            JSONArray a = list(), kept = new JSONArray();
+            JSONObject me = null;
+            for (int i = 0; i < a.length(); i++) if (a.getJSONObject(i).getString("id").equals(id)) me = a.getJSONObject(i);
+            if (me == null) return replaced;
+            me.remove("pending");
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject k = a.getJSONObject(i);
+                if (k != me && k.getString("rpId").equals(me.getString("rpId")) && k.getString("userId").equals(me.getString("userId"))) {
+                    replaced.put(k.getString("id"));
+                    deleteKey(k.getString("id"));
+                } else kept.put(k);
+            }
+            saveList(kept);
+        } catch (Exception ignored) { }
+        return replaced;
+    }
+
+    /** The portal does not know key `id` (removed there): remove it from the phone. */
+    void forget(String id) {
+        try {
+            JSONArray a = list(), kept = new JSONArray();
+            for (int i = 0; i < a.length(); i++) if (!a.getJSONObject(i).getString("id").equals(id)) kept.put(a.getJSONObject(i));
+            saveList(kept);
+            deleteKey(id);
+        } catch (Exception ignored) { }
+    }
+
+    private static void deleteKey(String id) {
+        try {
+            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            ks.deleteEntry("pk-" + id);
+        } catch (Exception ignored) { }
+    }
+
     /** navigator.credentials.get(): pick the account, check the fingerprint, sign. */
     void get(JSONObject o, String origin, Done done) {
         try {
@@ -115,6 +159,7 @@ final class Passkeys {
             for (int i = 0; i < a.length(); i++) {
                 JSONObject k = a.getJSONObject(i);
                 if (!ks.containsAlias("pk-" + k.getString("id"))) continue;   // key gone (screen lock removed)
+                if (k.optBoolean("pending")) { deleteKey(k.getString("id")); continue; }   // the portal never saved it
                 kept.put(k);
                 if (k.getString("rpId").equals(rpId)) keys.add(k);
             }
