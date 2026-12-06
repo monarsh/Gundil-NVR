@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS = {
   onDemand: true,        // only pull a camera while someone is watching it
   sessionHours: 12,
   idleMinutes: 30,       // sign out after this long without mouse/keyboard input, 0 = never
+  rememberDays: 30,      // "Remember this device": sign in again without the password for this long after the last use, 0 = off
   autoUpdateRecorders: true,  // push the portal's recorder program to recorders by itself
 };
 

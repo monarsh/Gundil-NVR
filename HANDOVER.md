@@ -53,6 +53,29 @@ Two programs:
    - It runs on Linux (systemd), OpenWrt (procd + LuCI pages) and Windows (a WinSW service,
      NSIS setup).
 
+## Remember this device (2026-12-06)
+
+Owner asked "auto sign in if last login success"; chosen design: a remembered device.
+- `POST /api/login` and `/api/login/passkey` take `remember: true, deviceName`. The portal
+  then adds `user.devices[]` `{ id, h, name, created, used, exp, prevH, prevUntil }` (max 20,
+  only hashes) and sets the HttpOnly cookie `rid=<id>.<secret>` (`Path=/api`, `SameSite=Lax`,
+  `Secure` with `COOKIE_SECURE`).
+- `POST /api/login/remembered` signs in with it and gives a new key each time; the old key
+  stays valid for 60 s (two tabs). `exp` = last use + `settings.rememberDays` (default 30,
+  0-365, 0 = off; `GET /api/login/info` tells the sign-in page). A wrong key counts as a
+  failed sign-in (throttle, log); an expired one does not.
+- `POST /api/logout` forgets this device and clears `rid`; `?idle=1` (the page's inactivity
+  sign-out) keeps it. The page then sets `sessionStorage.idleOut` and shows "Continue as
+  <user>" (`localStorage.rememberedUser`) instead of signing in by itself.
+- Page: `boot()` tries the key when `/api/me` is 401 (not after the idle sign-out), and
+  `api()` calls `boot()` on a 401, so a session that ended signs in again by itself. Box
+  "Remember this device" on the sign-in page (ticked by default in the Android app).
+- Password change by the user: forgets the other devices (keeps this one). Admin password
+  reset, role change or delete: `dropSessions()` forgets all. Admin: `DELETE
+  /api/users/:id/devices` ("Forget devices"). User: `GET /api/me/devices`, `DELETE
+  /api/me/devices/:id`, in the window "Fingerprint & devices" (was "Fingerprint sign-in").
+- Test: `server/tests/remember.test.js` (runs the portal); browser flow checked by hand.
+
 ## Android app: the main files
 
 `android/` (Gradle, AGP 8.7.3, Java 17, no libraries, minSdk 24, targetSdk 35, package

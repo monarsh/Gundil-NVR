@@ -22,7 +22,8 @@ async function api(method, url, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && state.user) { state.user = null; render(); }
+  // The session ended (its time is up): a remembered device signs in again by itself.
+  if (res.status === 401 && state.user) { state.user = null; boot(); }
   // The account must choose a new password before anything else works.
   if (res.status === 403 && data.error === 'Password change required' && state.user && !state.user.mustChangePassword) {
     state.user.mustChangePassword = true;
@@ -504,7 +505,7 @@ function render() {
           h('button', { class: 'btn small', onclick: changePassword }, 'Change password'),
           h('button', { class: 'btn small danger', onclick: () => signOut() }, 'Logout')),
         h('div', { class: 'user-chip' },
-          h('button', { class: 'btn small wide', onclick: passkeysDialog }, 'Fingerprint sign-in')),
+          h('button', { class: 'btn small wide', onclick: passkeysDialog }, 'Fingerprint & devices')),
         inApp() && h('div', { class: 'user-chip' },
           h('button', { class: 'btn small', onclick: () => window.GundilApp.changeServer() }, 'Change portal address'),
           window.GundilApp.checkUpdate && h('button', { class: 'btn small', onclick: checkAppUpdate }, 'App update')),
@@ -531,10 +532,31 @@ async function getStatus() {
 }
 setInterval(() => { if (state.user && !document.hidden) getStatus().catch(() => setConn(false)); }, 10000);
 
+// Logout forgets this device; the idle sign-out keeps it, but this tab then
+// waits for "Continue as ..." instead of signing in again by itself.
 async function signOut(idle = false) {
   await api('POST', '/api/logout' + (idle ? '?idle=1' : '')).catch(() => {});
+  try {
+    if (idle) sessionStorage.setItem('idleOut', '1');
+    else localStorage.removeItem('rememberedUser');
+  } catch { /* private mode */ }
   state.user = null;
   render();
+}
+
+// ---------- remembered device ----------
+const store = {
+  get: (k, s = localStorage) => { try { return s.getItem(k); } catch { return null; } },
+  set: (k, v, s = localStorage) => { try { if (v == null) s.removeItem(k); else s.setItem(k, v); } catch { /* private mode */ } },
+};
+// Signs in with this device's key (HttpOnly cookie). True when signed in.
+async function rememberedSignIn() {
+  try {
+    const r = await fetch('/api/login/remembered', { method: 'POST', headers: { 'X-Requested-With': 'camwall' } });
+    if (!r.ok) { if (r.status === 401) store.set('rememberedUser', null); return false; }
+    store.set('rememberedUser', (await r.json()).user.username);
+    return true;
+  } catch { return false; }
 }
 
 // ---------- idle sign-out ----------
@@ -634,14 +656,14 @@ function deviceName() {
   const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
   return browser ? `${os}, ${browser}` : os;
 }
-async function passkeySignIn() {
+async function passkeySignIn(extra = {}) {
   if (onIpAddress()) throw new Error(PASSKEY_NAME_HINT);
   const o = await api('POST', '/api/login/passkey/options');
   if (inApp()) {
     let r;
     try { r = await appPasskey('get', o); } catch (err) { throw passkeyError(err); }
     try {
-      return await api('POST', '/api/login/passkey', r);
+      return await api('POST', '/api/login/passkey', { ...r, ...extra });
     } catch (err) {
       // A key the portal does not know (removed there, or an old one): drop it from the phone.
       if (/not known here/.test(err.message) && window.GundilApp.forgetPasskey) {
@@ -656,8 +678,8 @@ async function passkeySignIn() {
     cred = await navigator.credentials.get({ publicKey: { challenge: b64uToBuf(o.challenge), rpId: o.rpId, userVerification: o.userVerification, timeout: o.timeout } });
   } catch (err) { throw passkeyError(err); }
   const r = cred.response;
-  await api('POST', '/api/login/passkey', {
-    id: cred.id, clientDataJSON: bufToB64u(r.clientDataJSON), authenticatorData: bufToB64u(r.authenticatorData), signature: bufToB64u(r.signature),
+  return api('POST', '/api/login/passkey', {
+    id: cred.id, clientDataJSON: bufToB64u(r.clientDataJSON), authenticatorData: bufToB64u(r.authenticatorData), signature: bufToB64u(r.signature), ...extra,
   });
 }
 async function addPasskey(name) {
@@ -709,6 +731,19 @@ function passkeysDialog() {
         } }, 'Remove'))))))
       : h('p', { class: 'muted' }, 'No fingerprint sign-in yet.'));
   }
+  const devList = h('div', { class: 'passkey-list' });
+  async function loadDevices() {
+    const r = await api('GET', '/api/me/devices');
+    devList.replaceChildren(r.devices.length ? h('table', { class: 'data-table' },
+      h('thead', {}, h('tr', {}, ['Device', 'Last used', 'Until', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, r.devices.map((d) => h('tr', {},
+        h('td', {}, d.name, d.current && h('span', { class: 'chip ok', style: 'margin-left:6px' }, 'this device')),
+        h('td', { class: 'muted' }, fmt(d.used)), h('td', { class: 'muted' }, new Date(d.expires).toLocaleDateString()),
+        h('td', { class: 'actions' }, h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
+          try { await api('DELETE', '/api/me/devices/' + encodeURIComponent(d.id)); if (d.current) store.set('rememberedUser', null); toast('Device forgotten. It needs the password again.', 'ok'); await loadDevices(); } catch (err) { error.textContent = err.message; }
+        } }, 'Forget'))))))
+      : h('p', { class: 'muted' }, r.rememberDays ? 'No remembered device. Tick "Remember this device" when you sign in.' : 'Remembering devices is off (Settings).'));
+  }
   add.addEventListener('click', async () => {
     error.textContent = '';
     add.disabled = true;
@@ -721,12 +756,16 @@ function passkeysDialog() {
     list,
     blocked ? h('div', { class: 'banner' }, blocked)
       : h('div', { class: 'passkey-add' }, h('label', { class: 'field' }, h('span', {}, 'Device name'), name), add),
+    h('h3', {}, 'Remembered devices'),
+    h('p', { class: 'muted' }, 'These devices sign in again without the password. Logout on a device also forgets it. A password change forgets the others.'),
+    devList,
     error,
     h('div', { class: 'form-actions' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close'))));
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
   dlg.showModal();
   load().catch((err) => { error.textContent = err.message; });
+  loadDevices().catch((err) => { error.textContent = err.message; });
 }
 
 // ---------- local HTTPS certificate ----------
@@ -768,6 +807,24 @@ async function caHint(box) {
 
 function loginView() {
   const error = h('div', { class: 'form-error', role: 'alert' });
+  // "Remember this device": shown when the portal allows it (Settings).
+  const remember = h('input', { type: 'checkbox', checked: inApp() });
+  const rememberBox = h('div', { hidden: true });
+  fetch('/api/login/info').then((r) => r.json()).then((info) => {
+    if (!info.rememberDays) return;
+    rememberBox.hidden = false;
+    rememberBox.replaceChildren(h('label', { class: 'check' }, remember, h('span', {}, `Remember this device (${info.rememberDays} days)`)),
+      h('small', { class: 'muted' }, 'Signs in again without the password. Only on your own device: anyone who uses it can open the portal.'));
+  }).catch(() => {});
+  const wish = () => (remember.checked && !rememberBox.hidden ? { remember: true, deviceName: deviceName() } : {});
+  const signedIn = async (username) => {
+    if (wish().remember) store.set('rememberedUser', username);
+    store.set('idleOut', null, sessionStorage);
+    await boot();
+    if (state.user) toast(`Welcome, ${state.user.username}.`, 'ok');
+  };
+  // After the idle sign-out: one click to go on, on a remembered device.
+  const again = store.get('idleOut', sessionStorage) && store.get('rememberedUser');
   const user = h('input', { type: 'text', required: true, autocomplete: 'username', autocapitalize: 'none', spellcheck: false });
   const pass = h('input', { type: 'password', required: true, autocomplete: 'current-password' });
   const caBox = h('div', { class: 'login-ca' });
@@ -779,22 +836,26 @@ function loginView() {
           e.preventDefault();
           error.textContent = '';
           try {
-            await api('POST', '/api/login', { username: user.value, password: pass.value });
-            await boot();
-            if (state.user) toast(`Welcome, ${state.user.username}.`, 'ok');
+            const r = await api('POST', '/api/login', { username: user.value, password: pass.value, ...wish() });
+            await signedIn(r.user.username);
           } catch (err) { error.textContent = err.message; }
         },
       },
+      again && h('button', { class: 'btn primary wide', type: 'button', onclick: async () => {
+        error.textContent = '';
+        if (await rememberedSignIn()) { store.set('idleOut', null, sessionStorage); await boot(); return; }
+        error.textContent = 'This device is no longer remembered. Sign in with your password.';
+      } }, `Continue as ${again}`),
       h('label', { class: 'field' }, h('span', {}, 'Username'), user),
       h('label', { class: 'field' }, h('span', {}, 'Password'), passwordWithEye(pass)),
+      rememberBox,
       error,
       h('button', { class: 'btn primary wide', type: 'submit' }, 'Sign in'),
       passkeysSupported() && h('button', { class: 'btn wide', type: 'button', onclick: async () => {
         error.textContent = '';
         try {
-          await passkeySignIn();
-          await boot();
-          if (state.user) toast(`Welcome, ${state.user.username}.`, 'ok');
+          const r = await passkeySignIn(wish());
+          await signedIn(r.user.username);
         } catch (err) { error.textContent = err.message; }
       } }, 'Sign in with fingerprint'),
       inApp() && h('button', { class: 'btn wide', type: 'button', onclick: () => window.GundilApp.changeServer() }, 'Change portal address')),
@@ -1184,13 +1245,14 @@ async function usersView(main) {
           h('thead', {}, h('tr', {}, ['Username', 'Role', 'Sites', ''].map((t) => h('th', {}, t)))),
           h('tbody', {}, users.map((u) => h('tr', {},
             h('td', {}, u.username, u.id === state.user.id ? h('span', { class: 'muted' }, '  (you)') : ''),
-            h('td', {}, roleChip(u.role), accessChip(u), u.passkeys > 0 && h('span', { class: 'chip', style: 'margin-left:6px; white-space:nowrap', title: 'Passkeys: fingerprint, face or PIN of a device' }, `fingerprint ×${u.passkeys}`), u.mustChangePassword && h('span', { class: 'chip warn', style: 'margin-left:6px; white-space:nowrap', title: 'Must choose a new password at next sign-in' }, 'must change password')),
+            h('td', {}, roleChip(u.role), accessChip(u), u.passkeys > 0 && h('span', { class: 'chip', style: 'margin-left:6px; white-space:nowrap', title: 'Passkeys: fingerprint, face or PIN of a device' }, `fingerprint ×${u.passkeys}`), u.devices > 0 && h('span', { class: 'chip', style: 'margin-left:6px; white-space:nowrap', title: 'Devices that sign in again without the password' }, `remembered ×${u.devices}`), u.mustChangePassword && h('span', { class: 'chip warn', style: 'margin-left:6px; white-space:nowrap', title: 'Must choose a new password at next sign-in' }, 'must change password')),
             h('td', { class: 'muted' }, siteNames(u)),
             h('td', { class: 'actions' },
               u.id !== state.user.id && h('button', { class: 'btn small', onclick: () => formDialog(`Reset password for ${u.username}`,
                 [{ name: 'password', label: 'New password', type: 'password', required: true, hint: 'At least 8 characters. The user is signed out everywhere.' }], {},
                 async (v) => { await api('PUT', '/api/users/' + u.id, { role: u.role, groupIds: u.groupIds, password: v.password }); toast(`Password changed for ${u.username}.`, 'ok'); },
                 'Reset password') }, 'Reset password'),
+              u.devices > 0 && h('button', { class: 'btn small', onclick: () => confirmDialog('Forget remembered devices', `Forget all ${u.devices} remembered devices of "${u.username}"? Use this for a lost or sold device. They need the password again.`, 'Forget', async () => { await api('DELETE', `/api/users/${u.id}/devices`); toast(`Remembered devices forgotten for ${u.username}.`, 'ok'); await reload(); }) }, 'Forget devices'),
               u.passkeys > 0 && h('button', { class: 'btn small', onclick: () => confirmDialog('Remove fingerprint sign-in', `Remove all ${u.passkeys} passkeys of "${u.username}"? Use this for a lost phone. The password keeps working.`, 'Remove', async () => { await api('DELETE', `/api/users/${u.id}/passkeys`); toast(`Fingerprint sign-in removed for ${u.username}.`, 'ok'); await reload(); }) }, 'Remove fingerprints'),
               h('button', { class: 'btn small', onclick: () => userDialog(`Edit ${u.username}`, fields(false, u.id !== state.user.id), u, async (v) => { await api('PUT', '/api/users/' + u.id, v); await reload(); }) }, 'Edit'),
               h('button', { class: 'btn small danger', disabled: u.id === state.user.id, onclick: () => confirmDialog('Delete user', `Delete "${u.username}"?`, 'Delete', async () => { await api('DELETE', '/api/users/' + u.id); await reload(); }) }, 'Delete'))))))));
@@ -1640,6 +1702,7 @@ async function settingsView(main) {
     onDemand: h('input', { type: 'checkbox', checked: st.onDemand }),
     sessionHours: h('input', { type: 'number', min: 1, max: 720, value: st.sessionHours }),
     idleMinutes: h('input', { type: 'number', min: 0, max: 1440, value: st.idleMinutes }),
+    rememberDays: h('input', { type: 'number', min: 0, max: 365, value: st.rememberDays ?? 30 }),
     autoUpdateRecorders: h('input', { type: 'checkbox', checked: st.autoUpdateRecorders !== false }),
   };
   const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
@@ -1654,7 +1717,7 @@ async function settingsView(main) {
           state.settings = await api('PUT', '/api/settings', {
             appName: f.appName.value, defaultLayout: f.defaultLayout.value, rotateSeconds: Number(f.rotateSeconds.value),
             rtspTransport: f.rtspTransport.value, onDemand: f.onDemand.checked, sessionHours: Number(f.sessionHours.value),
-            idleMinutes: Number(f.idleMinutes.value), autoUpdateRecorders: f.autoUpdateRecorders.checked,
+            idleMinutes: Number(f.idleMinutes.value), rememberDays: Number(f.rememberDays.value), autoUpdateRecorders: f.autoUpdateRecorders.checked,
           });
           render();
           toast('Settings saved.', 'ok');
@@ -1669,6 +1732,7 @@ async function settingsView(main) {
     h('small', { class: 'muted' }, 'Saves bandwidth. When off, every enabled camera stays connected and opens faster.'),
     field('Sign-in session length (hours)', f.sessionHours, 'Users must sign in again after this long, active or not.'),
     field('Sign out after inactivity (minutes)', f.idleMinutes, 'Signs users out when there is no mouse, keyboard or touch input. 0 turns it off; use 0 for unattended wall displays. Otherwise 5-1440.'),
+    field('Remember devices (days)', f.rememberDays, 'With "Remember this device" at sign-in, a device signs in again without the password for this many days after its last use. 0 turns it off. 1-365, default 30. After the inactivity sign-out, "Continue as ..." signs in again with one click.'),
     h('label', { class: 'check' }, f.autoUpdateRecorders, h('span', {}, 'Update recorders automatically')),
     h('small', { class: 'muted' }, 'When this portal has a newer recorder program, it installs it on each recorder by itself (checked every 10 minutes). A recorder goes back to its old version if the new one fails.'),
     h('div', { class: 'form-actions' }, msg, h('button', { class: 'btn primary', type: 'submit' }, 'Save settings'))),
@@ -2703,8 +2767,14 @@ async function boot() {
     applyIcons();
   } catch { /* keep the Gundil images */ }
   try {
-    const me = await fetch('/api/me').then((r) => (r.ok ? r.json() : null));
-    if (me) Object.assign(state, { user: me.user, settings: me.settings, layouts: me.layouts, maxCams: me.maxCamerasPerGroup });
+    const me = () => fetch('/api/me').then((r) => (r.ok ? r.json() : null));
+    // Not signed in: a remembered device signs in by itself (not right after the idle sign-out).
+    let m = await me();
+    if (!m && !store.get('idleOut', sessionStorage) && await rememberedSignIn()) m = await me();
+    if (m) {
+      Object.assign(state, { user: m.user, settings: m.settings, layouts: m.layouts, maxCams: m.maxCamerasPerGroup });
+      store.set('idleOut', null, sessionStorage);
+    }
   } catch { /* offline: fall through to login */ }
   render();
 }

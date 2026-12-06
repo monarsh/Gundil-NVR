@@ -182,7 +182,7 @@ Each account can sign in with the fingerprint, face or PIN of a phone or
 computer. The fingerprint stays on the device; the portal keeps only a public
 key. The password keeps working.
 
-- Add one: sign in with the password, click **Fingerprint sign-in** (left,
+- Add one: sign in with the password, click **Fingerprint & devices** (left,
   bottom) → **Add this device**. Then the sign-in page has **Sign in with
   fingerprint**.
 - Browsers allow passkeys only on an `https://` **name** with a **trusted**
@@ -197,8 +197,25 @@ key. The password keeps working.
        local network). Chrome refuses passkeys while the browser warns.
     4. Open `https://nvr.lan` and add the passkey there.
 - Lost phone: an admin opens **Users** → **Remove fingerprints**. Each user can
-  remove their own in the **Fingerprint sign-in** window.
+  remove their own in the **Fingerprint & devices** window.
 - The Android app (below) has fingerprint sign-in also on an IP address.
+
+### Remember this device
+
+Tick **Remember this device** when you sign in (with the password or the
+fingerprint). Then the device signs in again by itself when its session ends,
+without the password. In the Android app the box is ticked by default.
+
+- It works for 30 days after the last use (**Settings → Remember devices**,
+  1-365 days; 0 turns it off). Each use gives the device a new key.
+- **Logout** on the device forgets it. The inactivity sign-out does not: the
+  sign-in page then shows **Continue as ...** (one click, no password).
+- A password change forgets the account's other remembered devices. An admin
+  role change or password reset forgets all of them.
+- Each user sees and forgets their devices in **Fingerprint & devices**. For a
+  lost or sold device, an admin opens **Users** → **Forget devices**.
+- Use it only on your own devices: anyone who uses a remembered device can open
+  the portal as you.
 
 ## Android app
 

@@ -158,6 +158,8 @@ function currentUser(req) {
 }
 function dropSessions(userId) {
   db.sessions = db.sessions.filter((s) => s.userId !== userId);
+  const u = db.users.find((x) => x.id === userId);
+  if (u && u.devices && u.devices.length) u.devices = []; // remembered devices too
 }
 
 // Activity log entry. `user` is the account that acted (or, for a failed
@@ -197,7 +199,7 @@ setInterval(() => {
 const canAccessGroup = (user, groupId) =>
   user.role === 'admin' || !user.groupIds || user.groupIds.length === 0 || user.groupIds.includes(groupId);
 const visibleGroups = (user) => db.groups.filter((g) => canAccessGroup(user, g.id));
-const publicUser = (u) => ({ id: u.id, username: u.username, role: u.role, groupIds: u.groupIds || [], mustChangePassword: !!u.mustChangePassword, canRecordings: canRecordings(u), canLive: canLive(u), access: accessOf(u), passkeys: (u.passkeys || []).length });
+const publicUser = (u) => ({ id: u.id, username: u.username, role: u.role, groupIds: u.groupIds || [], mustChangePassword: !!u.mustChangePassword, canRecordings: canRecordings(u), canLive: canLive(u), access: accessOf(u), passkeys: (u.passkeys || []).length, devices: (u.devices || []).filter((d) => d.exp > Date.now()).length });
 // Recordings at remote sites: admins always; operators and viewers only when
 // an admin enabled it for them.
 function canRecordings(u) { return u.role === 'admin' || (['operator', 'viewer'].includes(u.role) && !!u.canRecordings); }
@@ -272,17 +274,101 @@ route('POST', '/api/login', 'public', async (req, res) => {
     logActivity(req, String(body.username || '').trim().toLowerCase() || '(blank)', 'Failed sign-in', user ? 'Wrong password' : 'Unknown username');
     throw new HttpError(401, 'Wrong username or password');
   }
-  startSession(req, res, user);
+  startSession(req, res, user, '', rememberWish(body));
 });
-function startSession(req, res, user, detail = '') {
+// remember: { deviceName } to remember this device (a new key), or a device
+// that signed in with its key (kept, already given a new key).
+function startSession(req, res, user, detail = '', remember = null) {
   const token = crypto.randomBytes(32).toString('base64url');
   const ttl = Math.round(db.settings.sessionHours * 3600);
   db.sessions = db.sessions.filter((s) => s.exp > Date.now());
   db.sessions.push({ h: sha256(token), userId: user.id, exp: Date.now() + ttl * 1000, seen: Date.now() });
+  const cookies = [sessionCookie(token, ttl)];
+  if (remember && remember.cookie) cookies.push(remember.cookie);
+  else if (remember) {
+    const r = rememberDevice(user, remember.deviceName);
+    if (r) { cookies.push(r.cookie); detail = [detail, `remembers ${r.device.name}`].filter(Boolean).join(', '); }
+  }
   store.save();
   logActivity(req, user, 'Signed in', detail);
-  send(res, 200, { user: publicUser(user) }, { 'set-cookie': sessionCookie(token, ttl) });
+  send(res, 200, { user: publicUser(user) }, { 'set-cookie': cookies });
 }
+
+// --- remembered devices ("Remember this device") ---
+// A device that signed in with "Remember this device" gets a key in the
+// HttpOnly cookie rid (<device id>.<secret>). When its session ends, the page
+// signs in with it (POST /api/login/remembered), without the password. Each use
+// gives a new key; the old one stays valid for a minute (two tabs at once).
+// A key lasts rememberDays (Settings) after its last use. The portal keeps
+// only hashes, in user.devices.
+const MAX_DEVICES = 20;
+const REMEMBER_GRACE_MS = 60 * 1000;
+const rememberDays = () => Number(db.settings.rememberDays) || 0;
+function rememberCookie(value, days) {
+  return `rid=${value}; Path=/api; HttpOnly; SameSite=Lax; Max-Age=${Math.round(days * 86400)}${COOKIE_SECURE ? '; Secure' : ''}`;
+}
+function rememberWish(body) {
+  return body && body.remember === true ? { deviceName: String(body.deviceName || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60) || 'Device' } : null;
+}
+function newDeviceKey(d) {
+  const secret = crypto.randomBytes(32).toString('base64url');
+  d.h = sha256(secret);
+  d.exp = Date.now() + rememberDays() * 86400000;
+  return rememberCookie(`${d.id}.${secret}`, rememberDays());
+}
+function rememberDevice(user, name) {
+  if (!rememberDays()) return null;
+  const now = Date.now();
+  user.devices = (user.devices || []).filter((d) => d.exp > now);
+  const d = { id: crypto.randomBytes(8).toString('hex'), name, created: new Date(now).toISOString(), used: new Date(now).toISOString() };
+  const cookie = newDeviceKey(d);
+  user.devices.push(d);
+  user.devices = user.devices.slice(-MAX_DEVICES);
+  return { device: d, cookie };
+}
+// The device of the request's rid cookie: { user, device, ok }.
+function rememberedDevice(req) {
+  const m = /^([0-9a-f]{16})\.([A-Za-z0-9_-]{20,})$/.exec(getCookie(req, 'rid') || '');
+  if (!m) return null;
+  const user = db.users.find((u) => (u.devices || []).some((d) => d.id === m[1]));
+  if (!user) return { ok: false };
+  const device = user.devices.find((d) => d.id === m[1]);
+  const h = sha256(m[2]);
+  const ok = device.exp > Date.now() && (h === device.h || (h === device.prevH && Date.now() < device.prevUntil));
+  return { user, device, ok };
+}
+route('GET', '/api/login/info', 'public', async (req, res) => send(res, 200, { rememberDays: rememberDays() }));
+route('POST', '/api/login/remembered', 'public', async (req, res) => {
+  const ip = clientIp(req);
+  if (throttled(ip)) throw new HttpError(429, 'Too many failed attempts. Try again in a few minutes.');
+  const r = rememberedDevice(req);
+  const forget = { 'set-cookie': rememberCookie('', 0) };
+  if (!r) return send(res, 401, { error: 'This device is not remembered' });
+  if (!r.ok || !rememberDays()) {
+    // A wrong key counts as a failed sign-in; an expired one does not.
+    if (!r.ok && !(r.device && r.device.exp <= Date.now())) { recordFailure(ip); logActivity(req, r.user ? r.user.username : '(remembered device)', 'Failed sign-in', 'Remembered device: wrong key'); }
+    return send(res, 401, { error: rememberDays() ? 'This device is no longer remembered. Sign in with your password.' : 'Remembering devices is off' }, forget);
+  }
+  const d = r.device;
+  d.prevH = d.h;
+  d.prevUntil = Date.now() + REMEMBER_GRACE_MS;
+  d.used = new Date().toISOString();
+  startSession(req, res, r.user, `Remembered device (${d.name})`, { cookie: newDeviceKey(d) });
+});
+route('GET', '/api/me/devices', 'user', async (req, res, { user }) => {
+  const r = rememberedDevice(req);
+  const now = Date.now();
+  send(res, 200, { rememberDays: rememberDays(), devices: (user.devices || []).filter((d) => d.exp > now).map((d) => ({ id: d.id, name: d.name, created: d.created, used: d.used, expires: new Date(d.exp).toISOString(), current: !!(r && r.device === d) })) });
+});
+route('DELETE', '/api/me/devices/:id', 'user', async (req, res, { user, params }) => {
+  const d = (user.devices || []).find((x) => x.id === params.id);
+  if (!d) throw new HttpError(404, 'Device not found');
+  user.devices = user.devices.filter((x) => x !== d);
+  store.save();
+  logActivity(req, user, 'Forgot remembered device', d.name);
+  const r = rememberedDevice(req);
+  send(res, 200, { ok: true }, r && r.device === d ? { 'set-cookie': rememberCookie('', 0) } : {});
+});
 
 // --- fingerprint sign-in (passkeys, WebAuthn) ---
 // The device checks the fingerprint, face or PIN and signs a one-time
@@ -368,15 +454,21 @@ route('POST', '/api/login/passkey', 'public', async (req, res) => {
     throw e;
   }
   key.lastUsed = new Date().toISOString();
-  startSession(req, res, user, `Fingerprint (${key.name})`);
+  startSession(req, res, user, `Fingerprint (${key.name})`, rememberWish(body));
 });
 
+// Logout also forgets this device; the idle sign-out (?idle=1) keeps it.
 route('POST', '/api/logout', 'public', async (req, res, { query }) => {
   const token = getCookie(req, 'sid');
   const user = currentUser(req);
-  if (user) logActivity(req, user, 'Signed out', query.get('idle') ? `No activity for ${db.settings.idleMinutes} minutes` : '');
-  if (token) { const h = sha256(token); db.sessions = db.sessions.filter((s) => s.h !== h); store.save(); }
-  send(res, 200, { ok: true }, { 'set-cookie': sessionCookie('', 0) });
+  const idle = !!query.get('idle');
+  const r = idle ? null : rememberedDevice(req);
+  const forgot = r && r.device && r.user.devices.includes(r.device) ? r.device.name : '';
+  if (forgot) r.user.devices = r.user.devices.filter((d) => d !== r.device);
+  if (user) logActivity(req, user, 'Signed out', idle ? `No activity for ${db.settings.idleMinutes} minutes` : forgot ? `forgot remembered device ${forgot}` : '');
+  if (token) { const h = sha256(token); db.sessions = db.sessions.filter((s) => s.h !== h); }
+  if (token || forgot) store.save();
+  send(res, 200, { ok: true }, { 'set-cookie': idle ? [sessionCookie('', 0)] : [sessionCookie('', 0), rememberCookie('', 0)] });
 });
 
 // The browser calls this (at most about once a minute) while the user is
@@ -406,6 +498,9 @@ route('PUT', '/api/me/password', 'user', async (req, res, { user }) => {
   // Sign out every other session of this user.
   const h = sha256(getCookie(req, 'sid'));
   db.sessions = db.sessions.filter((s) => s.userId !== user.id || s.h === h);
+  // and every other remembered device.
+  const r = rememberedDevice(req);
+  user.devices = (user.devices || []).filter((d) => r && r.ok && r.device === d);
   store.save();
   forgetInitialPassword();
   logActivity(req, user, 'Changed own password', forced ? 'Required at first sign-in' : '');
@@ -871,6 +966,16 @@ route('DELETE', '/api/users/:id/passkeys', 'admin', async (req, res, { user, par
   logActivity(req, user, 'Removed fingerprint sign-in', `${u.username}: all ${n}`);
   send(res, 200, publicUser(u));
 });
+// For a lost or sold device: forgets every remembered device of the account.
+route('DELETE', '/api/users/:id/devices', 'admin', async (req, res, { user, params }) => {
+  const u = db.users.find((x) => x.id === params.id);
+  if (!u) throw new HttpError(404, 'User not found');
+  const n = (u.devices || []).length;
+  u.devices = [];
+  store.save();
+  logActivity(req, user, 'Forgot remembered devices', `${u.username}: all ${n}`);
+  send(res, 200, publicUser(u));
+});
 route('DELETE', '/api/users/:id', 'admin', async (req, res, { user, params }) => {
   const u = db.users.find((x) => x.id === params.id);
   if (!u) throw new HttpError(404, 'User not found');
@@ -889,11 +994,13 @@ route('PUT', '/api/settings', 'admin', async (req, res, { user }) => {
   const rotate = Number(body.rotateSeconds);
   const hours = Number(body.sessionHours);
   const idle = Number(body.idleMinutes);
+  const remember = body.rememberDays === undefined ? rememberDays() : Number(body.rememberDays);
   if (!LAYOUTS.includes(body.defaultLayout)) throw new HttpError(400, 'Invalid layout');
   if (!TRANSPORTS.includes(body.rtspTransport)) throw new HttpError(400, 'Invalid RTSP transport');
   if (!Number.isInteger(rotate) || rotate < 0 || rotate > 3600) throw new HttpError(400, 'Auto-rotate must be 0-3600 seconds');
   if (!(hours >= 1 && hours <= 720)) throw new HttpError(400, 'Session length must be 1-720 hours');
   if (!Number.isInteger(idle) || (idle !== 0 && (idle < 5 || idle > 1440))) throw new HttpError(400, 'Idle sign-out must be 0 (off) or 5-1440 minutes');
+  if (!Number.isInteger(remember) || remember < 0 || remember > 365) throw new HttpError(400, 'Remember devices must be 0 (off) or 1-365 days');
   const old = { ...db.settings };
   Object.assign(db.settings, {
     appName: text(body.appName, 'Name', { max: 40 }),
@@ -903,11 +1010,12 @@ route('PUT', '/api/settings', 'admin', async (req, res, { user }) => {
     onDemand: !!body.onDemand,
     sessionHours: hours,
     idleMinutes: idle,
+    rememberDays: remember,
     autoUpdateRecorders: body.autoUpdateRecorders === undefined ? db.settings.autoUpdateRecorders !== false : !!body.autoUpdateRecorders,
   });
   store.save();
   if (db.settings.autoUpdateRecorders && !old.autoUpdateRecorders) recorderUpdates.tick().catch(() => {});
-  const labels = { appName: 'name', defaultLayout: 'default layout', rotateSeconds: 'auto-rotate seconds', rtspTransport: 'RTSP transport', onDemand: 'connect on demand', sessionHours: 'session hours', idleMinutes: 'idle sign-out minutes', autoUpdateRecorders: 'update recorders automatically' };
+  const labels = { appName: 'name', defaultLayout: 'default layout', rotateSeconds: 'auto-rotate seconds', rtspTransport: 'RTSP transport', onDemand: 'connect on demand', sessionHours: 'session hours', idleMinutes: 'idle sign-out minutes', rememberDays: 'remember devices days', autoUpdateRecorders: 'update recorders automatically' };
   const diff = Object.keys(labels).filter((k) => old[k] !== db.settings[k]).map((k) => `${labels[k]}: ${old[k]} → ${db.settings[k]}`);
   logActivity(req, user, 'Changed settings', diff.join(', ') || '(no changes)');
   mtx.sync();
