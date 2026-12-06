@@ -266,7 +266,7 @@ errors (warnings for the trust code are known).
   `POST /api/portal-update` (admin) writes `now` and logs "Asked for a portal update". The
   Settings card polls every 5 s after a click, shows "The portal is restarting" while the
   API is down, and reloads when the version changed.
-  Owner's choices: releases are tags `portal-v<version>` (version = `package.json`, now 1.2.0 with area detection, not released yet; `portal-v1.1.0` released 2026-12-06 from 1408a05);
+  Owner's choices: releases are tags `portal-v<version>` (version = `package.json`, now 1.2.0; `portal-v1.1.0` released 2026-12-06 from 1408a05, `portal-v1.2.0` (area detection, remember this device, app 1.3) from 11d9aac);
   install at once; read-only GitHub deploy key; recorders update automatically after.
   - `.env`: `UPDATE_REPO` (SSH URL; `scripts/deploy.sh` passes `--update-repo` from the local
     git remote; `off` = no updates), `UPDATE_KEY` (default `~/.ssh/gundil-nvr-update`, made by
