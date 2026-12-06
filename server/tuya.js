@@ -118,6 +118,8 @@ function createClient(conf) {
     .filter((s) => s && typeof s.code === 'string' && /^switch/.test(s.code) && typeof s.value === 'boolean')
     .map((s) => s.code);
 
+  const deviceHomes = new Set(); // home ids seen in the device list (owner_id / home_id)
+
   async function devices() {
     let list;
     if (conf.uid) {
@@ -135,6 +137,8 @@ function createClient(conf) {
     }
     const out = [];
     for (const d of (list || []).slice(0, 200)) {
+      const home = d.owner_id || d.home_id || d.ownerId || d.homeId;
+      if (home) deviceHomes.add(String(home));
       let status = d.status;
       if (!Array.isArray(status)) {
         try { status = await call('GET', `/v1.0/iot-03/devices/${encodeURIComponent(d.id)}/status`); } catch { status = []; }
@@ -181,7 +185,71 @@ function createClient(conf) {
     await call('POST', `/v1.0/iot-03/devices/${encodeURIComponent(deviceId)}/commands`, { commands: [{ code, value: !!value }] });
   }
 
-  return { devices, setSwitch, test: ensureToken };
+  // ---------- Tap-to-Run scenes ----------
+  // The homes of the project: by the app account (uid), else the project's
+  // spaces (a home is a space), else the homes named in the device list.
+  async function homes() {
+    const found = new Map(); // id -> name
+    const errors = [];
+    const ids = (r) => (Array.isArray(r) ? r : (r && (r.data || r.list)) || []);
+    if (conf.uid) {
+      try {
+        for (const x of ids(await call('GET', `/v1.0/users/${encodeURIComponent(conf.uid)}/homes`))) {
+          if (x && (x.home_id || x.id)) found.set(String(x.home_id || x.id), String(x.name || ''));
+        }
+      } catch (e) { errors.push(e); }
+    }
+    if (!found.size) {
+      try {
+        for (const x of ids(await call('GET', '/v2.0/cloud/space/child'))) {
+          const id = x && typeof x === 'object' ? x.id || x.space_id : x;
+          if (id) found.set(String(id), String((x && x.name) || ''));
+        }
+      } catch (e) { errors.push(e); }
+    }
+    if (!found.size) {
+      if (!deviceHomes.size) { try { await devices(); } catch (e) { errors.push(e); } }
+      for (const id of deviceHomes) found.set(id, '');
+    }
+    return { homes: [...found].map(([id, name]) => ({ id, name })), errors };
+  }
+
+  // [{ id, name, homeId, homeName, api: 'v2' | 'v1', enabled }]
+  async function scenes() {
+    const { homes: list, errors } = await homes();
+    const out = [];
+    for (const home of list.slice(0, 10)) {
+      try { // current API: scene rules of a space
+        const r = await call('GET', `/v2.0/cloud/scene/rule?page_size=100&space_id=${encodeURIComponent(home.id)}&type=scene`);
+        for (const x of (r && r.list) || (Array.isArray(r) ? r : [])) {
+          if (x && x.id && (!x.type || x.type === 'scene')) out.push({ id: String(x.id), name: String(x.name || x.id), homeId: home.id, homeName: home.name, api: 'v2', enabled: x.status !== 'disable' });
+        }
+        continue;
+      } catch (e) { errors.push(e); }
+      try { // older API: scenes of a home
+        const r = await call('GET', `/v1.1/homes/${encodeURIComponent(home.id)}/scenes`);
+        for (const x of Array.isArray(r) ? r : []) {
+          if (x && x.scene_id) out.push({ id: String(x.scene_id), name: String(x.name || x.scene_id), homeId: home.id, homeName: home.name, api: 'v1', enabled: x.enabled !== false });
+        }
+      } catch (e) { errors.push(e); }
+    }
+    if (!out.length && errors.length) {
+      throw new TuyaError(`${errors[0].message}. In the Tuya project, open Service API and check that "Smart Home Scene Linkage" (and the space or home services) are added.`);
+    }
+    if (!list.length) throw new TuyaError('No home found in the Tuya project. Link the app account (Devices → Link App Account), or enter its UID.');
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async function runScene({ api, homeId, sceneId }) {
+    if (api === 'v1') {
+      await call('POST', `/v1.0/homes/${encodeURIComponent(homeId)}/scenes/${encodeURIComponent(sceneId)}/trigger`);
+      return;
+    }
+    const r = await call('POST', `/v2.0/cloud/scene/rule/${encodeURIComponent(sceneId)}/actions/trigger`);
+    if (r === false) throw new TuyaError('Tuya did not run the scene (is it turned off in the app?)');
+  }
+
+  return { devices, setSwitch, scenes, runScene, test: ensureToken };
 }
 
 module.exports = { REGIONS, TuyaError, createClient, sign, stringToSign, canonicalUrl };

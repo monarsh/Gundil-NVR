@@ -1516,7 +1516,7 @@ route('POST', '/api/backup/restore', 'admin', async (req, res, { user }) => {
   db.meta = d.meta && typeof d.meta === 'object' ? d.meta : {};
   if (devicesOn) db.meta.devicesOn = devicesOn; else delete db.meta.devicesOn;
   Object.assign(db, store.withDefaults(d));
-  tuyaClient = null; deviceCache = null;
+  tuyaClient = null; deviceCache = null; sceneCache = null;
   db.sessions = [];
   store.save();
   activity.replace(obj.portal.activity || []);
@@ -1559,6 +1559,7 @@ function tuyaApi() {
 }
 const automations = makeAutomations.create({ db, store, activity, detections, tuya: tuyaApi });
 let deviceCache = null; // { at, list }
+let sceneCache = null; // { at, list }
 async function tuyaDevices(fresh) {
   if (!fresh && deviceCache && Date.now() - deviceCache.at < 60000) return deviceCache.list;
   const list = await tuyaApi().devices();
@@ -1590,7 +1591,7 @@ route('PUT', '/api/tuya', 'admin', async (req, res, { user }) => {
   const uid = text(body.uid, 'App account UID', { max: 64, required: false });
   if (uid && !/^[A-Za-z0-9]+$/.test(uid)) throw new HttpError(400, 'The app account UID has letters and digits only');
   db.integrations.tuya = { region, accessId, accessSecret, uid };
-  tuyaClient = null; deviceCache = null;
+  tuyaClient = null; deviceCache = null; sceneCache = null;
   store.save();
   logActivity(req, user, 'Changed smart device settings', `Tuya project ${accessId} (${tuya.REGIONS[region].label})`);
   send(res, 200, tuyaPublic());
@@ -1601,6 +1602,19 @@ route('POST', '/api/tuya/test', 'admin', async (req, res) => {
 });
 route('GET', '/api/tuya/devices', 'admin', async (req, res, { query }) => {
   send(res, 200, await tuyaCall(() => tuyaDevices(query.get('fresh') === '1')));
+});
+route('GET', '/api/tuya/scenes', 'admin', async (req, res, { query }) => {
+  if (query.get('fresh') === '1' || !sceneCache || Date.now() - sceneCache.at > 60000) {
+    sceneCache = { at: Date.now(), list: await tuyaCall(() => tuyaApi().scenes()) };
+  }
+  send(res, 200, sceneCache.list);
+});
+route('POST', '/api/tuya/scenes/:id/run', 'admin', async (req, res, { user, params }) => {
+  const body = await readJson(req);
+  if (!['v1', 'v2'].includes(body.api) || !/^[A-Za-z0-9_-]{1,64}$/.test(String(body.homeId || '')) || !/^[A-Za-z0-9_-]{1,64}$/.test(params.id)) throw new HttpError(400, 'Choose the scene');
+  await tuyaCall(() => tuyaApi().runScene({ api: body.api, homeId: String(body.homeId), sceneId: params.id }));
+  logActivity(req, user, 'Ran scene', text(body.name, 'Name', { max: 120, required: false }) || params.id);
+  send(res, 200, { ok: true });
 });
 route('POST', '/api/tuya/devices/:id/test', 'admin', async (req, res, { user, params }) => {
   const body = await readJson(req);
@@ -1662,9 +1676,17 @@ function automationFields(body) {
   // No device: the automation only records its detections.
   if (body.actions === undefined) body.actions = [];
   if (!Array.isArray(body.actions)) throw new HttpError(400, 'Choose the devices');
-  if (body.actions.length > 10) throw new HttpError(400, 'At most 10 devices per automation');
+  if (body.actions.length > 10) throw new HttpError(400, 'At most 10 devices and scenes per automation');
   const seen = new Set();
   const actions = body.actions.map((x) => {
+    // A Tap-to-Run scene of the app: runs once per detection.
+    if (x && x.type === 'scene') {
+      const sceneId = String(x.sceneId || ''); const homeId = String(x.homeId || '');
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(sceneId) || !/^[A-Za-z0-9_-]{1,64}$/.test(homeId) || !['v1', 'v2'].includes(x.api)) throw new HttpError(400, 'Choose the scene');
+      if (seen.has(`scene|${sceneId}`)) throw new HttpError(400, 'A scene is in the list twice');
+      seen.add(`scene|${sceneId}`);
+      return { type: 'scene', sceneId, homeId, api: x.api, sceneName: text(x.sceneName, 'Scene name', { max: 120, required: false }) || sceneId };
+    }
     const deviceId = text(x && x.deviceId, 'Device', { max: 64 });
     if (!/^[A-Za-z0-9_-]+$/.test(deviceId)) throw new HttpError(400, 'Choose a device');
     const switchCode = String(x.switchCode || '');
@@ -1696,7 +1718,7 @@ function automationFields(body) {
   return out;
 }
 const automationPublic = (a) => ({ ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)' });
-const actionsText = (a) => (Array.isArray(a.actions) ? a.actions : []).map((x) => `${x.deviceName} ${x.action}`).join(', ') || 'no device';
+const actionsText = (a) => (Array.isArray(a.actions) ? a.actions : []).map((x) => (x.type === 'scene' ? `scene ${x.sceneName}` : `${x.deviceName} ${x.action}`)).join(', ') || 'no device';
 const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} in the area for ${makeAutomations.duration(a.stayAfterSec)}` : ''} -> ${actionsText(a)}, ${a.from}-${a.to}, off after ${makeAutomations.duration(a.offAfterSec)}${a.enabled ? '' : ' (off)'}`;
 route('GET', '/api/automations', 'admin', async (req, res) => send(res, 200, db.automations.map(automationPublic)));
 route('POST', '/api/automations', 'admin', async (req, res, { user }) => {

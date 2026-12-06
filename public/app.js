@@ -2447,6 +2447,25 @@ async function loadDevicesSection() {
   const devices = h('div', {});
   const testBtn = h('button', { class: 'btn', type: 'button', disabled: !t.configured }, 'Test connection');
   const listBtn = h('button', { class: 'btn', type: 'button', disabled: !t.configured }, 'Show devices');
+  const sceneBtn = h('button', { class: 'btn', type: 'button', disabled: !t.configured }, 'Show scenes');
+  sceneBtn.onclick = async () => {
+    sceneBtn.disabled = true;
+    devices.replaceChildren(h('span', { class: 'muted' }, 'Loading…'));
+    try {
+      const list = await api('GET', '/api/tuya/scenes?fresh=1');
+      devices.replaceChildren(list.length
+        ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
+          h('thead', {}, h('tr', {}, ['Scene (Tap-to-Run)', 'Home', 'State', ''].map((x) => h('th', {}, x)))),
+          h('tbody', {}, list.map((sc) => h('tr', {},
+            h('td', {}, sc.name), h('td', { class: 'muted' }, sc.homeName || sc.homeId),
+            h('td', {}, h('span', { class: 'chip ' + (sc.enabled ? 'ok' : 'dim') }, sc.enabled ? 'On' : 'Off in the app')),
+            h('td', { class: 'actions' }, h('button', { class: 'btn small', type: 'button', title: 'Run the scene now', onclick: async (e) => {
+              e.target.disabled = true;
+              try { await api('POST', `/api/tuya/scenes/${encodeURIComponent(sc.id)}/run`, { api: sc.api, homeId: sc.homeId, name: sc.name }); toast(`Scene ${sc.name} ran.`, 'ok'); } catch (err) { toast(err.message, 'err', 8000); } finally { e.target.disabled = false; }
+            } }, 'Run')))))))
+        : h('span', { class: 'muted' }, 'No Tap-to-Run scene in the app. Make one in the Smart Life app (Scene → Tap-to-Run).'));
+    } catch (e) { devices.replaceChildren(h('div', { class: 'banner' }, e.message)); } finally { sceneBtn.disabled = false; }
+  };
   testBtn.onclick = async () => {
     testBtn.disabled = true;
     try { const r = await api('POST', '/api/tuya/test'); toast(`Connected to Tuya: ${r.devices} device(s).`, 'ok'); } catch (e) { toast(e.message, 'err', 8000); } finally { testBtn.disabled = false; }
@@ -2474,7 +2493,7 @@ async function loadDevicesSection() {
   }
   sec.replaceChildren(
     h('h2', {}, 'Smart devices'),
-    h('p', { class: 'muted small' }, 'Lights, plugs, fans and other electrical appliances that the automations switch on and off.'),
+    h('p', { class: 'muted small' }, 'Lights, plugs, fans and other electrical appliances that the automations switch on and off, and the Tap-to-Run scenes of the app that they run.'),
     h('form', {
       class: 'settings-form',
       onsubmit: async (e) => {
@@ -2493,7 +2512,7 @@ async function loadDevicesSection() {
     field('Access ID', f.accessId),
     field('Access Secret', f.accessSecret),
     field('App account UID (optional)', f.uid, 'Only the devices of this linked app account. Empty: all devices of the project.'),
-    h('div', { class: 'form-actions' }, msg, testBtn, listBtn, h('button', { class: 'btn primary', type: 'submit' }, 'Save'))),
+    h('div', { class: 'form-actions' }, msg, testBtn, listBtn, sceneBtn, h('button', { class: 'btn primary', type: 'submit' }, 'Save'))),
     devices);
 }
 
@@ -2529,19 +2548,25 @@ async function loadAutomationSection() {
   async function automationDialog(a) {
     if (!cams.length) return toast('Add a camera first (Cameras page).', 'err');
     // Without smart devices an automation only records its detections.
-    let devs = []; let devError = '';
+    let devs = []; let devError = ''; let scenes = [];
     try { devs = await api('GET', '/api/tuya/devices'); } catch (e) { devError = e.message; }
-    const choices = devs.flatMap((d) => switchList(d).map((sw) => ({ value: `${d.id}|${sw.code}`, label: switchLabel(d, sw), name: switchLabel(d, sw) })));
+    if (!devError) { try { scenes = await api('GET', '/api/tuya/scenes'); } catch { /* scenes need more Tuya services: devices only */ } }
+    // Each choice: what the row saves (act). Devices: On or Off; scenes: run.
+    const choices = [
+      ...devs.flatMap((d) => switchList(d).map((sw) => ({ value: `d|${d.id}|${sw.code}`, label: switchLabel(d, sw), act: { deviceId: d.id, switchCode: sw.code, deviceName: switchLabel(d, sw) } }))),
+      ...scenes.map((sc) => ({ value: `s|${sc.id}`, label: `Scene: ${sc.name}`, act: { type: 'scene', sceneId: sc.id, homeId: sc.homeId, api: sc.api, sceneName: sc.name } })),
+    ];
     for (const x of (a && a.actions) || []) {
-      if (!choices.some((c) => c.value === `${x.deviceId}|${x.switchCode}`)) choices.unshift({ value: `${x.deviceId}|${x.switchCode}`, label: `${x.deviceName} (not found)`, name: x.deviceName });
+      const value = x.type === 'scene' ? `s|${x.sceneId}` : `d|${x.deviceId}|${x.switchCode}`;
+      if (!choices.some((c) => c.value === value)) choices.unshift({ value, label: `${x.type === 'scene' ? `Scene: ${x.sceneName}` : x.deviceName} (not found)`, act: x.type === 'scene' ? { type: 'scene', sceneId: x.sceneId, homeId: x.homeId, api: x.api, sceneName: x.sceneName } : { deviceId: x.deviceId, switchCode: x.switchCode, deviceName: x.deviceName } });
     }
     const v = a ? { ...a, minConfidence: Math.round(a.minConfidence * 100), actions: Array.isArray(a.actions) ? a.actions : [] }
-      : { name: '', cameraId: cams[0].id, trigger: 'person', actions: choices.length ? [{ deviceId: choices[0].value.split('|')[0], switchCode: choices[0].value.split('|')[1], action: 'on' }] : [], from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
+      : { name: '', cameraId: cams[0].id, trigger: 'person', actions: choices.length ? [{ ...choices[0].act, action: 'on' }] : [], from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
     v.watch = { cameraId: v.cameraId, trigger: v.trigger || 'person', object: v.object || 'person', activity: v.activity || '', zone: v.zone, stayAfterSec: v.stayAfterSec || 120 };
     formDialog(a ? 'Edit automation' : 'Add automation', [
       { name: 'name', label: 'Name', required: true, placeholder: 'Gate light at night, or Kitchen stove' },
       { name: 'watch', label: 'When', type: 'custom', render: (w) => watchPicker(cams, w) },
-      { name: 'actions', label: 'Switch devices', type: 'custom', render: (acts) => deviceActionList(choices, acts, devError), hint: 'On: switched off again after the time below without a person (area: with nothing in the area). Off: switched off and stays off. No device: the automation only records its detections.' },
+      { name: 'actions', label: 'Devices and scenes', type: 'custom', render: (acts) => deviceActionList(choices, acts, devError), hint: 'On: switched off again after the time below without a person (area: with nothing in the area). Off: switched off and stays off. Scene: a Tap-to-Run scene of the app, run once per detection. No device: the automation only records its detections.' },
       { name: 'from', label: 'From', type: 'time', required: true, hint: `Server time (${det.timeZone}). From 19:00 to 07:00 crosses midnight. Same From and To: all day. Outside these hours nothing is switched.` },
       { name: 'to', label: 'To', type: 'time', required: true },
       { name: 'offAfterSec', label: 'Switch off after (seconds without a person)', type: 'number', required: true, hint: '10-14400. 60 = 1 minute, 300 = 5 minutes. For the devices set to On. A person who stands still is not seen as moving: very short times can switch off while someone is there.' },
@@ -2582,11 +2607,11 @@ async function loadAutomationSection() {
     h('div', { class: 'section-head' }, h('h3', {}, 'Rules'), h('button', { class: 'btn primary', type: 'button', onclick: () => automationDialog(null) }, 'Add automation')),
     autos.length
       ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
-        h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Devices', 'Hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
+        h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Devices and scenes', 'Hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
         h('tbody', {}, autos.map((a) => h('tr', {},
           h('td', {}, a.name),
           h('td', {}, a.camera, a.trigger === 'area' && h('div', { title: `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object === 'vehicle' ? 'vehicle' : 'person'}, ${duration(a.stayAfterSec)}`))),
-          h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, `${x.deviceName}: ${x.action === 'off' ? 'Off' : 'On'}`)) : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
+          h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: Run` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : 'On'}`)) : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
           h('td', {}, a.from === a.to ? 'All day' : `${a.from}-${a.to}`),
           h('td', {}, duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
           h('td', {}, h('span', { class: 'chip ' + (a.enabled ? 'ok' : 'dim') }, a.enabled ? 'On' : 'Off')),
@@ -2674,25 +2699,32 @@ function areaEditor(zone) {
   return { el: h('div', { class: 'area-editor' }, stage, note), get: () => cur, show, stop };
 }
 
-// Device list of an automation: one row per device, On or Off, Remove; Add device.
+// Device list of an automation: one row per device (On or Off) or scene (Run), Remove; Add.
 function deviceActionList(choices, acts, devError) {
   if (!choices.length) {
     return { el: h('small', { class: 'muted' }, `${(devError || 'No device with an on/off switch in the Tuya project').replace(/\.?$/, '.')} This automation only records its detections.`), get: () => [] };
   }
   const rows = h('div', { class: 'act-rows' });
+  const isScene = (v) => v.startsWith('s|');
+  const valueOf = (x) => (x.type === 'scene' ? `s|${x.sceneId}` : `d|${x.deviceId}|${x.switchCode}`);
   const addRow = (x) => {
-    const dev = h('select', { 'aria-label': 'Device' }, choices.map((c) => h('option', { value: c.value, selected: x && c.value === `${x.deviceId}|${x.switchCode}` }, c.label)));
+    const dev = h('select', { 'aria-label': 'Device or scene' },
+      h('optgroup', { label: 'Devices' }, choices.filter((c) => !isScene(c.value)).map((c) => h('option', { value: c.value, selected: x && c.value === valueOf(x) }, c.label))),
+      choices.some((c) => isScene(c.value)) && h('optgroup', { label: 'Scenes (Tap-to-Run)' }, choices.filter((c) => isScene(c.value)).map((c) => h('option', { value: c.value, selected: x && c.value === valueOf(x) }, c.label))));
     const act = h('select', { 'aria-label': 'On or off' }, h('option', { value: 'on', selected: !x || x.action !== 'off' }, 'On'), h('option', { value: 'off', selected: x && x.action === 'off' }, 'Off'));
-    const row = h('div', { class: 'act-row' }, dev, act, h('button', { class: 'btn small', type: 'button', onclick: () => row.remove() }, 'Remove'));
+    const run = h('span', { class: 'muted act-run' }, 'Run');
+    const sync = () => { act.hidden = isScene(dev.value); run.hidden = !act.hidden; };
+    dev.addEventListener('change', sync);
+    const row = h('div', { class: 'act-row' }, dev, h('span', {}, act, run), h('button', { class: 'btn small', type: 'button', onclick: () => row.remove() }, 'Remove'));
+    sync();
     row.get = () => {
       const c = choices.find((y) => y.value === dev.value);
-      const [deviceId, switchCode] = dev.value.split('|');
-      return { deviceId, switchCode, deviceName: c ? c.name : deviceId, action: act.value };
+      return isScene(dev.value) ? { ...c.act } : { ...c.act, action: act.value };
     };
     rows.append(row);
   };
   for (const x of acts || []) addRow(x);
-  const el = h('div', { class: 'act-list' }, rows, h('button', { class: 'btn small', type: 'button', onclick: () => addRow(null) }, 'Add device'));
+  const el = h('div', { class: 'act-list' }, rows, h('button', { class: 'btn small', type: 'button', onclick: () => addRow(null) }, 'Add device or scene'));
   return { el, get: () => [...rows.children].map((r) => r.get()) };
 }
 

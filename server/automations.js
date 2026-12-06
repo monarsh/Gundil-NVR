@@ -109,7 +109,23 @@ function create({ db, store, activity, detections, tuya }) {
     }
   }
 
-  // The devices of one automation, within its hours.
+  // A Tap-to-Run scene: runs once per episode.
+  async function runSceneOnce(a, act, ep, cam) {
+    const note = `${a.id}|scene|${act.sceneId}`;
+    if (ep.noted.has(note)) return;
+    ep.noted.add(note);
+    try {
+      await tuya().runScene(act);
+      detections.addAction(ep.id, `Scene ${act.sceneName} ran`);
+      log('Scene run', `${act.sceneName}: ${a.name} on ${cam.name}`);
+    } catch (e) {
+      ep.noted.delete(note); // try again at the next event
+      detections.addAction(ep.id, `Scene ${act.sceneName}: could not run (${e.message})`);
+      log('Scene failed', `${act.sceneName}: ${e.message}`);
+    }
+  }
+
+  // The devices and scenes of one automation, within its hours.
   async function runActions(a, ep, cam, now) {
     const acts = Array.isArray(a.actions) ? a.actions : [];
     if (!acts.length) return;
@@ -122,7 +138,8 @@ function create({ db, store, activity, detections, tuya }) {
     }
     const offAfterSec = Number.isInteger(a.offAfterSec) && a.offAfterSec > 0 ? a.offAfterSec : 300;
     for (const act of acts) {
-      if (act.action === 'off') await switchOffNow(a, act, ep, cam);
+      if (act.type === 'scene') await runSceneOnce(a, act, ep, cam);
+      else if (act.action === 'off') await switchOffNow(a, act, ep, cam);
       else await switchOnFor(act, offAfterSec, ep, cam, now);
     }
   }

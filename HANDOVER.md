@@ -225,6 +225,21 @@ errors (warnings for the trust code are known).
       model on a snapshot, GPU) was offered and not chosen.
     - Tested with fake events and in the browser (area drawn, saved, detections shown);
       not yet with the owner's cameras.
+  - **Tap-to-Run scenes (2026-12-06).** Owner asked to use Tuya automations; chosen:
+    Gundil runs app scenes (the other direction, Tuya devices starting Gundil, needs Tuya's
+    message service and was not built). An action can be `{ type: 'scene', sceneId,
+    homeId, api: 'v2' | 'v1', sceneName }`; it runs once per episode (`runSceneOnce`, again
+    at the next event after a failure). `server/tuya.js`: `homes()` = `GET
+    /v1.0/users/{uid}/homes` (with a UID), else `GET /v2.0/cloud/space/child` (project
+    spaces), else the `owner_id` of the devices; `scenes()` = `GET
+    /v2.0/cloud/scene/rule?space_id=..&type=scene` (fields id, name, status), else `GET
+    /v1.1/homes/{id}/scenes` (scene_id, name, enabled); `runScene()` = `POST
+    /v2.0/cloud/scene/rule/{id}/actions/trigger` (result true/false) or `POST
+    /v1.0/homes/{home}/scenes/{id}/trigger`. The v2.0 list and trigger are from Tuya's
+    docs (2026); the uid→homes path, the v1 paths and whether a space is the app's home are
+    NOT confirmed in the docs: not yet tried with the owner's project. Routes: `GET
+    /api/tuya/scenes` (cache 60 s), `POST /api/tuya/scenes/:id/run`. UI: Smart devices →
+    "Show scenes" (Run), automation rows "Scene: ..." (optgroup) with "Run".
   - A person is reported only when the person box also moves. One event per camera at most
     every 5 s. An episode ends after 60 s without a person; each episode is one detection.
   - GPU set-up steps for the owner (driver, NVIDIA Container Toolkit, `DETECTOR_GPU=1`, Settings):
@@ -266,7 +281,7 @@ errors (warnings for the trust code are known).
   `POST /api/portal-update` (admin) writes `now` and logs "Asked for a portal update". The
   Settings card polls every 5 s after a click, shows "The portal is restarting" while the
   API is down, and reloads when the version changed.
-  Owner's choices: releases are tags `portal-v<version>` (version = `package.json`, now 1.2.0; `portal-v1.1.0` released 2026-12-06 from 1408a05, `portal-v1.2.0` (area detection, remember this device, app 1.3) from 11d9aac);
+  Owner's choices: releases are tags `portal-v<version>` (version = `package.json`, now 1.3.0 (Tap-to-Run scenes, not released yet); `portal-v1.1.0` released 2026-12-06 from 1408a05, `portal-v1.2.0` (area detection, remember this device, app 1.3) from 11d9aac);
   install at once; read-only GitHub deploy key; recorders update automatically after.
   - `.env`: `UPDATE_REPO` (SSH URL; `scripts/deploy.sh` passes `--update-repo` from the local
     git remote; `off` = no updates), `UPDATE_KEY` (default `~/.ssh/gundil-nvr-update`, made by

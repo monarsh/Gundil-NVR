@@ -437,6 +437,25 @@ An automation can watch an area of the picture instead of the whole camera. In
 
 Person detections also show how many people the AI saw at once.
 
+### Tap-to-Run scenes
+
+An automation can also run a **Tap-to-Run scene** of the Smart Life app, next to
+its devices. One scene can do what an on/off switch cannot: set the brightness
+or colour of a light, a fan speed, or an air conditioner.
+
+1. Make the scene in the Smart Life app: **Scene → Tap-to-Run**.
+2. **Settings → Smart devices → Show scenes** lists the scenes; **Run** runs one
+   now (a test).
+3. In **Add automation**, **Add device or scene**, choose **Scene: ...**. The
+   scene runs once per detection (once per activity for an area automation),
+   within the hours.
+
+The portal finds the homes through the app account UID when it is set, else
+through the project's spaces. If **Show scenes** reports "permission deny" or
+"No permissions", open the Cloud project → **Service API** and add **Smart Home
+Scene Linkage** (and the space or home management services it offers). Your own
+automations in the app keep working; the portal does not change them.
+
 The hours use the server's time zone, `TZ` in `.env` (default UTC). Every
 detection and every device switched on or off goes in the activity log too.
 The pictures are kept in the data folder (the newest 500 detections); they are

@@ -228,3 +228,15 @@ test('person rules record how many people the event saw', async () => {
   assert.strictEqual(s.eps[0].count, 3);
   assert.match(s.logs[0].detail, /3 persons, 80%/);
 });
+
+test('a scene runs once per detection', async () => {
+  const s = setup();
+  const runs = [];
+  s.db.automations[0].actions = [{ type: 'scene', sceneId: 'r1', homeId: '111', api: 'v2', sceneName: 'Kitchen mode' }];
+  const auto = create({ db: s.db, store: { save() {} }, activity: { add: (e) => s.logs.push(e) }, detections: { add: (e) => { const x = { id: 'e0', ...e, actions: [] }; s.eps.push(x); return x; }, touch() {}, addAction: (id, t) => s.eps[0].actions.push(t) }, tuya: () => ({ runScene: async (x) => runs.push(x.sceneId) }) });
+  await auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
+  await auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
+  assert.deepStrictEqual(runs, ['r1']);
+  assert.deepStrictEqual(s.eps[0].actions, ['Scene Kitchen mode ran']);
+  assert.ok(s.logs.some((l) => l.action === 'Scene run'));
+});

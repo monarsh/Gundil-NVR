@@ -73,3 +73,58 @@ test('device list: the app name, not the product name; switch names from the app
     server.close();
   }
 });
+
+test('scenes: homes from the project spaces, current scene API, older API as fallback; run', async () => {
+  const http = require('http');
+  const { createClient } = require('../tuya');
+  const calls = [];
+  const ok = (res, result) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ success: true, result })); };
+  const no = (res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ success: false, code: 1106, msg: 'permission deny' })); };
+  const server = http.createServer((req, res) => {
+    const u = req.url;
+    calls.push(`${req.method} ${u}`);
+    if (u.startsWith('/v1.0/token')) return ok(res, { access_token: 'tok', expire_time: 7200 });
+    if (u === '/v2.0/cloud/space/child') return ok(res, { data: [111, 222], page_size: 20 });
+    if (u.startsWith('/v2.0/cloud/scene/rule?') && u.includes('space_id=111')) {
+      return ok(res, { list: [{ id: 'r1', name: 'Kitchen mode', status: 'enable', type: 'scene' }, { id: 'r2', name: 'Away', status: 'disable', type: 'scene' }], has_more: false });
+    }
+    if (u.startsWith('/v2.0/cloud/scene/rule?')) return no(res); // space 222: only the older API
+    if (u === '/v1.1/homes/222/scenes') return ok(res, [{ scene_id: 'old1', name: 'Garage', enabled: true }]);
+    if (u === '/v2.0/cloud/scene/rule/r1/actions/trigger') return ok(res, true);
+    if (u === '/v1.0/homes/222/scenes/old1/trigger') return ok(res, true);
+    res.statusCode = 404; res.end('{}');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  process.env.TUYA_BASE = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const c = createClient({ region: 'eu', accessId: 'id', accessSecret: 'secret', uid: '' });
+    const list = await c.scenes();
+    assert.deepStrictEqual(list.map((x) => [x.name, x.homeId, x.api, x.enabled]), [['Away', '111', 'v2', false], ['Garage', '222', 'v1', true], ['Kitchen mode', '111', 'v2', true]]);
+    await c.runScene({ api: 'v2', homeId: '111', sceneId: 'r1' });
+    await c.runScene({ api: 'v1', homeId: '222', sceneId: 'old1' });
+    assert.ok(calls.includes('POST /v2.0/cloud/scene/rule/r1/actions/trigger'));
+    assert.ok(calls.includes('POST /v1.0/homes/222/scenes/old1/trigger'));
+  } finally {
+    delete process.env.TUYA_BASE;
+    server.close();
+  }
+});
+
+test('scenes: no permission gives a hint about the Tuya services', async () => {
+  const http = require('http');
+  const { createClient } = require('../tuya');
+  const server = http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.url.startsWith('/v1.0/token')) return res.end(JSON.stringify({ success: true, result: { access_token: 'tok', expire_time: 7200 } }));
+    if (req.url === '/v2.0/cloud/space/child') return res.end(JSON.stringify({ success: true, result: { data: [111] } }));
+    res.end(JSON.stringify({ success: false, code: 1106, msg: 'permission deny' }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  process.env.TUYA_BASE = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await assert.rejects(createClient({ region: 'eu', accessId: 'id', accessSecret: 'secret' }).scenes(), /permission deny.*Smart Home Scene Linkage/);
+  } finally {
+    delete process.env.TUYA_BASE;
+    server.close();
+  }
+});
