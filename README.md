@@ -226,7 +226,7 @@ To change the portal address, tap **Change portal address** (sign-in page or
 left menu).
 
 **Updates.** The app looks for a newer version on the portal at start and
-every 6 hours (or tap **App update** in the left menu). It asks, downloads the
+every hour, also while it stays open (or tap **App update** in the left menu). It asks, downloads the
 APK from the portal, checks its checksum and signing key, and opens Android's
 install screen. The first time, Android asks you to allow **Install unknown
 apps** for Gundil NVR. A new app version reaches the phones when you deploy the

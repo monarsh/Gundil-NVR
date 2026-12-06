@@ -163,7 +163,7 @@ public class MainActivity extends Activity {
             Trust.Result r = trust.check(o);
             runOnUiThread(() -> {
                 if (!o.equals(origin)) return;
-                if (r.ok) { openPortal(); updater.check(o, false); }
+                if (r.ok) { openPortal(); updater.startHourly(o); }
                 else if (r.offer != null) askTrust(r.offer);
                 else showMessage(r.error);
             });
@@ -310,7 +310,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updater.resume();
-        if (web != null && origin != null) updater.check(origin, false);
+        if (web != null && origin != null) updater.startHourly(origin);
     }
 
     @Override
@@ -322,6 +322,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        updater.stopHourly();
         CookieManager.getInstance().flush();
     }
 

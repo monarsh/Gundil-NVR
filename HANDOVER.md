@@ -82,7 +82,7 @@ errors (warnings for the trust code are known).
   `android/test/FormatCheck.java` and checks the answers (skipped without javac).
 - `Updater.java`: self update. `android/build.sh` writes `public/download/gundil-nvr.json`
   (`versionCode`, `versionName`, `sha256`); the portal serves it as `GET /api/app/android`
-  (public). The app checks at start/resume every 6 h (or `GundilApp.checkUpdate()`, the
+  (public). The app checks at start/resume and every hour while open (1.2+; 1.1: 6 h) (or `GundilApp.checkUpdate()`, the
   "App update" button), asks (Update / Later / Skip this version), downloads through
   `Trust.open()` (the saved root), checks SHA-256 and that the APK's signers equal its own,
   then a `PackageInstaller` session; `STATUS_PENDING_USER_ACTION` opens Android's confirm
@@ -486,7 +486,7 @@ switch works (light, plug, fan, ...).
 (router DNS `nvr.lan`, `--local-hosts "192.168.70.2 nvr.lan"`, local CA installed). The
 Android app works on the IP address.
 
-**Android app (2026-12-06):** version 1.1 (versionCode 5; self update). Releases: `android-v1.0` (versionCode 4) and `android-v1.1`, `public/download/gundil-nvr.apk`
+**Android app (2026-12-06):** version 1.2 (versionCode 6; self update every hour). Releases: `android-v1.0` (versionCode 4) and `android-v1.1`, `public/download/gundil-nvr.apk`
 (88 KB). Signed with the owner's release key (`CN=Gundil NVR`, certificate SHA-256
 `006e0eff3920c7ed9640e07d215ccfc634c8f5b20d872d5f20ccb8cc1547a7b1`). The keystore and password
 are NOT in git: the owner keeps them. A later session needs them from the owner to build an

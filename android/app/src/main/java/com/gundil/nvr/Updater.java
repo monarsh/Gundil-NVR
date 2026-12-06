@@ -37,7 +37,7 @@ import java.util.Arrays;
  * installer (the user confirms there).
  */
 final class Updater {
-    private static final long CHECK_EVERY_MS = 6 * 3600 * 1000L;
+    private static final long CHECK_EVERY_MS = 3600 * 1000L;   // every hour (and the App update button)
     private static final String ACTION = "com.gundil.nvr.INSTALL_STATUS";
     private final Activity activity;
     private final SharedPreferences prefs;
@@ -51,7 +51,25 @@ final class Updater {
         this.trust = trust;
     }
 
-    /** At most every 6 hours, unless `now`. Off the main thread. */
+    private final android.os.Handler hourly = new android.os.Handler(android.os.Looper.getMainLooper());
+    private String hourlyOrigin;
+    private final Runnable hourlyCheck = new Runnable() {
+        public void run() {
+            if (hourlyOrigin != null) check(hourlyOrigin, false);
+            hourly.postDelayed(this, CHECK_EVERY_MS);
+        }
+    };
+
+    /** Checks now (if due) and then every hour while the app is open. */
+    void startHourly(String origin) {
+        hourlyOrigin = origin;
+        hourly.removeCallbacks(hourlyCheck);
+        hourly.post(hourlyCheck);
+    }
+
+    void stopHourly() { hourly.removeCallbacks(hourlyCheck); }
+
+    /** At most once an hour, unless `now`. Off the main thread. */
     void check(String origin, boolean now) {
         if (busy) return;
         long last = prefs.getLong("updateChecked", 0);
@@ -216,6 +234,7 @@ final class Updater {
     private static Intent legacyIntent(Intent i) { return i.getParcelableExtra(Intent.EXTRA_INTENT); }
 
     void close() {
+        stopHourly();
         if (receiver != null) { try { activity.unregisterReceiver(receiver); } catch (Exception ignored) { } receiver = null; }
     }
 
