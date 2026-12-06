@@ -229,7 +229,9 @@ Build (JDK 17+, Android SDK platform 35):
 ANDROID_HOME=~/android-sdk ANDROID_KEYSTORE=~/gundil-nvr-release.jks ANDROID_KEYSTORE_PASSWORD=... android/build.sh
 ```
 
-It writes `public/download/gundil-nvr.apk`; the next deploy serves it. Keep
+It writes `public/download/gundil-nvr.apk`; the next deploy serves it. Pushing
+a new APK to `main` also publishes it as the GitHub release `android-v<versionName>`
+(workflow **Android release**, once per version). Keep
 the keystore and its password outside git. Android installs an update only
 when it has the same signature. Raise `versionCode` in `android/app/build.gradle`
 for each new APK.

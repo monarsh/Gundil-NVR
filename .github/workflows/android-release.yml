@@ -1,0 +1,80 @@
+# Publish the Android app (public/download/gundil-nvr.apk) as a GitHub release
+# android-v<versionName>, for example android-v1.0. The APK is built and signed
+# outside GitHub (android/build.sh, with the owner's key), then committed; this
+# workflow only publishes it, so the signing key never goes to GitHub.
+#
+# Start it in one of three ways:
+#   - push a new APK to main (the release is made once per version);
+#   - push a tag android-v<version>;
+#   - Actions -> Android release -> Run workflow.
+# The version is versionName in android/app/build.gradle.
+name: Android release
+
+on:
+  push:
+    branches: [main]
+    paths: ['public/download/gundil-nvr.apk']
+    tags: ['android-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n "s/^ *versionName '\(.*\)'/\1/p" android/app/build.gradle)"
+          code="$(sed -n 's/^ *versionCode \([0-9]*\)/\1/p' android/app/build.gradle)"
+          [ -n "$version" ] && [ -n "$code" ] || { echo "No versionName/versionCode in android/app/build.gradle"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "android-v$version" ]; then
+            echo "The tag ${GITHUB_REF_NAME} does not match the app version $version."
+            exit 1
+          fi
+          # One release per version: a later push of the same version does not replace it.
+          if [ "${GITHUB_REF_TYPE}" != tag ] && curl -fsS -o /dev/null -H "Authorization: Bearer $GH_TOKEN" \
+               "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/android-v$version"; then
+            echo "Release android-v$version exists already: raise versionName for a new one."
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+          mkdir -p android-dist
+          cp public/download/gundil-nvr.apk "android-dist/Gundil-NVR-$version.apk"
+          (cd android-dist && sha256sum "Gundil-NVR-$version.apk" > SHA256SUMS)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the release
+        if: steps.version.outputs.skip != '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Gundil NVR for Android ${{ steps.version.outputs.version }}
+          make_latest: false
+          body: |
+            Gundil NVR for Android ${{ steps.version.outputs.version }} (build ${{ steps.version.outputs.code }}), Android 11 and newer.
+
+            - Install: open `Gundil-NVR-${{ steps.version.outputs.version }}.apk` on the phone and allow the install.
+              It installs over an earlier version and keeps its settings.
+            - First start: type the portal address (for example `https://192.168.70.2`), check the
+              certificate fingerprint with Settings → HTTPS on the local network, and tap Trust.
+            - Fingerprint sign-in: sign in with the password, then Fingerprint sign-in → Add this device.
+            - `SHA256SUMS` holds the checksum of the file.
+
+            The portal also offers the app on its sign-in page in Chrome on Android.
+          files: |
+            android-dist/Gundil-NVR-${{ steps.version.outputs.version }}.apk
+            android-dist/SHA256SUMS
+          fail_on_unmatched_files: true
