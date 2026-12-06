@@ -194,8 +194,14 @@ errors (warnings for the trust code are known).
   - Sound already plays through WebRTC when the camera sends G.711 or Opus (Tapo: G.711).
   - Tested with a fake Tapo-like camera (`server/tests/onvif.test.js`), not yet with the
     owner's Tapo.
-- **Automatic portal updates (2026-12-06)**: `scripts/self-update.sh` on the server, hourly
-  from cron (line tagged `# gundil-nvr-self-update`, minute from a checksum of the folder).
+- **Automatic portal updates (2026-12-06)**: `scripts/self-update.sh --cron` on the server,
+  every minute from cron (line tagged `# gundil-nvr-self-update`). It exits at once unless
+  `.update/request/now` exists (the Settings button) or `status.json` is older than 59 min.
+  A request also deletes `failed-version` (try again). `.update/request` is chmod 777 and
+  mounted read-write into the app at `/update-request` (the app user is not the host user);
+  `POST /api/portal-update` (admin) writes `now` and logs "Asked for a portal update". The
+  Settings card polls every 5 s after a click, shows "The portal is restarting" while the
+  API is down, and reloads when the version changed.
   Owner's choices: releases are tags `portal-v<version>` (version = `package.json`, now 1.1.0);
   install at once; read-only GitHub deploy key; recorders update automatically after.
   - `.env`: `UPDATE_REPO` (SSH URL; `scripts/deploy.sh` passes `--update-repo` from the local

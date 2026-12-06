@@ -255,13 +255,16 @@ updates the recorders.
   `package.json`. Make one in GitHub: **Actions → Portal release → Run
   workflow** (after raising `version` in `package.json` on `main`).
 - Every hour, `scripts/self-update.sh` on the server looks for a newer
-  release. It saves the current files, installs the release, and deploys it.
+  release. **Settings → Portal updates → Check for updates now** (or **Update
+  now**) makes it look within about a minute; it also tries again a version
+  that failed before. It saves the current files, installs the release, and deploys it.
   If the dashboard does not start, it puts the old version back and does not
   try that version again.
 - Set up once: `scripts/deploy.sh` makes a read-only SSH key on the server
   and prints it. Add it in GitHub: repository → **Settings → Deploy keys →
   Add deploy key**, with **Allow write access** off. The deploy also adds the
-  hourly cron line (it needs `cron`: `sudo apt install cron`).
+  cron line (every minute; it checks GitHub once an hour or after a click). It
+  needs `cron`: `sudo apt install cron`.
 - **Settings → Portal updates** shows the version and the last check. The
   log is `.update/update.log` in the server's Gundil-NVR folder.
 - `.env` and the data volume stay as they are. Turn updates off with

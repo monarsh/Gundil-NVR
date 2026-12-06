@@ -1678,7 +1678,7 @@ async function settingsView(main) {
     automationSection,
     recorderSection,
     backupSection()));
-  cleanup = () => clearTimeout(automationTimer);
+  cleanup = () => { clearTimeout(automationTimer); clearTimeout(portalUpdateTimer); };
   loadDevicesSection();
   automationSection.replaceChildren();
   loadAutomationSection();
@@ -1702,22 +1702,64 @@ function localHttpsSection() {
 }
 
 // ---------- Settings → Portal updates ----------
-// The server installs new releases by itself (scripts/self-update.sh, hourly).
+// The server installs new releases by itself (scripts/self-update.sh: once an
+// hour, or within a minute of "Check for updates now").
+let portalUpdateTimer = null;
 function portalUpdateSection() {
-  const sec = h('section', { class: 'card settings-section' }, h('h2', {}, 'Portal updates'));
-  api('GET', '/api/portal-update').then((u) => {
+  const sec = h('section', { class: 'card settings-section' });
+  const startVersion = { v: null };
+  let waiting = false;           // asked: show progress until the check is done
+  let since = 0;
+  function draw(u, note) {
     const s = u.status;
-    const chip = !s ? null
-      : s.state === 'ok' ? h('span', { class: 'chip ok' }, 'up to date')
-        : s.state === 'available' ? h('span', { class: 'chip warn' }, `version ${s.latest} available`)
-          : s.state === 'updating' ? h('span', { class: 'chip warn' }, 'updating')
-            : s.state === 'off' ? h('span', { class: 'chip' }, 'off')
-              : h('span', { class: 'chip err' }, s.state);
-    sec.append(
+    if (startVersion.v == null) startVersion.v = u.version;
+    const chip = waiting ? h('span', { class: 'chip warn' }, 'checking')
+      : !s ? null
+        : s.state === 'ok' ? h('span', { class: 'chip ok' }, 'up to date')
+          : s.state === 'available' ? h('span', { class: 'chip warn' }, `version ${s.latest} available`)
+            : s.state === 'updating' ? h('span', { class: 'chip warn' }, 'updating')
+              : s.state === 'off' ? h('span', { class: 'chip' }, 'off')
+                : h('span', { class: 'chip err' }, s.state);
+    const btn = h('button', { class: 'btn primary', type: 'button', disabled: waiting || !u.canRequest || (s && s.state === 'off') }, s && s.state === 'available' ? 'Update now' : 'Check for updates now');
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        const r = await api('POST', '/api/portal-update');
+        waiting = true;
+        since = Date.now();
+        draw(r);
+        poll();
+      } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
+    });
+    sec.replaceChildren(
+      h('h2', {}, 'Portal updates'),
       h('p', {}, `Version ${u.version} `, chip),
-      s ? h('p', { class: 'muted small' }, s.message, ` Last check: ${new Date(s.checkedAt).toLocaleString()}.`)
-        : h('p', { class: 'muted small' }, 'Automatic updates are not set up on this server yet. Deploy once with scripts/deploy.sh; it sets them up.'),
-      h('p', { class: 'muted small' }, 'The server looks for a new release every hour and installs it by itself. If the new version does not start, it goes back to this one. Recorders then take the new recorder program (Update recorders automatically).'));
+      note ? h('p', { class: 'small' }, note)
+        : s ? h('p', { class: 'muted small' }, s.message, ` Last check: ${new Date(s.checkedAt).toLocaleString()}.`)
+          : h('p', { class: 'muted small' }, 'Automatic updates are not set up on this server yet. Deploy once with scripts/deploy.sh; it sets them up.'),
+      h('div', { class: 'settings-actions' }, btn),
+      h('p', { class: 'muted small' }, 'The server looks for a new release every hour and installs it by itself; the button does it now (within about a minute). If the new version does not start, the server goes back to this one. Recorders then take the new recorder program (Update recorders automatically).'));
+  }
+  // After a click: until the check is done, or the portal restarted into a new version.
+  function poll() {
+    clearTimeout(portalUpdateTimer);
+    if (!sec.isConnected) return;
+    portalUpdateTimer = setTimeout(async () => {
+      try {
+        const u = await api('GET', '/api/portal-update');
+        if (u.version !== startVersion.v) { toast(`Portal updated to version ${u.version}. Reloading …`, 'ok'); setTimeout(() => location.reload(), 1500); return; }
+        const done = !u.requested && u.status && new Date(u.status.checkedAt).getTime() >= since - 5000 && u.status.state !== 'updating';
+        if (done || Date.now() - since > 15 * 60 * 1000) { waiting = false; draw(u); return; }
+        draw(u, u.status && u.status.state === 'updating' ? `${u.status.message} The portal restarts at the end; this page reloads then.` : 'Asked the server. It checks within about a minute …');
+      } catch {
+        draw({ version: startVersion.v, status: null, canRequest: false }, 'The portal is restarting with the new version …');
+      }
+      poll();
+    }, 5000);
+  }
+  api('GET', '/api/portal-update').then((u) => {
+    if (u.requested) { waiting = true; since = new Date(u.requested).getTime(); poll(); }
+    draw(u);
   }).catch((e) => sec.append(h('p', { class: 'muted small' }, e.message)));
   return sec;
 }

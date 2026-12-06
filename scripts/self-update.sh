@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Portal self update. Runs ON THE SERVER, every hour from cron (scripts/remote-deploy.sh
-# installs the cron line), in the Gundil-NVR folder:
+# Portal self update. Runs ON THE SERVER, in the Gundil-NVR folder:
 #
 #   scripts/self-update.sh          # install a newer release if there is one
 #   scripts/self-update.sh --check  # only look, change nothing
+#   scripts/self-update.sh --cron   # from cron, every minute: runs when an admin
+#                                   # clicked "Check for updates now" in Settings
+#                                   # (.update/request/now), else once an hour
 #
 # A release is a git tag portal-v<version> in the GitHub repository (UPDATE_REPO in
 # .env, read with the read-only deploy key UPDATE_KEY). When its version is newer
@@ -22,6 +24,17 @@ cd "$DIR"
 U="$DIR/.update"
 mkdir -p "$U"
 
+# --cron: most minutes there is nothing to do; decide before anything else.
+REQUESTED=""
+if [ "${1:-}" = "--cron" ]; then
+  if [ -f "$U/request/now" ]; then
+    REQUESTED=1
+  elif [ -f "$U/status.json" ] && [ -z "$(find "$U/status.json" -mmin +59 2>/dev/null)" ]; then
+    exit 0   # checked within the hour
+  fi
+fi
+export GUNDIL_REQUESTED="${GUNDIL_REQUESTED:-$REQUESTED}"
+
 # An update replaces this file while it runs; bash reads scripts as it goes,
 # so run from a copy.
 if [ "${GUNDIL_SELF_UPDATE_COPY:-}" != 1 ]; then
@@ -34,6 +47,11 @@ CHECK_ONLY=""
 
 exec 9>"$U/lock"
 flock -n 9 || { echo "Another update is running."; exit 0; }
+# An admin asked: take the request, and try again a version that failed before.
+if [ -n "${GUNDIL_REQUESTED:-}" ]; then
+  echo "$(date -u +%FT%TZ) requested in Settings: $(head -c 200 "$U/request/now" 2>/dev/null | tr -d '\000-\037')"
+  rm -f "$U/request/now" "$U/failed-version"
+fi
 
 # Keep the log small.
 if [ -f "$U/update.log" ] && [ "$(wc -c < "$U/update.log")" -ge 1000000 ]; then

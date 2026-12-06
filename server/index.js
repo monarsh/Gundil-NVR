@@ -584,10 +584,25 @@ route('GET', '/api/https/local-ca.crt', 'public', async (req, res) => {
 // mounted read-only at /update.
 const PORTAL_VERSION = require('../package.json').version;
 const UPDATE_STATUS = process.env.UPDATE_STATUS || '/update/status.json';
-route('GET', '/api/portal-update', 'admin', async (req, res) => {
+const UPDATE_REQUEST = process.env.UPDATE_REQUEST || '/update-request/now';
+function portalUpdateView() {
   let st = null;
   try { st = JSON.parse(fs.readFileSync(UPDATE_STATUS, 'utf8')); } catch { /* not set up */ }
-  send(res, 200, { version: PORTAL_VERSION, status: st });
+  let requested = null;
+  try { requested = fs.statSync(UPDATE_REQUEST).mtime.toISOString(); } catch { /* none */ }
+  return { version: PORTAL_VERSION, status: st, requested, canRequest: fs.existsSync(path.dirname(UPDATE_REQUEST)) };
+}
+route('GET', '/api/portal-update', 'admin', async (req, res) => send(res, 200, portalUpdateView()));
+// "Check for updates now": the server's cron job (every minute) sees the file,
+// checks GitHub and installs a newer release.
+route('POST', '/api/portal-update', 'admin', async (req, res, { user }) => {
+  try {
+    fs.writeFileSync(UPDATE_REQUEST, `${user.username} ${new Date().toISOString()}\n`);
+  } catch {
+    throw new HttpError(409, 'This server is not set up for updates from here yet: deploy once with scripts/deploy.sh.');
+  }
+  logActivity(req, user, 'Asked for a portal update', `version ${PORTAL_VERSION} now`);
+  send(res, 200, portalUpdateView());
 });
 
 // ---------- Android app ----------

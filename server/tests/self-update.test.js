@@ -64,6 +64,18 @@ test('self update: installs a newer release, rolls back a broken one', { skip },
     assert.strictEqual(again.state, 'failed');
     assert.strictEqual(fs.readFileSync(path.join(tmp, 'deployed.txt'), 'utf8').trim().split('\n').length, 3, 'no new attempt');
 
+    // From cron: nothing within the hour; a click in Settings (request file)
+    // checks at once and tries the failed version again.
+    const before = fs.readFileSync(path.join(srv, '.update', 'status.json'), 'utf8');
+    run('--cron');
+    assert.strictEqual(fs.readFileSync(path.join(srv, '.update', 'status.json'), 'utf8'), before, 'no check within the hour');
+    fs.mkdirSync(path.join(srv, '.update', 'request'), { recursive: true });
+    fs.writeFileSync(path.join(srv, '.update', 'request', 'now'), 'admin 2026-12-06T05:00:00Z');
+    const asked = run('--cron');
+    assert.strictEqual(asked.state, 'failed', '1.2.0 is tried again and fails again');
+    assert.strictEqual(fs.readFileSync(path.join(tmp, 'deployed.txt'), 'utf8').trim().split('\n').length, 5);
+    assert.ok(!fs.existsSync(path.join(srv, '.update', 'request', 'now')), 'the request is taken');
+
     // A newer fixed release goes in.
     release(repo, work, '1.2.1', true);
     assert.deepStrictEqual([run().state, run().current], ['ok', '1.2.1']);

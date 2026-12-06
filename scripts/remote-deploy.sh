@@ -92,7 +92,10 @@ if [ -z "$(env_value DETECTOR_TOKEN)" ]; then
 fi
 # Self update: the folder the portal shows the update status from (mounted
 # read-only into the app). Made here, so it belongs to this user, not root.
-mkdir -p .update
+# .update/request is the app's only writable place here: the "Check for
+# updates now" button leaves a file in it (the app runs as another user).
+mkdir -p .update/request
+chmod 777 .update/request
 # Where releases come from (portal-v* tags). Set once from the deploying
 # computer's git remote; UPDATE_REPO=off in .env turns updates off.
 if [ -n "$UPDATE_REPO_ARG" ] && [ -z "$(env_value UPDATE_REPO)" ]; then
@@ -231,7 +234,8 @@ for h in $LOCAL_HOSTS; do
   if [ "$code" = 401 ] || [ "$code" = 200 ]; then echo "https://$h is up."; else echo "WARNING: https://$h does not answer yet. Caddy's log: docker logs $(compose ps -q caddy)"; fi
 done
 
-# 3c. Automatic portal updates (scripts/self-update.sh, every hour from cron).
+# 3c. Automatic portal updates (scripts/self-update.sh from cron: every minute it
+# looks for a request from Settings, and checks GitHub once an hour).
 UPDATE_REPO="$(env_value UPDATE_REPO)"
 if [ -n "$UPDATE_REPO" ] && [ "$UPDATE_REPO" != off ] && ! command -v git >/dev/null 2>&1; then
   echo "WARNING: automatic updates need git on this server: sudo apt install git, then deploy again."
@@ -243,10 +247,9 @@ elif [ -n "$UPDATE_REPO" ] && [ "$UPDATE_REPO" != off ]; then
       || echo "WARNING: could not make the update key $KEY (is ssh-keygen installed? sudo apt install openssh-client)."
   fi
   if command -v crontab >/dev/null 2>&1; then
-    MIN=$(( $(printf '%s' "$PWD" | cksum | cut -d' ' -f1) % 60 ))
-    LINE="$MIN * * * * cd '$PWD' && bash scripts/self-update.sh >> .update/update.log 2>&1 # gundil-nvr-self-update"
+    LINE="* * * * * cd '$PWD' && bash scripts/self-update.sh --cron >> .update/update.log 2>&1 # gundil-nvr-self-update"
     { crontab -l 2>/dev/null | grep -v 'gundil-nvr-self-update' || true; echo "$LINE"; } | crontab -
-    echo "Automatic updates: every hour at minute $MIN (releases portal-v* from $UPDATE_REPO)."
+    echo "Automatic updates: every hour, and within a minute of \"Check for updates now\" (releases portal-v* from $UPDATE_REPO)."
   else
     echo "WARNING: automatic updates need cron: sudo apt install cron, then deploy again."
   fi
