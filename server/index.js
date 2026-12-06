@@ -14,6 +14,7 @@ const makeRecorderSync = require('./recorder-sync');
 const onvif = require('./onvif');
 const branding = require('./branding');
 const { TapoTalk, TapoError } = require('./tapo-talk');
+const webauthn = require('./webauthn');
 
 const { db } = store;
 const PORT = Number(process.env.PORT) || 3000;
@@ -195,7 +196,7 @@ setInterval(() => {
 const canAccessGroup = (user, groupId) =>
   user.role === 'admin' || !user.groupIds || user.groupIds.length === 0 || user.groupIds.includes(groupId);
 const visibleGroups = (user) => db.groups.filter((g) => canAccessGroup(user, g.id));
-const publicUser = (u) => ({ id: u.id, username: u.username, role: u.role, groupIds: u.groupIds || [], mustChangePassword: !!u.mustChangePassword, canRecordings: canRecordings(u), canLive: canLive(u), access: accessOf(u) });
+const publicUser = (u) => ({ id: u.id, username: u.username, role: u.role, groupIds: u.groupIds || [], mustChangePassword: !!u.mustChangePassword, canRecordings: canRecordings(u), canLive: canLive(u), access: accessOf(u), passkeys: (u.passkeys || []).length });
 // Recordings at remote sites: admins always; operators and viewers only when
 // an admin enabled it for them.
 function canRecordings(u) { return u.role === 'admin' || (['operator', 'viewer'].includes(u.role) && !!u.canRecordings); }
@@ -270,13 +271,103 @@ route('POST', '/api/login', 'public', async (req, res) => {
     logActivity(req, String(body.username || '').trim().toLowerCase() || '(blank)', 'Failed sign-in', user ? 'Wrong password' : 'Unknown username');
     throw new HttpError(401, 'Wrong username or password');
   }
+  startSession(req, res, user);
+});
+function startSession(req, res, user, detail = '') {
   const token = crypto.randomBytes(32).toString('base64url');
   const ttl = Math.round(db.settings.sessionHours * 3600);
   db.sessions = db.sessions.filter((s) => s.exp > Date.now());
   db.sessions.push({ h: sha256(token), userId: user.id, exp: Date.now() + ttl * 1000, seen: Date.now() });
   store.save();
-  logActivity(req, user, 'Signed in');
+  logActivity(req, user, 'Signed in', detail);
   send(res, 200, { user: publicUser(user) }, { 'set-cookie': sessionCookie(token, ttl) });
+}
+
+// --- fingerprint sign-in (passkeys, WebAuthn) ---
+// The device checks the fingerprint, face or PIN and signs a one-time
+// challenge; the portal keeps only the public key, in user.passkeys.
+// Passkeys belong to the address they were added on (rpId): a name, not an IP.
+const challenges = new webauthn.Challenges();
+function relyingParty(req) {
+  const secure = !!req.socket.encrypted || (TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https');
+  try { return webauthn.relyingParty(req.headers.host, secure); } catch (e) { throw new HttpError(400, e.message); }
+}
+async function webauthnStep(fn) {
+  try { return await fn(); } catch (e) {
+    if (e instanceof webauthn.WebAuthnError) throw new HttpError(400, e.message);
+    throw e;
+  }
+}
+const passkeyName = (v) => text(v, 'Name', { max: 60, required: false }) || 'Passkey';
+const publicPasskey = (k) => ({ id: k.id, name: k.name, rpId: k.rpId, created: k.created, lastUsed: k.lastUsed || null });
+
+route('GET', '/api/passkeys', 'user', async (req, res, { user }) => {
+  send(res, 200, (user.passkeys || []).map(publicPasskey));
+});
+route('POST', '/api/passkeys/options', 'user', async (req, res, { user }) => {
+  const rp = relyingParty(req);
+  if ((user.passkeys || []).length >= 20) throw new HttpError(409, 'This account already has 20 passkeys (the maximum)');
+  const challenge = challenges.make({ purpose: 'add', userId: user.id, ...rp });
+  send(res, 200, {
+    challenge,
+    rp: { id: rp.rpId, name: `Gundil ${db.settings.appName || 'NVR'}` },
+    user: { id: Buffer.from(user.id).toString('base64url'), name: user.username, displayName: user.username },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -8 }, { type: 'public-key', alg: -257 }],
+    authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
+    excludeCredentials: (user.passkeys || []).filter((k) => k.rpId === rp.rpId).map((k) => ({ type: 'public-key', id: k.id })),
+    attestation: 'none',
+    timeout: 120000,
+  });
+});
+route('POST', '/api/passkeys', 'user', async (req, res, { user }) => {
+  const body = await readJson(req);
+  const name = passkeyName(body.name);
+  const ch = challenges.take(webauthn.challengeOf(body.clientDataJSON));
+  if (!ch || ch.purpose !== 'add' || ch.userId !== user.id) throw new HttpError(400, 'The passkey request expired. Try again.');
+  const key = await webauthnStep(() => webauthn.verifyRegistration(body, { challenge: webauthn.challengeOf(body.clientDataJSON), origin: ch.origin, rpId: ch.rpId }));
+  if (db.users.some((u) => (u.passkeys || []).some((k) => k.id === key.id))) throw new HttpError(409, 'This passkey is already added');
+  user.passkeys = [...(user.passkeys || []), { id: key.id, name, rpId: ch.rpId, publicKey: key.publicKey, alg: key.alg, counter: key.counter, created: new Date().toISOString() }];
+  store.save();
+  logActivity(req, user, 'Added fingerprint sign-in', `${name} (${ch.rpId})`);
+  send(res, 201, publicPasskey(user.passkeys[user.passkeys.length - 1]));
+});
+route('DELETE', '/api/passkeys/:id', 'user', async (req, res, { user, params }) => {
+  const k = (user.passkeys || []).find((x) => x.id === params.id);
+  if (!k) throw new HttpError(404, 'Passkey not found');
+  user.passkeys = user.passkeys.filter((x) => x !== k);
+  store.save();
+  logActivity(req, user, 'Removed fingerprint sign-in', k.name);
+  send(res, 200, { ok: true });
+});
+route('POST', '/api/login/passkey/options', 'public', async (req, res) => {
+  if (throttled(clientIp(req))) throw new HttpError(429, 'Too many failed attempts. Try again in a few minutes.');
+  const rp = relyingParty(req);
+  send(res, 200, { challenge: challenges.make({ purpose: 'login', ...rp }), rpId: rp.rpId, userVerification: 'required', timeout: 120000 });
+});
+route('POST', '/api/login/passkey', 'public', async (req, res) => {
+  const ip = clientIp(req);
+  if (throttled(ip)) throw new HttpError(429, 'Too many failed attempts. Try again in a few minutes.');
+  const body = await readJson(req);
+  const challenge = webauthn.challengeOf(body.clientDataJSON);
+  const ch = challenges.take(challenge);
+  if (!ch || ch.purpose !== 'login') throw new HttpError(400, 'The sign-in request expired. Try again.');
+  const user = db.users.find((u) => (u.passkeys || []).some((k) => k.id === body.id && k.rpId === ch.rpId));
+  if (!user) {
+    recordFailure(ip);
+    logActivity(req, '(passkey)', 'Failed sign-in', 'Unknown passkey');
+    throw new HttpError(401, 'This passkey is not known here. Sign in with your password and add it again.');
+  }
+  const key = user.passkeys.find((k) => k.id === body.id);
+  try {
+    const r = await webauthnStep(() => webauthn.verifyAssertion(body, { challenge, origin: ch.origin, rpId: ch.rpId }, key));
+    key.counter = r.counter;
+  } catch (e) {
+    recordFailure(ip);
+    logActivity(req, user.username, 'Failed sign-in', `Passkey: ${e.message}`);
+    throw e;
+  }
+  key.lastUsed = new Date().toISOString();
+  startSession(req, res, user, `Fingerprint (${key.name})`);
 });
 
 route('POST', '/api/logout', 'public', async (req, res, { query }) => {
@@ -732,6 +823,16 @@ route('PUT', '/api/users/:id', 'admin', async (req, res, { user, params }) => {
   store.save();
   forgetInitialPassword();
   logActivity(req, user, 'Edited user', `${oldName}${what.length ? ': ' + what.join(', ') : ' (no changes)'}`);
+  send(res, 200, publicUser(u));
+});
+// For a lost phone: removes every passkey of the account.
+route('DELETE', '/api/users/:id/passkeys', 'admin', async (req, res, { user, params }) => {
+  const u = db.users.find((x) => x.id === params.id);
+  if (!u) throw new HttpError(404, 'User not found');
+  const n = (u.passkeys || []).length;
+  u.passkeys = [];
+  store.save();
+  logActivity(req, user, 'Removed fingerprint sign-in', `${u.username}: all ${n}`);
   send(res, 200, publicUser(u));
 });
 route('DELETE', '/api/users/:id', 'admin', async (req, res, { user, params }) => {

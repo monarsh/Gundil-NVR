@@ -153,6 +153,25 @@ Two programs:
   - Sound already plays through WebRTC when the camera sends G.711 or Opus (Tapo: G.711).
   - Tested with a fake Tapo-like camera (`server/tests/onvif.test.js`), not yet with the
     owner's Tapo.
+- **Fingerprint sign-in (passkeys, WebAuthn)**: `server/webauthn.js` (no deps: small CBOR
+  decoder, authenticator data, COSE key → SPKI, ES256/EdDSA/RS256 checks, one-time 2-minute
+  challenges). No attestation check (`attestation: 'none'`); user verification required;
+  discoverable keys (sign-in without a username).
+  - Stored in `user.passkeys[]`: `{id, name, rpId, publicKey (SPKI base64), alg, counter,
+    created, lastUsed}`. The `rpId` is the request's host name; `origin` is
+    `https://<Host>` (via `X-Forwarded-Proto` with `TRUST_PROXY`). IP addresses are refused
+    (browsers refuse them too); http only on `localhost`.
+  - Routes: `GET/POST /api/passkeys`, `POST /api/passkeys/options`, `DELETE
+    /api/passkeys/:id` (own), `DELETE /api/users/:id/passkeys` (admin, lost phone),
+    `POST /api/login/passkey/options` and `/api/login/passkey` (public, same failure throttle
+    as the password). `publicUser` gives the count (`passkeys`). Sign-in goes through
+    `startSession()`, as the password does; activity "Signed in", detail "Fingerprint (name)".
+  - Page: sidebar button "Fingerprint sign-in" (`passkeysDialog()`), sign-in page button
+    "Sign in with fingerprint", Users chip "fingerprint ×N" and "Remove fingerprints".
+  - Tested: `server/tests/webauthn.test.js` (software authenticator), and Chromium with a
+    virtual authenticator on `http://localhost` (add, sign out, sign in, activity, the IP
+    message). Not tested on a real phone. Chrome also refuses WebAuthn while a certificate
+    warning shows: the owner needs a name (e.g. `nvr.lan`) and the local CA installed.
 - **Automatic HTTPS (Caddy)**: `Caddyfile` + `docker-compose.https.yml` (image
   `caddy:2.11.9-alpine`, `network_mode: host` on ports 80, 443 TCP and 443 UDP, volumes
   `caddy_data` and `caddy_config`). Caddy proxies to `APP_UPSTREAM`
@@ -377,6 +396,9 @@ switch works (light, plug, fan, ...).
   camera and switched the device off. Tuya signing matches Tuya's documented examples.
 - Not tested: a real Tuya account and device, a real camera, an NVIDIA GPU. The owner sets up
   the Tuya project (README, section Person detection and smart devices).
+
+**Fingerprint sign-in (2026-12-06):** done; needs a name, not `192.168.70.2`. The owner adds
+`nvr.lan` (router DNS, `--local-hosts "192.168.70.2 nvr.lan"`) and installs the local CA.
 
 **Portal deploy:** the portal on the owner's server does not run this version yet. The owner
 runs `scripts/deploy.sh user@server`.

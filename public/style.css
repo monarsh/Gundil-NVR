@@ -453,3 +453,8 @@ input[type="color"] { width: 64px; height: 34px; padding: 2px; background: var(-
 .login-ca:empty { display: none; }
 .ca-steps ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13px; }
 .ca-steps code, .settings-section code, dialog code { font-size: 11px; word-break: break-all; }
+
+/* Fingerprint sign-in (passkeys) */
+
+.passkey-add { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.passkey-add .field { flex: 1; min-width: 180px; }

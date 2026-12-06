@@ -503,6 +503,8 @@ function render() {
         h('div', { class: 'user-chip' },
           h('button', { class: 'btn small', onclick: changePassword }, 'Change password'),
           h('button', { class: 'btn small danger', onclick: () => signOut() }, 'Logout')),
+        h('div', { class: 'user-chip' },
+          h('button', { class: 'btn small wide', onclick: passkeysDialog }, 'Fingerprint sign-in')),
         h('div', { class: 'conn pending', id: 'conn', title: 'Streaming gateway status' }, h('span', { class: 'conn-dot' }), h('span', {}, 'checking…')))),
     main);
   if (lastGateway == null) getStatus().catch(() => setConn(false));
@@ -587,6 +589,88 @@ function passwordWithEye(input) {
   return h('div', { class: 'pw-wrap' }, input, btn);
 }
 
+// ---------- fingerprint sign-in (passkeys) ----------
+// The device checks the fingerprint, face or PIN; the portal checks the
+// signature. Browsers allow passkeys only on https:// names, not IP addresses.
+const b64uToBuf = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)).buffer;
+const bufToB64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const passkeysSupported = () => !!(window.PublicKeyCredential && navigator.credentials);
+const PASSKEY_NAME_HINT = 'Fingerprint sign-in needs a name for this portal, not an IP address, for example https://nvr.lan.';
+const onIpAddress = () => /^[\d.]+$/.test(location.hostname) || location.hostname.includes(':') || location.hostname.startsWith('[');
+function passkeyError(err) {
+  if (err && err.name === 'NotAllowedError') return new Error('Cancelled, or the device did not confirm.');
+  if (err && err.name === 'InvalidStateError') return new Error('This device already has a passkey for this account.');
+  if (err && err.name === 'SecurityError') return new Error('The browser refused: open the portal by its name over https://, with a trusted certificate.');
+  return err;
+}
+function deviceName() {
+  const ua = navigator.userAgent;
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'This device';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  return browser ? `${os}, ${browser}` : os;
+}
+async function passkeySignIn() {
+  if (onIpAddress()) throw new Error(PASSKEY_NAME_HINT);
+  const o = await api('POST', '/api/login/passkey/options');
+  let cred;
+  try {
+    cred = await navigator.credentials.get({ publicKey: { challenge: b64uToBuf(o.challenge), rpId: o.rpId, userVerification: o.userVerification, timeout: o.timeout } });
+  } catch (err) { throw passkeyError(err); }
+  const r = cred.response;
+  await api('POST', '/api/login/passkey', {
+    id: cred.id, clientDataJSON: bufToB64u(r.clientDataJSON), authenticatorData: bufToB64u(r.authenticatorData), signature: bufToB64u(r.signature),
+  });
+}
+async function addPasskey(name) {
+  const o = await api('POST', '/api/passkeys/options');
+  let cred;
+  try {
+    cred = await navigator.credentials.create({ publicKey: {
+      ...o,
+      challenge: b64uToBuf(o.challenge),
+      user: { ...o.user, id: b64uToBuf(o.user.id) },
+      excludeCredentials: o.excludeCredentials.map((c) => ({ ...c, id: b64uToBuf(c.id) })),
+    } });
+  } catch (err) { throw passkeyError(err); }
+  return api('POST', '/api/passkeys', { name, id: cred.id, clientDataJSON: bufToB64u(cred.response.clientDataJSON), attestationObject: bufToB64u(cred.response.attestationObject) });
+}
+function passkeysDialog() {
+  const list = h('div', { class: 'passkey-list' });
+  const error = h('div', { class: 'form-error', role: 'alert' });
+  const name = h('input', { type: 'text', value: deviceName(), maxlength: 60, spellcheck: false });
+  const add = h('button', { class: 'btn primary', type: 'button' }, 'Add this device');
+  const fmt = (d) => (d ? new Date(d).toLocaleString() : 'never');
+  async function load() {
+    const keys = await api('GET', '/api/passkeys');
+    list.replaceChildren(keys.length ? h('table', { class: 'data-table' },
+      h('thead', {}, h('tr', {}, ['Device', 'Address', 'Last used', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, keys.map((k) => h('tr', {},
+        h('td', {}, k.name), h('td', { class: 'muted' }, k.rpId), h('td', { class: 'muted' }, fmt(k.lastUsed)),
+        h('td', { class: 'actions' }, h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
+          try { await api('DELETE', '/api/passkeys/' + encodeURIComponent(k.id)); toast('Removed. Also delete it in the device settings if you like.', 'ok'); await load(); } catch (err) { error.textContent = err.message; }
+        } }, 'Remove'))))))
+      : h('p', { class: 'muted' }, 'No fingerprint sign-in yet.'));
+  }
+  add.addEventListener('click', async () => {
+    error.textContent = '';
+    add.disabled = true;
+    try { await addPasskey(name.value.trim()); toast('Fingerprint sign-in added.', 'ok'); await load(); } catch (err) { error.textContent = err.message; } finally { add.disabled = false; }
+  });
+  const blocked = !passkeysSupported() ? 'This browser has no passkeys.' : onIpAddress() ? PASSKEY_NAME_HINT : '';
+  const dlg = h('dialog', {}, h('form', { onsubmit: (e) => e.preventDefault() },
+    h('h2', {}, 'Fingerprint sign-in'),
+    h('p', { class: 'muted' }, 'Sign in with the fingerprint, face or PIN of a phone or computer (a passkey). The fingerprint stays on the device. Your password keeps working.'),
+    list,
+    blocked ? h('div', { class: 'banner' }, blocked)
+      : h('div', { class: 'passkey-add' }, h('label', { class: 'field' }, h('span', {}, 'Device name'), name), add),
+    error,
+    h('div', { class: 'form-actions' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close'))));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  load().catch((err) => { error.textContent = err.message; });
+}
+
 // ---------- local HTTPS certificate ----------
 // HTTPS on a local address (LOCAL_HOSTS) uses Caddy's own certificate.
 // Installed on a device, the browser stops warning; talking works either way
@@ -646,7 +730,15 @@ function loginView() {
       h('label', { class: 'field' }, h('span', {}, 'Username'), user),
       h('label', { class: 'field' }, h('span', {}, 'Password'), passwordWithEye(pass)),
       error,
-      h('button', { class: 'btn primary wide', type: 'submit' }, 'Sign in')),
+      h('button', { class: 'btn primary wide', type: 'submit' }, 'Sign in'),
+      passkeysSupported() && h('button', { class: 'btn wide', type: 'button', onclick: async () => {
+        error.textContent = '';
+        try {
+          await passkeySignIn();
+          await boot();
+          if (state.user) toast(`Welcome, ${state.user.username}.`, 'ok');
+        } catch (err) { error.textContent = err.message; }
+      } }, 'Sign in with fingerprint')),
     caBox))));
   caHint(caBox);
   user.focus();
@@ -1031,13 +1123,14 @@ async function usersView(main) {
           h('thead', {}, h('tr', {}, ['Username', 'Role', 'Sites', ''].map((t) => h('th', {}, t)))),
           h('tbody', {}, users.map((u) => h('tr', {},
             h('td', {}, u.username, u.id === state.user.id ? h('span', { class: 'muted' }, '  (you)') : ''),
-            h('td', {}, roleChip(u.role), accessChip(u), u.mustChangePassword && h('span', { class: 'chip warn', style: 'margin-left:6px; white-space:nowrap', title: 'Must choose a new password at next sign-in' }, 'must change password')),
+            h('td', {}, roleChip(u.role), accessChip(u), u.passkeys > 0 && h('span', { class: 'chip', style: 'margin-left:6px; white-space:nowrap', title: 'Passkeys: fingerprint, face or PIN of a device' }, `fingerprint ×${u.passkeys}`), u.mustChangePassword && h('span', { class: 'chip warn', style: 'margin-left:6px; white-space:nowrap', title: 'Must choose a new password at next sign-in' }, 'must change password')),
             h('td', { class: 'muted' }, siteNames(u)),
             h('td', { class: 'actions' },
               u.id !== state.user.id && h('button', { class: 'btn small', onclick: () => formDialog(`Reset password for ${u.username}`,
                 [{ name: 'password', label: 'New password', type: 'password', required: true, hint: 'At least 8 characters. The user is signed out everywhere.' }], {},
                 async (v) => { await api('PUT', '/api/users/' + u.id, { role: u.role, groupIds: u.groupIds, password: v.password }); toast(`Password changed for ${u.username}.`, 'ok'); },
                 'Reset password') }, 'Reset password'),
+              u.passkeys > 0 && h('button', { class: 'btn small', onclick: () => confirmDialog('Remove fingerprint sign-in', `Remove all ${u.passkeys} passkeys of "${u.username}"? Use this for a lost phone. The password keeps working.`, 'Remove', async () => { await api('DELETE', `/api/users/${u.id}/passkeys`); toast(`Fingerprint sign-in removed for ${u.username}.`, 'ok'); await reload(); }) }, 'Remove fingerprints'),
               h('button', { class: 'btn small', onclick: () => userDialog(`Edit ${u.username}`, fields(false, u.id !== state.user.id), u, async (v) => { await api('PUT', '/api/users/' + u.id, v); await reload(); }) }, 'Edit'),
               h('button', { class: 'btn small danger', disabled: u.id === state.user.id, onclick: () => confirmDialog('Delete user', `Delete "${u.username}"?`, 'Delete', async () => { await api('DELETE', '/api/users/' + u.id); await reload(); }) }, 'Delete'))))))));
   }
