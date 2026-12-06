@@ -444,7 +444,11 @@ Android app works on the IP address.
 (88 KB). Signed with the owner's release key (`CN=Gundil NVR`, certificate SHA-256
 `006e0eff3920c7ed9640e07d215ccfc634c8f5b20d872d5f20ccb8cc1547a7b1`). The keystore and password
 are NOT in git: the owner keeps them. A later session needs them from the owner to build an
-update. Not yet tested on a phone (no emulator in the cloud session: no KVM).
+update. Tested on the owner's phone (sign-in, fingerprint) on 2026-12-06.
+Release: `.github/workflows/android-release.yml` (self-hosted runner) publishes the committed
+APK as `android-v<versionName>` (`Gundil-NVR-<version>.apk` + `SHA256SUMS`, not marked latest)
+when a push to `main` changes the APK, on a tag `android-v*`, or by hand. It skips a version
+that has a release already. A cloud session cannot create releases itself.
 
 **Portal deploy:** the portal on the owner's server does not run this version yet. The owner
 runs `scripts/deploy.sh user@server`.
