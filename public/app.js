@@ -506,7 +506,8 @@ function render() {
         h('div', { class: 'user-chip' },
           h('button', { class: 'btn small wide', onclick: passkeysDialog }, 'Fingerprint sign-in')),
         inApp() && h('div', { class: 'user-chip' },
-          h('button', { class: 'btn small wide', onclick: () => window.GundilApp.changeServer() }, 'Change portal address')),
+          h('button', { class: 'btn small', onclick: () => window.GundilApp.changeServer() }, 'Change portal address'),
+          window.GundilApp.checkUpdate && h('button', { class: 'btn small', onclick: checkAppUpdate }, 'App update')),
         h('div', { class: 'conn pending', id: 'conn', title: 'Streaming gateway status' }, h('span', { class: 'conn-dot' }), h('span', {}, 'checking…')))),
     main);
   if (lastGateway == null) getStatus().catch(() => setConn(false));
@@ -681,6 +682,14 @@ async function addPasskey(name) {
     } });
   } catch (err) { throw passkeyError(err); }
   return api('POST', '/api/passkeys', { name, id: cred.id, clientDataJSON: bufToB64u(cred.response.clientDataJSON), attestationObject: bufToB64u(cred.response.attestationObject) });
+}
+// In the Android app: is a newer app on this portal? The app asks and installs it.
+async function checkAppUpdate() {
+  try {
+    const info = await api('GET', '/api/app/android');
+    if (info.versionName === window.GundilApp.version()) return toast(`The app is up to date (${info.versionName}).`, 'ok');
+    window.GundilApp.checkUpdate();
+  } catch (err) { toast(err.message, 'err'); }
 }
 function passkeysDialog() {
   const list = h('div', { class: 'passkey-list' });

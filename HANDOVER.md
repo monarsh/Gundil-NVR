@@ -80,6 +80,14 @@ errors (warnings for the trust code are known).
   `server/webauthn.js`, so the server accepts IP addresses as rpId (browsers never send
   them). `server/tests/android-format.test.js` compiles `WebAuthnFormat.java` with
   `android/test/FormatCheck.java` and checks the answers (skipped without javac).
+- `Updater.java`: self update. `android/build.sh` writes `public/download/gundil-nvr.json`
+  (`versionCode`, `versionName`, `sha256`); the portal serves it as `GET /api/app/android`
+  (public). The app checks at start/resume every 6 h (or `GundilApp.checkUpdate()`, the
+  "App update" button), asks (Update / Later / Skip this version), downloads through
+  `Trust.open()` (the saved root), checks SHA-256 and that the APK's signers equal its own,
+  then a `PackageInstaller` session; `STATUS_PENDING_USER_ACTION` opens Android's confirm
+  screen. Needs "Install unknown apps" for the app once (it opens that setting). Not tested on
+  a phone yet.
 - Page side (`public/app.js`): `inApp()`, `appPasskey()`; the sign-in page shows "Change
   portal address" in the app and "Get the Android app" in Chrome on Android.
 
@@ -440,7 +448,7 @@ switch works (light, plug, fan, ...).
 (router DNS `nvr.lan`, `--local-hosts "192.168.70.2 nvr.lan"`, local CA installed). The
 Android app works on the IP address.
 
-**Android app (2026-12-06):** version 1.0 (versionCode 4; named 1.0 for the first release, after test builds 1.0.0–1.0.2), `public/download/gundil-nvr.apk`
+**Android app (2026-12-06):** version 1.1 (versionCode 5; self update). Releases: `android-v1.0` (versionCode 4) and `android-v1.1`, `public/download/gundil-nvr.apk`
 (88 KB). Signed with the owner's release key (`CN=Gundil NVR`, certificate SHA-256
 `006e0eff3920c7ed9640e07d215ccfc634c8f5b20d872d5f20ccb8cc1547a7b1`). The keystore and password
 are NOT in git: the owner keeps them. A later session needs them from the owner to build an

@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private Trust trust;
     private Passkeys passkeys;
+    private Updater updater;
     private WebView web;
     private FrameLayout root;
     private String origin;               // e.g. https://192.168.70.2
@@ -64,6 +65,7 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("gundil", MODE_PRIVATE);
         trust = new Trust(prefs);
         passkeys = new Passkeys(this, prefs);
+        updater = new Updater(this, prefs, trust);
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#111418"));
         setContentView(root);
@@ -161,7 +163,7 @@ public class MainActivity extends Activity {
             Trust.Result r = trust.check(o);
             runOnUiThread(() -> {
                 if (!o.equals(origin)) return;
-                if (r.ok) openPortal();
+                if (r.ok) { openPortal(); updater.check(o, false); }
                 else if (r.offer != null) askTrust(r.offer);
                 else showMessage(r.error);
             });
@@ -305,6 +307,19 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        updater.resume();
+        if (web != null && origin != null) updater.check(origin, false);
+    }
+
+    @Override
+    protected void onDestroy() {
+        updater.close();
+        super.onDestroy();
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         CookieManager.getInstance().flush();
@@ -317,6 +332,10 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void changeServer() { runOnUiThread(() -> showSetup(null)); }
+
+        /** Look for a newer app on the portal now (not only every 6 hours). */
+        @JavascriptInterface
+        public void checkUpdate() { runOnUiThread(() -> { if (origin != null) updater.check(origin, true); }); }
 
         /** The portal saved the new key: returns the ids (JSON array) of the keys it replaced. */
         @JavascriptInterface

@@ -107,6 +107,25 @@ final class Trust {
         }
     }
 
+    /**
+     * A connection to the portal that trusts what the app trusts: the system's
+     * CAs, or the root the user saved for this portal. Plain http stays plain.
+     */
+    java.net.HttpURLConnection open(String url) throws Exception {
+        URL u = new URL(url);
+        String origin = u.getProtocol() + "://" + u.getAuthority();
+        if (!"https".equals(u.getProtocol())) {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(30000);
+            return c;
+        }
+        X509Certificate root = savedRoot(origin);
+        HttpsURLConnection c = open(url, root == null ? null : trustingOnly(root));
+        c.setReadTimeout(30000);
+        return c;
+    }
+
     static String fingerprint(X509Certificate cert) {
         try {
             byte[] d = MessageDigest.getInstance("SHA-256").digest(cert.getEncoded());

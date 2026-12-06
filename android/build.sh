@@ -22,4 +22,9 @@ fi
 ./gradlew --no-daemon -q assembleRelease
 mkdir -p ../public/download
 cp app/build/outputs/apk/release/app-release.apk ../public/download/gundil-nvr.apk
+# The version for the app's self update (GET /api/app/android).
+code="$(sed -n 's/^ *versionCode \([0-9]*\)/\1/p' app/build.gradle)"
+name="$(sed -n "s/^ *versionName '\(.*\)'/\1/p" app/build.gradle)"
+sum="$(sha256sum ../public/download/gundil-nvr.apk | cut -d' ' -f1)"
+printf '{"versionCode":%s,"versionName":"%s","sha256":"%s","url":"/download/gundil-nvr.apk"}\n' "$code" "$name" "$sum" > ../public/download/gundil-nvr.json
 echo "Built public/download/gundil-nvr.apk ($(du -k ../public/download/gundil-nvr.apk | cut -f1) KB)"

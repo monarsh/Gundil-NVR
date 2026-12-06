@@ -578,6 +578,15 @@ route('GET', '/api/https/local-ca.crt', 'public', async (req, res) => {
   res.end(ca.pem);
 });
 
+// ---------- Android app ----------
+// Its version, for the app's self update. android/build.sh writes the file
+// next to the APK (public/download/).
+route('GET', '/api/app/android', 'public', async (req, res) => {
+  let info;
+  try { info = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'download', 'gundil-nvr.json'), 'utf8')); } catch { throw new HttpError(404, 'No Android app on this portal'); }
+  send(res, 200, { versionCode: Number(info.versionCode), versionName: String(info.versionName), sha256: String(info.sha256), url: '/download/gundil-nvr.apk' });
+});
+
 // ---------- logo and icon ----------
 route('GET', '/api/branding', 'public', async (req, res) => send(res, 200, branding.publicInfo(db.branding)));
 for (const [name, kind] of [['logo', 'logo'], ['icon', 'icon'], ['touch-icon', 'touch']]) {
