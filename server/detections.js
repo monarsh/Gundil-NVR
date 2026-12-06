@@ -1,6 +1,6 @@
 'use strict';
-// Person detections: one entry per episode (a person seen on a camera, until
-// no person is seen for a minute), with the first snapshot of the episode and
+// Detections: one entry per episode (a person seen on a camera, until no
+// person is seen for a minute; or one cooking, see automations.js), with the first snapshot of the episode and
 // what the automations did. Kept in DATA_DIR/detections.json (newest 500) and
 // DATA_DIR/snapshots/<id>.jpg.
 const fs = require('fs');
@@ -30,8 +30,9 @@ function save() {
 
 const snapFile = (id) => path.join(SNAP_DIR, `${id}.jpg`);
 
-// A new episode. jpeg: Buffer or null.
-function add({ cameraId, camera, confidence, jpeg }) {
+// A new episode. jpeg: Buffer or null. kind: 'person' or 'cooking' (with the
+// automation's name in rule); persons: the most people seen at once.
+function add({ cameraId, camera, confidence, jpeg, kind = 'person', rule, persons = 1 }) {
   const id = crypto.randomBytes(6).toString('hex');
   let snapshot = false;
   if (jpeg && jpeg.length) {
@@ -39,18 +40,19 @@ function add({ cameraId, camera, confidence, jpeg }) {
     fs.writeFileSync(snapFile(id), jpeg, { mode: 0o600 });
     snapshot = true;
   }
-  const e = { id, t: new Date().toISOString(), last: new Date().toISOString(), cameraId, camera, confidence: Math.round(confidence * 100) / 100, snapshot, actions: [] };
+  const e = { id, t: new Date().toISOString(), last: new Date().toISOString(), cameraId, camera, kind, ...(rule ? { rule } : {}), persons, confidence: Math.round(confidence * 100) / 100, snapshot, actions: [] };
   list.unshift(e);
   for (const old of list.splice(MAX)) if (old.snapshot) fs.rm(snapFile(old.id), { force: true }, () => {});
   save();
   return e;
 }
 
-function touch(id, confidence) {
+function touch(id, confidence, persons) {
   const e = list.find((x) => x.id === id);
   if (!e) return;
   e.last = new Date().toISOString();
   if (confidence > e.confidence) e.confidence = Math.round(confidence * 100) / 100;
+  if (persons > (e.persons || 1)) e.persons = persons;
   save();
 }
 

@@ -140,3 +140,62 @@ test('an off rule switches off a device another rule switched on', async () => {
   assert.deepStrictEqual(s.calls.map((c) => c[2]), [true, false]);
   assert.deepStrictEqual(s.db.meta.devicesOn, {});
 });
+
+// Cooking: a moving person in the stove area for cookAfterSec.
+function cookSetup({ actions = [], from = '00:00', to = '00:00' } = {}) {
+  const s = setup();
+  s.db.automations = [{ id: 'k1', name: 'Stove', cameraId: 'cam1', trigger: 'cooking', zone: { x: 0.5, y: 0.2, w: 0.4, h: 0.6 }, cookAfterSec: 120, actions, from, to, offAfterSec: 300, minConfidence: 0.5, enabled: true }];
+  return s;
+}
+const atStove = [0.6, 0.3, 0.8, 0.9, 0.9, 1];
+const stillAtStove = [0.55, 0.25, 0.7, 0.9, 0.8, 0];
+const atDoor = [0.0, 0.1, 0.2, 0.9, 0.9, 1];
+
+test('cooking: inArea counts boxes mostly in the area', () => {
+  const { inArea } = require('../automations');
+  const zone = { x: 0.5, y: 0.2, w: 0.4, h: 0.6 };
+  assert.deepStrictEqual(inArea([atStove, stillAtStove, atDoor], zone, 0.5), [atStove, stillAtStove]);
+  assert.deepStrictEqual(inArea([atStove], zone, 0.95), [], 'below the minimum confidence');
+  assert.deepStrictEqual(inArea([[0.45, 0.2, 0.55, 0.8, 0.9, 1]], zone, 0.5).length, 1, 'half in the area');
+  assert.deepStrictEqual(inArea([[0.4, 0.2, 0.52, 0.8, 0.9, 1]], zone, 0.5).length, 0, 'a sixth in the area');
+});
+
+test('cooking: counts after the time, with the number of people, then ends', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const s = cookSetup({ actions: [{ deviceId: 'fan', deviceName: 'Hood fan', switchCode: 'switch_1', action: 'on' }] });
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove, atDoor] });
+  assert.strictEqual(s.eps.length, 0, 'not yet cooking');
+  assert.strictEqual(s.auto.cookingNow()[0].counted, false);
+  t.mock.timers.tick(60_000);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atDoor] }); // nobody in the area: no change
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
+  t.mock.timers.tick(61_000);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove, stillAtStove] });
+  assert.strictEqual(s.eps.length, 1);
+  assert.deepStrictEqual([s.eps[0].kind, s.eps[0].persons, s.eps[0].rule], ['cooking', 2, 'Stove']);
+  assert.deepStrictEqual(s.calls, [['fan', 'switch_1', true]]);
+  assert.match(s.logs.find((l) => l.action === 'Cooking detected').detail, /Gate, Stove: 2 persons in the area for 2 min 1 s/);
+  t.mock.timers.tick(121_000);
+  await s.auto.tick();
+  assert.deepStrictEqual(s.auto.cookingNow(), []);
+  assert.match(s.eps[0].actions.at(-1), /Cooking ended/);
+});
+
+test('cooking: a still person alone does not start it; a long gap starts again', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const s = cookSetup();
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [stillAtStove, atDoor] });
+  assert.deepStrictEqual(s.auto.cookingNow(), []);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
+  t.mock.timers.tick(150_000); // more than 2 min without anyone: starts again
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
+  assert.strictEqual(s.eps.length, 0);
+  assert.strictEqual(s.auto.cookingNow()[0].since, Date.now());
+});
+
+test('person rules record how many people the event saw', async () => {
+  const s = setup();
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.8, persons: [atStove, atDoor, stillAtStove] });
+  assert.strictEqual(s.eps[0].persons, 3);
+  assert.match(s.logs[0].detail, /3 persons, 80%/);
+});

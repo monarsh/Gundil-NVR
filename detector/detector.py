@@ -12,6 +12,8 @@ Per camera, a few frames per second:
      (416x416) or "large" YOLOX-S (640x640, finds smaller and farther people).
   3. A person counts only when the motion is inside the person's box
      ("human movement"): a poster or a parked person-shaped thing does not.
+  4. The event lists every person box (0-1 of the frame, with "moving"), so
+     the portal can count people and see who stands in a cooking area.
 
 Environment:
   PORTAL_URL      http://app:3000
@@ -204,26 +206,41 @@ class Analyzer:
         self.last_event = -1e9
 
     def analyse(self, frame):
-        """Returns (confidence, box) when an event should be sent, else None."""
+        """Returns (confidence, box, persons) when an event should be sent, else None.
+        persons: every person found, (x1, y1, x2, y2, score, moving) in frame pixels."""
         mask = self.gate.update(frame)
         if mask is None:
             return None
-        persons = [p for p in self.model.detect(frame, min_score=self.min_confidence) if moving_in_box(mask, p[:4], frame.shape)]
-        if not persons:
+        found = [(*p[:5], moving_in_box(mask, p[:4], frame.shape)) for p in self.model.detect(frame, min_score=self.min_confidence)]
+        moving = [p for p in found if p[5]]
+        if not moving:
             return None
         now = self.clock()
         if now - self.last_event < EVENT_EVERY:
             return None
         self.last_event = now
-        best = max(persons, key=lambda p: p[4])
-        return best[4], best[:4]
+        best = max(moving, key=lambda p: p[4])
+        return best[4], best[:4], found
 
 
-def snapshot_jpeg(frame, box):
+def persons_json(persons, frame_shape):
+    """Person boxes as 0-1 of the frame, for the portal."""
+    h, w = frame_shape[:2]
+    return [[round(p[0] / w, 4), round(p[1] / h, 4), round(p[2] / w, 4), round(p[3] / h, 4), round(p[4], 3), 1 if p[5] else 0] for p in persons]
+
+
+def snapshot_jpeg(frame, box, persons=(), zones=()):
+    """The frame with the cooking areas (orange) and the person boxes
+    (yellow: moving, grey: still); the event's person is drawn thick."""
     img = frame.copy()
+    h, w = img.shape[:2]
+    for z in zones:
+        zx, zy, zw, zh = z
+        cv2.rectangle(img, (int(zx * w), int(zy * h)), (int((zx + zw) * w), int((zy + zh) * h)), (0, 140, 255), 2)
+    for p in persons:
+        cv2.rectangle(img, (int(p[0]), int(p[1])), (int(p[2]), int(p[3])), (10, 227, 255) if p[5] else (160, 160, 160), 2)
     x1, y1, x2, y2 = (int(v) for v in box)
     cv2.rectangle(img, (x1, y1), (x2, y2), (10, 227, 255), 3)
-    h, w = img.shape[:2]
     if w > 960:
         img = cv2.resize(img, (960, round(h * 960 / w)), interpolation=cv2.INTER_AREA)
     ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
@@ -282,9 +299,9 @@ class CameraWorker(threading.Thread):
                 if now - since >= 10:
                     self.rate, done, since = done / (now - since), 0, now
                 if hit:
-                    confidence, box = hit
-                    log.info("%s: person (%.0f%%)", self.cam["name"], confidence * 100)
-                    self.app.send_event(self.cam["cameraId"], confidence, snapshot_jpeg(frame, box))
+                    confidence, box, persons = hit
+                    log.info("%s: %d person(s) (%.0f%%)", self.cam["name"], len(persons), confidence * 100)
+                    self.app.send_event(self.cam["cameraId"], confidence, snapshot_jpeg(frame, box, persons, self.cam.get("zones") or ()), persons_json(persons, frame.shape))
             cap.release()
             self.stop_event.wait(2)
         self.state = "stopped"
@@ -312,8 +329,8 @@ class App:
         self.model_error = ""
         self.gpu = None  # (available, name), probed once
 
-    def send_event(self, camera_id, confidence, jpeg):
-        body = {"cameraId": camera_id, "confidence": round(confidence, 3)}
+    def send_event(self, camera_id, confidence, jpeg, persons=()):
+        body = {"cameraId": camera_id, "confidence": round(confidence, 3), "persons": list(persons)}
         if jpeg:
             body["jpeg"] = base64.b64encode(jpeg).decode()
         try:

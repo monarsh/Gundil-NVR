@@ -103,7 +103,7 @@ errors (warnings for the trust code are known).
 | `server/recorders.js`, `recorder-sync.js` | Calls the recorder APIs; pushes the camera list to recorders |
 | `server/recorder-install.js`, `recorder-package.js` | Installs recorders over SSH (`recorder/deploy.sh`); builds the update tarball |
 | `server/tuya.js` | Tuya Cloud API client (token, HMAC-SHA256 signing, devices, switch commands) |
-| `server/automations.js` | Rules: person on camera → device on within the hours; off after N seconds without a person (`offAfterSec`, 10-14400; checked every 2 s) |
+| `server/automations.js` | Rules: person on camera, or cooking (a person in an area for N seconds) → devices on/off within the hours; off after N seconds without a person (`offAfterSec`, 10-14400; checked every 2 s) |
 | `server/detections.js` | Detections with snapshots, `DATA_DIR/detections.json` + `DATA_DIR/snapshots/` (newest 500) |
 | `detector/detector.py` | The detector container: reads cameras over RTSP from MediaMTX, motion check, person model, events |
 | `public/app.js`, `style.css`, `index.html` | Single-page web interface, plain JavaScript |
@@ -161,6 +161,27 @@ errors (warnings for the trust code are known).
     (0.2 s later it reports it). Measured on the CPU in the cloud: Nano 15 ms, S 141 ms per
     frame. S found 3 of the smallest people (about 60 px tall in 1080p) at 30% where Nano found
     none; near people about the same. Same Pascal GPU image for both.
+  - **Cooking detection (2026-12-06, owner asked "option 1: stove area").** An automation
+    has `trigger`: `'person'` (default; old rules have none) or `'cooking'`, with `zone`
+    `{x, y, w, h}` (0-1 of the picture, drawn on the live picture in the dialog,
+    `areaEditor` in `public/app.js`) and `cookAfterSec` (10-3600, default 120).
+    - The detector sends every person in an event: `persons: [[x1, y1, x2, y2, score,
+      moving], ...]` (0-1); it gets the cooking areas per camera (`zones`) only to draw
+      them on the pictures (orange; persons yellow moving, grey still).
+    - `server/automations.js`: a person is in the area when 25% of the box is in it
+      (`inArea`). A moving person in the area starts the timer; after `cookAfterSec` it is
+      one detection (`kind: 'cooking'`, `rule`, `persons` = most people in the area). No
+      one moving in the area for 2 min (`COOK_GAP_MS`) ends it (note "Cooking ended").
+      Devices: same On/Off and hours as person rules; the cooking is recorded outside the
+      hours too. State in memory (`cookingNow()`, shown in Settings): a restart forgets it.
+    - Detections have `persons` (most people at once; old entries: 1) and `kind`.
+    - An automation may have no device (`actions: []`): it only records. The dialog opens
+      without Tuya set up. Old rules without `actions` still show "no device: Edit".
+    - Owner's question was "can AI detect a person/persons cooking": the model sees
+      people only, not actions. Option 2 (vision-language model on a snapshot, GPU) was
+      offered and not chosen.
+    - Tested with fake events and in the browser (area drawn, saved, detection shown); not
+      yet with the owner's kitchen camera.
   - A person is reported only when the person box also moves. One event per camera at most
     every 5 s. An episode ends after 60 s without a person; each episode is one detection.
   - GPU set-up steps for the owner (driver, NVIDIA Container Toolkit, `DETECTOR_GPU=1`, Settings):
@@ -202,7 +223,7 @@ errors (warnings for the trust code are known).
   `POST /api/portal-update` (admin) writes `now` and logs "Asked for a portal update". The
   Settings card polls every 5 s after a click, shows "The portal is restarting" while the
   API is down, and reloads when the version changed.
-  Owner's choices: releases are tags `portal-v<version>` (version = `package.json`, now 1.1.0; `portal-v1.1.0` released 2026-12-06 from 1408a05);
+  Owner's choices: releases are tags `portal-v<version>` (version = `package.json`, now 1.2.0 with cooking detection, not released yet; `portal-v1.1.0` released 2026-12-06 from 1408a05);
   install at once; read-only GitHub deploy key; recorders update automatically after.
   - `.env`: `UPDATE_REPO` (SSH URL; `scripts/deploy.sh` passes `--update-repo` from the local
     git remote; `off` = no updates), `UPDATE_KEY` (default `~/.ssh/gundil-nvr-update`, made by

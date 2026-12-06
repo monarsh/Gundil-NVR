@@ -458,3 +458,13 @@ input[type="color"] { width: 64px; height: 34px; padding: 2px; background: var(-
 
 .passkey-add { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
 .passkey-add .field { flex: 1; min-width: 180px; }
+
+/* Automation "When": camera, trigger, cooking area on the live picture */
+.watch { display: grid; gap: 8px; }
+.cook-part { display: grid; gap: 8px; }
+.cook-part[hidden] { display: none; }
+.area-editor { display: grid; gap: 4px; }
+.area-stage { position: relative; background: #000; border-radius: 6px; overflow: hidden; touch-action: none; user-select: none; cursor: crosshair; min-height: 120px; }
+.area-stage video { display: block; width: 100%; height: auto; pointer-events: none; }
+.area-rect { position: absolute; border: 2px solid #ff8c00; background: rgba(255, 140, 0, 0.18); pointer-events: none; box-sizing: border-box; }
+.det-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }

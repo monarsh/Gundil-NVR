@@ -315,7 +315,8 @@ DETECTOR_TOKEN=<token> PORTAL_URL=http://127.0.0.1:3000 RTSP_BASE=rtsp://127.0.0
 
 ## Person detection and smart devices
 
-When a camera sees a person move, the portal switches smart devices (Tuya,
+When a camera sees a person move, or someone cooking (see [Cooking
+detection](#cooking-detection)), the portal switches smart devices (Tuya,
 Smart Life or Tuya Smart app) on or off: one rule can switch several devices.
 Devices it switched on go off again after a set number of seconds without a
 person; devices it switched off stay off. Admins set this up in **Settings**; the **Detections** page
@@ -378,6 +379,33 @@ on/off switch in the app.
    minimum confidence (default 60%). Then tick **Person detection** and
    **Save**. The status line shows whether the detector runs, on CPU or GPU,
    with which model, and which devices are on.
+
+### Cooking detection
+
+An automation can watch for cooking instead of any moving person. In **Add
+automation**, under **When**, choose **Cooking: someone stays in an area (the
+stove)**. Then drag on the camera's live picture to mark the stove and the place
+where the cook stands, and set **Cooking after** (seconds in the area, default
+120).
+
+- It counts as cooking when a moving person stays in the area for that time.
+  A person counts as in the area when at least a quarter of their box is in it.
+- The detection shows **Cooking**, the automation's name and the most people in
+  the area at once (for example "2 persons"). The status line in Settings shows
+  the cooking now.
+- Cooking ends 2 minutes after the last person left the area. Devices set to
+  **On** go off after the seconds set without a person in the area.
+- The pictures show the area in orange and every person: yellow when moving,
+  grey when still.
+- An automation without devices only records its detections. This also works
+  without smart devices.
+- Limits: the AI sees a person at the stove, not the cooking itself. Someone
+  who only stands at the stove also counts. A cook who stands still for more
+  than 2 minutes is not seen as moving, so the cooking can end early. Use a
+  camera that sees the stove from above or from the side, without people
+  passing through the area.
+
+Person detections also show how many people the AI saw at once.
 
 The hours use the server's time zone, `TZ` in `.env` (default UTC). Every
 detection and every device switched on or off goes in the activity log too.

@@ -73,6 +73,16 @@ class AnalyzerTests(unittest.TestCase):
         self.t = d.EVENT_EVERY + 1
         self.assertIsNotNone(self.a.analyse(self.moving[1]))
 
+    def test_event_lists_every_person_with_moving(self):
+        a = d.Analyzer(FakeModel([(40, 100, 100, 200, 0.9), (220, 20, 300, 120, 0.8)]), 0.6, clock=lambda: self.t)
+        a.analyse(self.moving[0])
+        conf, box, persons = a.analyse(self.moving[1])
+        self.assertEqual((0.9, (40, 100, 100, 200)), (conf, box))
+        self.assertEqual([True, False], [p[5] for p in persons])
+        self.assertEqual([[0.125, 0.4167, 0.3125, 0.8333, 0.9, 1], [0.6875, 0.0833, 0.9375, 0.5, 0.8, 0]], d.persons_json(persons, self.moving[0].shape))
+        jpeg = d.snapshot_jpeg(self.moving[1], box, persons, [[0.1, 0.1, 0.5, 0.5]])
+        self.assertEqual(b"\xff\xd8", jpeg[:2])
+
     def test_still_person_gives_no_event(self):
         self.a.analyse(frame(30))
         self.assertIsNone(self.a.analyse(frame(30)))
