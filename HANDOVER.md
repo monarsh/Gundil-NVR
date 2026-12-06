@@ -231,8 +231,14 @@ errors (warnings for the trust code are known).
   - Microphone: a browser gives `getUserMedia` only to a secure context. Checked in Chromium:
     `http://nvr.lan` is not one (no `navigator.mediaDevices`); `https://nvr.lan` with Caddy's
     own certificate, warning accepted, is one, and talking reached the fake Tapo.
-  - Local certificate download: the app mounts `caddy_data` read-only at `/caddy` and reads
-    `LOCAL_CA` (`/caddy/caddy/pki/authorities/local/root.crt`, Caddy's root, valid 10 years).
+  - Local certificate download: Caddy keeps `pki/` readable by root only (dirs 0700, files
+    0600), and the app runs as `node`. `caddy-run.sh` (Caddy's entrypoint) starts Caddy and
+    every 10 s copies `root.crt` (public) with mode 644 to the `caddy_ca` volume; the app
+    mounts it read-only at `/caddy-ca` and reads `LOCAL_CA` (`/caddy-ca/root.crt`, valid 10
+    years). The app no longer mounts `caddy_data`. 2026-12-06, owner's phone: the Android app
+    said "offers no local certificate"; this was the cause (Settings "Download certificate"
+    also failed). Checked: a uid-1000 container reads the copy; curl trusting only that root
+    reaches `https://<IP>`; `docker stop` takes 0.1 s.
     Public routes `GET /api/https/local-ca` (available, SHA-256 fingerprint, validTo, domain)
     and `/api/https/local-ca.crt`. The sign-in page shows "Stop the browser warning" when the
     host is not `HTTPS_DOMAIN`; Settings has the card "HTTPS on the local network" with the
@@ -429,7 +435,7 @@ switch works (light, plug, fan, ...).
 (router DNS `nvr.lan`, `--local-hosts "192.168.70.2 nvr.lan"`, local CA installed). The
 Android app works on the IP address.
 
-**Android app (2026-12-06):** version 1.0.0 (versionCode 1), `public/download/gundil-nvr.apk`
+**Android app (2026-12-06):** version 1.0.1 (versionCode 2; error message shows the cause), `public/download/gundil-nvr.apk`
 (88 KB). Signed with the owner's release key (`CN=Gundil NVR`, certificate SHA-256
 `006e0eff3920c7ed9640e07d215ccfc634c8f5b20d872d5f20ccb8cc1547a7b1`). The keystore and password
 are NOT in git: the owner keeps them. A later session needs them from the owner to build an

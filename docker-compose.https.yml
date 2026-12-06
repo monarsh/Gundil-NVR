@@ -12,6 +12,7 @@ services:
     restart: unless-stopped
     depends_on: [app]
     network_mode: host          # ports 80, 443 and 443/udp of the server
+    entrypoint: ["/bin/sh", "/etc/caddy/run.sh"]   # Caddy, and a readable copy of its local root
     environment:
       APP_UPSTREAM: "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-3000}"   # the app's published port
       # Caddy needs a value for every site: unused ones get a harmless name.
@@ -19,6 +20,8 @@ services:
       LOCAL_HOSTS: "${LOCAL_HOSTS:-127.0.0.1}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-run.sh:/etc/caddy/run.sh:ro
+      - caddy_ca:/ca            # the local root certificate only (public), for the app
       - caddy_data:/data        # certificates: keep them, or Let's Encrypt limits new ones
       - caddy_config:/config
 
@@ -26,11 +29,12 @@ services:
     environment:
       COOKIE_SECURE: "1"        # cookies only over HTTPS
       HTTPS_DOMAIN: "${HTTPS_DOMAIN:-}"  # pages opened over plain HTTP go to https://HTTPS_DOMAIN
-      LOCAL_CA: /caddy/caddy/pki/authorities/local/root.crt   # offered for download (local addresses)
+      LOCAL_CA: /caddy-ca/root.crt   # offered for download (local addresses)
       TRUST_PROXY: "1"          # the client address from Caddy's X-Forwarded-For
     volumes:
-      - caddy_data:/caddy:ro    # only to read Caddy's local root certificate
+      - caddy_ca:/caddy-ca:ro   # Caddy's local root certificate (copied by caddy-run.sh)
 
 volumes:
   caddy_data:
   caddy_config:
+  caddy_ca:

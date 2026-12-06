@@ -86,7 +86,8 @@ final class Trust {
             byte[] pem = fetchInsecure(origin + "/api/https/local-ca.crt");
             r.offer = parsePem(new String(pem, "UTF-8"));
         } catch (Exception e) {
-            r.error = "The portal's certificate is not trusted, and the portal offers no local certificate.";
+            r.error = "The portal's certificate is not trusted, and the portal offers no local certificate ("
+                    + e.getMessage() + "). Update the portal: scripts/deploy.sh.";
         }
         return r;
     }
@@ -161,7 +162,7 @@ final class Trust {
         HttpsURLConnection c = open(url, ctx);
         c.setHostnameVerifier((h, s) -> true);
         try {
-            if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
+            if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode() + " for the local certificate");
             try (InputStream in = c.getInputStream()) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] buf = new byte[4096];
