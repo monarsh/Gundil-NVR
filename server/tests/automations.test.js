@@ -141,17 +141,19 @@ test('an off rule switches off a device another rule switched on', async () => {
   assert.deepStrictEqual(s.db.meta.devicesOn, {});
 });
 
-// Cooking: a moving person in the stove area for cookAfterSec.
-function cookSetup({ actions = [], from = '00:00', to = '00:00' } = {}) {
+// Area automations: a moving person (cooking at the stove) or a vehicle
+// (parked) in the area for stayAfterSec.
+function areaSetup({ actions = [], object = 'person', activity = 'Cooking' } = {}) {
   const s = setup();
-  s.db.automations = [{ id: 'k1', name: 'Stove', cameraId: 'cam1', trigger: 'cooking', zone: { x: 0.5, y: 0.2, w: 0.4, h: 0.6 }, cookAfterSec: 120, actions, from, to, offAfterSec: 300, minConfidence: 0.5, enabled: true }];
+  s.db.automations = [{ id: 'k1', name: 'Stove', cameraId: 'cam1', trigger: 'area', object, activity, zone: { x: 0.5, y: 0.2, w: 0.4, h: 0.6 }, stayAfterSec: 120, actions, from: '00:00', to: '00:00', offAfterSec: 300, minConfidence: 0.5, enabled: true }];
   return s;
 }
 const atStove = [0.6, 0.3, 0.8, 0.9, 0.9, 1];
 const stillAtStove = [0.55, 0.25, 0.7, 0.9, 0.8, 0];
 const atDoor = [0.0, 0.1, 0.2, 0.9, 0.9, 1];
+const car = [0.55, 0.4, 0.85, 0.75, 0.85, 2];
 
-test('cooking: inArea counts boxes mostly in the area', () => {
+test('area: inArea counts boxes mostly in the area', () => {
   const { inArea } = require('../automations');
   const zone = { x: 0.5, y: 0.2, w: 0.4, h: 0.6 };
   assert.deepStrictEqual(inArea([atStove, stillAtStove, atDoor], zone, 0.5), [atStove, stillAtStove]);
@@ -160,42 +162,69 @@ test('cooking: inArea counts boxes mostly in the area', () => {
   assert.deepStrictEqual(inArea([[0.4, 0.2, 0.52, 0.8, 0.9, 1]], zone, 0.5).length, 0, 'a sixth in the area');
 });
 
-test('cooking: counts after the time, with the number of people, then ends', async (t) => {
+test('area: counts after the time, with the activity and the number of people, then ends', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
-  const s = cookSetup({ actions: [{ deviceId: 'fan', deviceName: 'Hood fan', switchCode: 'switch_1', action: 'on' }] });
+  const s = areaSetup({ actions: [{ deviceId: 'fan', deviceName: 'Hood fan', switchCode: 'switch_1', action: 'on' }] });
   await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove, atDoor] });
-  assert.strictEqual(s.eps.length, 0, 'not yet cooking');
-  assert.strictEqual(s.auto.cookingNow()[0].counted, false);
+  assert.strictEqual(s.eps.length, 0, 'not yet');
+  assert.strictEqual(s.auto.areasNow()[0].counted, false);
   t.mock.timers.tick(60_000);
   await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atDoor] }); // nobody in the area: no change
   await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
   t.mock.timers.tick(61_000);
   await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove, stillAtStove] });
   assert.strictEqual(s.eps.length, 1);
-  assert.deepStrictEqual([s.eps[0].kind, s.eps[0].persons, s.eps[0].rule], ['cooking', 2, 'Stove']);
+  assert.deepStrictEqual([s.eps[0].kind, s.eps[0].activity, s.eps[0].object, s.eps[0].count, s.eps[0].rule], ['area', 'Cooking', 'person', 2, 'Stove']);
   assert.deepStrictEqual(s.calls, [['fan', 'switch_1', true]]);
-  assert.match(s.logs.find((l) => l.action === 'Cooking detected').detail, /Gate, Stove: 2 persons in the area for 2 min 1 s/);
+  const l = s.logs.find((x) => x.action === 'Cooking detected');
+  assert.match(l.detail, /Gate, Stove: 2 persons in the area for 2 min 1 s/);
   t.mock.timers.tick(121_000);
   await s.auto.tick();
-  assert.deepStrictEqual(s.auto.cookingNow(), []);
-  assert.match(s.eps[0].actions.at(-1), /Cooking ended/);
+  assert.deepStrictEqual(s.auto.areasNow(), []);
+  assert.match(s.eps[0].actions.at(-1), /Cooking ended: no one in the area/);
 });
 
-test('cooking: a still person alone does not start it; a long gap starts again', async (t) => {
+test('area: a still person alone does not start it; a long gap starts again', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
-  const s = cookSetup();
+  const s = areaSetup();
   await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [stillAtStove, atDoor] });
-  assert.deepStrictEqual(s.auto.cookingNow(), []);
+  assert.deepStrictEqual(s.auto.areasNow(), []);
   await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
   t.mock.timers.tick(150_000); // more than 2 min without anyone: starts again
   await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
   assert.strictEqual(s.eps.length, 0);
-  assert.strictEqual(s.auto.cookingNow()[0].since, Date.now());
+  assert.strictEqual(s.auto.areasNow()[0].since, Date.now());
+});
+
+test('area: a parked vehicle counts without moving; people do not count for it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const s = areaSetup({ object: 'vehicle', activity: 'Parked' });
+  // A person-only event (and a person rule's confidence) does nothing here.
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove], vehicles: [] });
+  assert.deepStrictEqual(s.auto.areasNow(), []);
+  // The detector reports vehicles with confidence 0 (no moving person).
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [car] });
+  t.mock.timers.tick(60_000);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [car] });
+  t.mock.timers.tick(61_000);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [car] });
+  assert.deepStrictEqual([s.eps[0].activity, s.eps[0].object, s.eps[0].count, s.eps[0].confidence], ['Parked', 'vehicle', 1, 0.85]);
+  assert.match(s.logs.find((x) => x.action === 'Parked detected').detail, /1 vehicle in the area/);
+  t.mock.timers.tick(121_000);
+  await s.auto.tick();
+  assert.match(s.eps[0].actions.at(-1), /Parked ended: no vehicle in the area/);
+});
+
+test('a vehicle-only event (confidence 0) starts no person rule', async () => {
+  const s = setup();
+  const r = await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [car] });
+  assert.match(r.ignored, /no automation/);
+  assert.strictEqual(s.eps.length, 0);
 });
 
 test('person rules record how many people the event saw', async () => {
   const s = setup();
   await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.8, persons: [atStove, atDoor, stillAtStove] });
-  assert.strictEqual(s.eps[0].persons, 3);
+  assert.strictEqual(s.eps[0].count, 3);
   assert.match(s.logs[0].detail, /3 persons, 80%/);
 });

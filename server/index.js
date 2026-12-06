@@ -1512,7 +1512,10 @@ const detectorPublic = () => {
   return { online, lastSeen: s ? new Date(s.at).toISOString() : null, device: online ? s.device : '', processor: online ? s.processor || '' : '', model: online ? s.model || '' : '', gpuAvailable: online && !!s.gpuAvailable, gpuName: online ? s.gpuName || '' : '', gpuError: online ? s.gpuError || '' : '', cameras: online ? s.cameras || {} : {} };
 };
 route('GET', '/api/detection', 'admin', async (req, res) => {
-  send(res, 200, { ...db.detection, status: detectorPublic(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, cooking: automations.cookingNow().map((c) => ({ ...c, since: new Date(c.since).toISOString(), name: (db.automations.find((a) => a.id === c.automationId) || {}).name || '' })), devicesOn: automations.devicesOn().map((l) => ({ name: l.name, offAt: Number.isFinite(l.offAt) ? new Date(l.offAt).toISOString() : new Date().toISOString() })) });
+  send(res, 200, { ...db.detection, status: detectorPublic(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, areas: automations.areasNow().map((c) => {
+    const a = db.automations.find((x) => x.id === c.automationId) || {};
+    return { ...c, since: new Date(c.since).toISOString(), name: a.name || '', activity: a.activity || '', object: a.object || 'person' };
+  }), devicesOn: automations.devicesOn().map((l) => ({ name: l.name, offAt: Number.isFinite(l.offAt) ? new Date(l.offAt).toISOString() : new Date().toISOString() })) });
 });
 route('PUT', '/api/detection', 'admin', async (req, res, { user }) => {
   const body = await readJson(req);
@@ -1547,7 +1550,7 @@ function automationFields(body) {
   const name = text(body.name, 'Name', { max: 60 });
   const cam = db.cameras.find((c) => c.id === body.cameraId);
   if (!cam) throw new HttpError(400, 'Choose a camera');
-  const trigger = body.trigger === 'cooking' ? 'cooking' : 'person';
+  const trigger = body.trigger === 'area' ? 'area' : 'person';
   // No device: the automation only records its detections.
   if (body.actions === undefined) body.actions = [];
   if (!Array.isArray(body.actions)) throw new HttpError(400, 'Choose the devices');
@@ -1569,22 +1572,24 @@ function automationFields(body) {
   const minConfidence = Number(body.minConfidence);
   if (!(minConfidence >= 0.3 && minConfidence <= 0.95)) throw new HttpError(400, 'Minimum confidence must be 30-95%');
   const out = { name, cameraId: cam.id, trigger, actions, from: body.from, to: body.to, offAfterSec, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
-  if (trigger === 'cooking') {
+  if (trigger === 'area') {
     const z = body.zone || {};
     const n = (v) => Math.round(Number(v) * 10000) / 10000;
     const zone = { x: n(z.x), y: n(z.y), w: n(z.w), h: n(z.h) };
     if (![zone.x, zone.y, zone.w, zone.h].every(Number.isFinite) || zone.x < 0 || zone.y < 0 || zone.w < 0.02 || zone.h < 0.02 || zone.x + zone.w > 1.0001 || zone.y + zone.h > 1.0001) {
-      throw new HttpError(400, 'Draw the cooking area on the camera picture');
+      throw new HttpError(400, 'Draw the area on the camera picture');
     }
-    const cookAfterSec = Number(body.cookAfterSec);
-    if (!Number.isInteger(cookAfterSec) || cookAfterSec < 10 || cookAfterSec > 3600) throw new HttpError(400, 'Cooking after must be 10-3600 seconds');
-    Object.assign(out, { zone, cookAfterSec });
+    if (!['person', 'vehicle'].includes(body.object)) throw new HttpError(400, 'Choose a person or a vehicle');
+    const activity = text(body.activity, 'Activity name', { max: 30 });
+    const stayAfterSec = Number(body.stayAfterSec);
+    if (!Number.isInteger(stayAfterSec) || stayAfterSec < 10 || stayAfterSec > 3600) throw new HttpError(400, 'Stays for must be 10-3600 seconds');
+    Object.assign(out, { object: body.object, activity, zone, stayAfterSec });
   }
   return out;
 }
 const automationPublic = (a) => ({ ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)' });
 const actionsText = (a) => (Array.isArray(a.actions) ? a.actions : []).map((x) => `${x.deviceName} ${x.action}`).join(', ') || 'no device';
-const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'cooking' ? `, cooking after ${makeAutomations.duration(a.cookAfterSec)} in the area` : ''} -> ${actionsText(a)}, ${a.from}-${a.to}, off after ${makeAutomations.duration(a.offAfterSec)}${a.enabled ? '' : ' (off)'}`;
+const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} in the area for ${makeAutomations.duration(a.stayAfterSec)}` : ''} -> ${actionsText(a)}, ${a.from}-${a.to}, off after ${makeAutomations.duration(a.offAfterSec)}${a.enabled ? '' : ' (off)'}`;
 route('GET', '/api/automations', 'admin', async (req, res) => send(res, 200, db.automations.map(automationPublic)));
 route('POST', '/api/automations', 'admin', async (req, res, { user }) => {
   if (db.automations.length >= 100) throw new HttpError(409, 'At most 100 automations');
@@ -1665,8 +1670,11 @@ route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
       if (!a.enabled || !c || !c.enabled) continue;
       let cur = cams.get(c.id);
       if (cur) cur.minConfidence = Math.min(cur.minConfidence, a.minConfidence);
-      else cams.set(c.id, (cur = { cameraId: c.id, name: c.name, path: mtx.pathName(c.id, c.subUrl && db.detection.stream !== 'main' ? 'sub' : 'main'), minConfidence: a.minConfidence, zones: [] }));
-      if (a.trigger === 'cooking' && a.zone) cur.zones.push([a.zone.x, a.zone.y, a.zone.w, a.zone.h]); // drawn on the pictures
+      else cams.set(c.id, (cur = { cameraId: c.id, name: c.name, path: mtx.pathName(c.id, c.subUrl && db.detection.stream !== 'main' ? 'sub' : 'main'), minConfidence: a.minConfidence, zones: [], vehicles: false }));
+      if (a.trigger === 'area' && a.zone) {
+        cur.zones.push([a.zone.x, a.zone.y, a.zone.w, a.zone.h]); // drawn on the pictures
+        if (a.object === 'vehicle') cur.vehicles = true; // look for vehicles, parked ones too
+      }
     }
   }
   send(res, 200, { enabled: db.detection.enabled, processor: db.detection.processor, model: db.detection.model, fps: db.detection.fps, cameras: [...cams.values()] });
@@ -1676,14 +1684,17 @@ route('POST', '/api/internal/detector/events', 'public', async (req, res) => {
   let body;
   try { body = JSON.parse((await readBody(req, 3 * 1024 * 1024)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'Invalid JSON body'); }
   const confidence = Number(body && body.confidence);
-  if (!body || typeof body.cameraId !== 'string' || !(confidence > 0 && confidence <= 1)) throw new HttpError(400, 'cameraId and confidence are required');
+  // confidence: the best moving person; 0 when the event has only vehicles.
+  if (!body || typeof body.cameraId !== 'string' || !(confidence >= 0 && confidence <= 1)) throw new HttpError(400, 'cameraId and confidence are required');
   const jpeg = typeof body.jpeg === 'string' ? Buffer.from(body.jpeg, 'base64') : null;
   if (jpeg && (jpeg.length < 4 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8)) throw new HttpError(400, 'The snapshot must be a JPEG');
-  // Every person in the picture: [x1, y1, x2, y2, score, moving], 0-1.
-  const persons = (Array.isArray(body.persons) ? body.persons.slice(0, 50) : [])
-    .filter((p) => Array.isArray(p) && p.length >= 6 && p.slice(0, 5).every((v) => typeof v === 'number' && Number.isFinite(v)))
-    .map((p) => [p[0], p[1], p[2], p[3], p[4], p[5] ? 1 : 0]);
-  send(res, 200, await automations.handleEvent({ cameraId: body.cameraId, confidence, jpeg, persons }));
+  // Every person and vehicle in the picture: [x1, y1, x2, y2, score, n], 0-1
+  // (n: 1/0 moving for persons, the COCO class for vehicles).
+  const boxes = (list) => (Array.isArray(list) ? list.slice(0, 50) : [])
+    .filter((p) => Array.isArray(p) && p.length >= 6 && p.slice(0, 6).every((v) => typeof v === 'number' && Number.isFinite(v)))
+    .map((p) => p.slice(0, 6));
+  const persons = boxes(body.persons).map((p) => [...p.slice(0, 5), p[5] ? 1 : 0]);
+  send(res, 200, await automations.handleEvent({ cameraId: body.cameraId, confidence, jpeg, persons, vehicles: boxes(body.vehicles) }));
 });
 detections.load();
 setInterval(() => automations.tick().catch((e) => console.error('[automations]', e.message)), 2000).unref();

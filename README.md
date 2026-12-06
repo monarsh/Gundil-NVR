@@ -315,8 +315,9 @@ DETECTOR_TOKEN=<token> PORTAL_URL=http://127.0.0.1:3000 RTSP_BASE=rtsp://127.0.0
 
 ## Person detection and smart devices
 
-When a camera sees a person move, or someone cooking (see [Cooking
-detection](#cooking-detection)), the portal switches smart devices (Tuya,
+When a camera sees a person move, or a person or a vehicle stays in an area
+(see [Area detection](#area-detection-cooking-laundry-parking)), the portal
+switches smart devices (Tuya,
 Smart Life or Tuya Smart app) on or off: one rule can switch several devices.
 Devices it switched on go off again after a set number of seconds without a
 person; devices it switched off stay off. Admins set this up in **Settings**; the **Detections** page
@@ -380,30 +381,39 @@ on/off switch in the app.
    **Save**. The status line shows whether the detector runs, on CPU or GPU,
    with which model, and which devices are on.
 
-### Cooking detection
+### Area detection (cooking, laundry, parking)
 
-An automation can watch for cooking instead of any moving person. In **Add
-automation**, under **When**, choose **Cooking: someone stays in an area (the
-stove)**. Then drag on the camera's live picture to mark the stove and the place
-where the cook stands, and set **Cooking after** (seconds in the area, default
-120).
+An automation can watch an area of the picture instead of the whole camera. In
+**Add automation**, under **When**, choose **Something stays in an area**.
 
-- It counts as cooking when a moving person stays in the area for that time.
+1. Choose **A person** or **A vehicle** (car, motorcycle, bus or truck).
+2. Drag on the camera's live picture to mark the area: for example the stove and
+   the place where the cook stands, the washing machine, the gate, or a parking
+   place.
+3. Type the **Activity name**: for example Cooking, Laundry, At the gate or
+   Parked. The Detections page and the activity log show this name.
+4. Set **Stays for** (seconds in the area, default 120).
+
+- **A person** counts when a moving person stays in the area for that time.
   A person counts as in the area when at least a quarter of their box is in it.
-- The detection shows **Cooking**, the automation's name and the most people in
-  the area at once (for example "2 persons"). The status line in Settings shows
-  the cooking now.
-- Cooking ends 2 minutes after the last person left the area. Devices set to
-  **On** go off after the seconds set without a person in the area.
-- The pictures show the area in orange and every person: yellow when moving,
-  grey when still.
+- **A vehicle** counts when a vehicle stays in the area for that time, moving
+  or parked. For a camera with a vehicle area, the AI also runs every 5 seconds
+  without motion, so a parked vehicle is seen. This adds a little CPU.
+- The detection shows the activity name, the automation's name and the most
+  people or vehicles in the area at once (for example "2 persons"). The status
+  line in Settings shows the activities now.
+- The activity ends 2 minutes after the area is empty. Devices set to **On** go
+  off after the seconds set with nothing in the area. A vehicle parked all
+  night keeps an On device on all night.
+- The pictures show the areas in orange, vehicles in blue and every person:
+  yellow when moving, grey when still.
 - An automation without devices only records its detections. This also works
   without smart devices.
-- Limits: the AI sees a person at the stove, not the cooking itself. Someone
-  who only stands at the stove also counts. A cook who stands still for more
-  than 2 minutes is not seen as moving, so the cooking can end early. Use a
-  camera that sees the stove from above or from the side, without people
-  passing through the area.
+- Limits: the AI sees a person in the area, not what they do. Someone who only
+  stands at the stove also counts as Cooking. A person who stands still for
+  more than 2 minutes is not seen as moving, so the activity can end early.
+  Use a camera that sees the area from above or from the side, without people
+  or traffic passing through it.
 
 Person detections also show how many people the AI saw at once.
 

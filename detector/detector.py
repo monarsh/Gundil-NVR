@@ -13,7 +13,11 @@ Per camera, a few frames per second:
   3. A person counts only when the motion is inside the person's box
      ("human movement"): a poster or a parked person-shaped thing does not.
   4. The event lists every person box (0-1 of the frame, with "moving"), so
-     the portal can count people and see who stands in a cooking area.
+     the portal can count people and see who stays in an area.
+  5. Cameras with a vehicle area (the portal sends "vehicles": true) also look
+     for cars, motorcycles, buses and trucks. A parked vehicle does not move, so
+     these cameras run the model every VEHICLE_EVERY seconds without motion too,
+     and report vehicles moving or not.
 
 Environment:
   PORTAL_URL      http://app:3000
@@ -44,7 +48,9 @@ MODEL_DIR = os.environ.get("MODEL_DIR", "/app/model")
 MODELS = {"standard": "yolox_nano.onnx", "large": "yolox_s.onnx"}  # setting -> file
 POLL_SECONDS = 5
 EVENT_EVERY = 5.0  # seconds between events for one camera while a person stays
-PERSON = 0  # COCO class id
+VEHICLE_EVERY = 5.0  # seconds between model runs without motion, for vehicle areas
+PERSON = 0  # COCO class ids
+VEHICLES = (2, 3, 5, 7)  # car, motorcycle, bus, truck
 
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 
@@ -170,6 +176,11 @@ class PersonModel:
 
     def detect(self, frame, min_score=0.3):
         """[(x1, y1, x2, y2, score)] of persons, in frame pixels."""
+        return self.detect_all(frame, min_score)[0]
+
+    def detect_all(self, frame, min_score=0.3, vehicles=False):
+        """(persons, vehicles), one model run. Persons: (x1, y1, x2, y2, score);
+        vehicles: (x1, y1, x2, y2, score, COCO class), in frame pixels."""
         h, w = frame.shape[:2]
         size = self.size
         r = min(size / h, size / w)
@@ -180,63 +191,87 @@ class PersonModel:
             out = self.session.run(None, {self.input_name: blob})[0][0]
         xy = (out[:, :2] + self.grids) * self.strides
         wh = np.exp(out[:, 2:4]) * self.strides
-        score = out[:, 4] * out[:, 5 + PERSON]
-        keep = score >= min_score
-        if not np.any(keep):
-            return []
-        xy, wh, score = xy[keep], wh[keep], score[keep]
         boxes = np.concatenate([xy - wh / 2, wh], 1) / r  # x, y, w, h in frame pixels
-        idx = cv2.dnn.NMSBoxes(boxes.tolist(), score.tolist(), min_score, 0.45)
-        result = []
-        for i in np.array(idx).flatten():
-            x, y, bw, bh = boxes[i]
-            result.append((max(0.0, x), max(0.0, y), min(float(w), x + bw), min(float(h), y + bh), float(score[i])))
-        return result
+
+        def pick(score, cls=None):
+            keep = score >= min_score
+            if not np.any(keep):
+                return []
+            b, sc = boxes[keep], score[keep]
+            c = cls[keep] if cls is not None else None
+            idx = cv2.dnn.NMSBoxes(b.tolist(), sc.tolist(), min_score, 0.45)
+            result = []
+            for i in np.array(idx).flatten():
+                x, y, bw, bh = b[i]
+                box = (max(0.0, x), max(0.0, y), min(float(w), x + bw), min(float(h), y + bh), float(sc[i]))
+                result.append(box if c is None else box + (int(c[i]),))
+            return result
+
+        persons = pick(out[:, 4] * out[:, 5 + PERSON])
+        if not vehicles:
+            return persons, []
+        ids = np.array(VEHICLES)
+        sub = out[:, 5 + ids]
+        best = sub.argmax(1)  # a car and a truck on one spot are one vehicle
+        return persons, pick(out[:, 4] * sub[np.arange(len(sub)), best], ids[best])
 
 
 # ---------- one camera ----------
 class Analyzer:
     """Motion gate + person model + movement check + event throttle, per camera."""
 
-    def __init__(self, model, min_confidence, clock=time.monotonic):
+    def __init__(self, model, min_confidence, clock=time.monotonic, vehicles=False):
         self.model = model
         self.min_confidence = min_confidence
+        self.vehicles = vehicles
         self.gate = MotionGate()
         self.clock = clock
         self.last_event = -1e9
+        self.last_scan = -1e9
 
     def analyse(self, frame):
-        """Returns (confidence, box, persons) when an event should be sent, else None.
-        persons: every person found, (x1, y1, x2, y2, score, moving) in frame pixels."""
+        """Returns (confidence, box, persons, vehicles) when an event should be sent, else None.
+        persons: every person found, (x1, y1, x2, y2, score, moving); vehicles:
+        (x1, y1, x2, y2, score, class), in frame pixels. confidence: the best
+        moving person, 0 when the event has only vehicles."""
         mask = self.gate.update(frame)
-        if mask is None:
-            return None
-        found = [(*p[:5], moving_in_box(mask, p[:4], frame.shape)) for p in self.model.detect(frame, min_score=self.min_confidence)]
-        moving = [p for p in found if p[5]]
-        if not moving:
-            return None
         now = self.clock()
+        scan = self.vehicles and now - self.last_scan >= VEHICLE_EVERY
+        if mask is None and not scan:
+            return None
         if now - self.last_event < EVENT_EVERY:
+            return None  # nothing to send yet: save the model run
+        self.last_scan = now
+        if self.vehicles:
+            persons, vehicles = self.model.detect_all(frame, self.min_confidence, vehicles=True)
+        else:
+            persons, vehicles = self.model.detect(frame, min_score=self.min_confidence), []
+        found = [(*p[:5], moving_in_box(mask, p[:4], frame.shape)) for p in persons]
+        moving = [p for p in found if p[5]]
+        if not moving and not vehicles:
             return None
         self.last_event = now
-        best = max(moving, key=lambda p: p[4])
-        return best[4], best[:4], found
+        best = max(moving or vehicles, key=lambda p: p[4])
+        return (best[4] if moving else 0.0), best[:4], found, vehicles
 
 
 def persons_json(persons, frame_shape):
-    """Person boxes as 0-1 of the frame, for the portal."""
+    """Boxes as 0-1 of the frame, for the portal: [x1, y1, x2, y2, score, n],
+    n = 1/0 moving for persons, the COCO class for vehicles."""
     h, w = frame_shape[:2]
-    return [[round(p[0] / w, 4), round(p[1] / h, 4), round(p[2] / w, 4), round(p[3] / h, 4), round(p[4], 3), 1 if p[5] else 0] for p in persons]
+    return [[round(p[0] / w, 4), round(p[1] / h, 4), round(p[2] / w, 4), round(p[3] / h, 4), round(p[4], 3), int(p[5])] for p in persons]
 
 
-def snapshot_jpeg(frame, box, persons=(), zones=()):
-    """The frame with the cooking areas (orange) and the person boxes
-    (yellow: moving, grey: still); the event's person is drawn thick."""
+def snapshot_jpeg(frame, box, persons=(), zones=(), vehicles=()):
+    """The frame with the areas (orange), the vehicles (blue) and the person
+    boxes (yellow: moving, grey: still); the event's box is drawn thick."""
     img = frame.copy()
     h, w = img.shape[:2]
     for z in zones:
         zx, zy, zw, zh = z
         cv2.rectangle(img, (int(zx * w), int(zy * h)), (int((zx + zw) * w), int((zy + zh) * h)), (0, 140, 255), 2)
+    for v in vehicles:
+        cv2.rectangle(img, (int(v[0]), int(v[1])), (int(v[2]), int(v[3])), (255, 140, 40), 2)
     for p in persons:
         cv2.rectangle(img, (int(p[0]), int(p[1])), (int(p[2]), int(p[3])), (10, 227, 255) if p[5] else (160, 160, 160), 2)
     x1, y1, x2, y2 = (int(v) for v in box)
@@ -274,7 +309,7 @@ class CameraWorker(threading.Thread):
                 continue
             backoff = 2
             self.state = "running"
-            analyzer = Analyzer(self.app.model, self.cam["minConfidence"])
+            analyzer = Analyzer(self.app.model, self.cam["minConfidence"], vehicles=bool(self.cam.get("vehicles")))
             next_at, done, since = 0.0, 0, time.monotonic()
             while not self.stop_event.is_set():
                 if not cap.grab():
@@ -299,9 +334,10 @@ class CameraWorker(threading.Thread):
                 if now - since >= 10:
                     self.rate, done, since = done / (now - since), 0, now
                 if hit:
-                    confidence, box, persons = hit
-                    log.info("%s: %d person(s) (%.0f%%)", self.cam["name"], len(persons), confidence * 100)
-                    self.app.send_event(self.cam["cameraId"], confidence, snapshot_jpeg(frame, box, persons, self.cam.get("zones") or ()), persons_json(persons, frame.shape))
+                    confidence, box, persons, vehicles = hit
+                    log.info("%s: %d person(s), %d vehicle(s)", self.cam["name"], len(persons), len(vehicles))
+                    self.app.send_event(self.cam["cameraId"], confidence, snapshot_jpeg(frame, box, persons, self.cam.get("zones") or (), vehicles),
+                                        persons_json(persons, frame.shape), persons_json(vehicles, frame.shape))
             cap.release()
             self.stop_event.wait(2)
         self.state = "stopped"
@@ -329,8 +365,8 @@ class App:
         self.model_error = ""
         self.gpu = None  # (available, name), probed once
 
-    def send_event(self, camera_id, confidence, jpeg, persons=()):
-        body = {"cameraId": camera_id, "confidence": round(confidence, 3), "persons": list(persons)}
+    def send_event(self, camera_id, confidence, jpeg, persons=(), vehicles=()):
+        body = {"cameraId": camera_id, "confidence": round(confidence, 3), "persons": list(persons), "vehicles": list(vehicles)}
         if jpeg:
             body["jpeg"] = base64.b64encode(jpeg).decode()
         try:

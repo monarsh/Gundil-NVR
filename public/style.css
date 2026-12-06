@@ -459,10 +459,10 @@ input[type="color"] { width: 64px; height: 34px; padding: 2px; background: var(-
 .passkey-add { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
 .passkey-add .field { flex: 1; min-width: 180px; }
 
-/* Automation "When": camera, trigger, cooking area on the live picture */
+/* Automation "When": camera, trigger, area on the live picture */
 .watch { display: grid; gap: 8px; }
-.cook-part { display: grid; gap: 8px; }
-.cook-part[hidden] { display: none; }
+.area-part { display: grid; gap: 8px; }
+.area-part[hidden] { display: none; }
 .area-editor { display: grid; gap: 4px; }
 .area-stage { position: relative; background: #000; border-radius: 6px; overflow: hidden; touch-action: none; user-select: none; cursor: crosshair; min-height: 120px; }
 .area-stage video { display: block; width: 100%; height: auto; pointer-events: none; }

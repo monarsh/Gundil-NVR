@@ -2472,11 +2472,11 @@ async function loadAutomationSection() {
     }
     const v = a ? { ...a, minConfidence: Math.round(a.minConfidence * 100), actions: Array.isArray(a.actions) ? a.actions : [] }
       : { name: '', cameraId: cams[0].id, trigger: 'person', actions: choices.length ? [{ deviceId: choices[0].value.split('|')[0], switchCode: choices[0].value.split('|')[1], action: 'on' }] : [], from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
-    v.watch = { cameraId: v.cameraId, trigger: v.trigger || 'person', zone: v.zone, cookAfterSec: v.cookAfterSec || 120 };
+    v.watch = { cameraId: v.cameraId, trigger: v.trigger || 'person', object: v.object || 'person', activity: v.activity || '', zone: v.zone, stayAfterSec: v.stayAfterSec || 120 };
     formDialog(a ? 'Edit automation' : 'Add automation', [
       { name: 'name', label: 'Name', required: true, placeholder: 'Gate light at night, or Kitchen stove' },
       { name: 'watch', label: 'When', type: 'custom', render: (w) => watchPicker(cams, w) },
-      { name: 'actions', label: 'Switch devices', type: 'custom', render: (acts) => deviceActionList(choices, acts, devError), hint: 'On: switched off again after the time below without a person (cooking: without a person in the area). Off: switched off and stays off. No device: the automation only records its detections.' },
+      { name: 'actions', label: 'Switch devices', type: 'custom', render: (acts) => deviceActionList(choices, acts, devError), hint: 'On: switched off again after the time below without a person (area: with nothing in the area). Off: switched off and stays off. No device: the automation only records its detections.' },
       { name: 'from', label: 'From', type: 'time', required: true, hint: `Server time (${det.timeZone}). From 19:00 to 07:00 crosses midnight. Same From and To: all day. Outside these hours nothing is switched.` },
       { name: 'to', label: 'To', type: 'time', required: true },
       { name: 'offAfterSec', label: 'Switch off after (seconds without a person)', type: 'number', required: true, hint: '10-14400. 60 = 1 minute, 300 = 5 minutes. For the devices set to On. A person who stands still is not seen as moving: very short times can switch off while someone is there.' },
@@ -2484,7 +2484,7 @@ async function loadAutomationSection() {
       { name: 'enabled', label: 'Enabled', type: 'checkbox' },
     ], v, async (out) => {
       const w = out.watch;
-      const body = { name: out.name, cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'cooking' ? { zone: w.zone, cookAfterSec: Number(w.cookAfterSec) } : {}), actions: out.actions, from: out.from, to: out.to, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
+      const body = { name: out.name, cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'area' ? { object: w.object, activity: w.activity, zone: w.zone, stayAfterSec: Number(w.stayAfterSec) } : {}), actions: out.actions, from: out.from, to: out.to, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
       if (a) await api('PUT', `/api/automations/${a.id}`, body); else await api('POST', '/api/automations', body);
       toast('Automation saved.', 'ok');
       loadAutomationSection();
@@ -2493,7 +2493,7 @@ async function loadAutomationSection() {
 
   sec.replaceChildren(
     h('h2', {}, 'Automations'),
-    h('p', { class: 'muted small' }, 'The portal watches cameras with AI. When a person moves, or someone cooks (stays in the stove area), it switches smart devices (lights, plugs, fans, ...) on or off. Devices it switched on go off again after a set number of seconds without a person. Each detection is kept with a picture on the Detections page.'),
+    h('p', { class: 'muted small' }, 'The portal watches cameras with AI. When a person moves, or a person or a vehicle stays in an area (cooking at the stove, a parked car), it switches smart devices (lights, plugs, fans, ...) on or off. Devices it switched on go off again after a set number of seconds without a person. Each detection is kept with a picture on the Detections page.'),
     h('form', {
       class: 'settings-form',
       onsubmit: async (e) => {
@@ -2520,7 +2520,7 @@ async function loadAutomationSection() {
         h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Devices', 'Hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
         h('tbody', {}, autos.map((a) => h('tr', {},
           h('td', {}, a.name),
-          h('td', {}, a.camera, a.trigger === 'cooking' && h('div', {}, h('span', { class: 'chip info' }, `Cooking after ${duration(a.cookAfterSec)}`))),
+          h('td', {}, a.camera, a.trigger === 'area' && h('div', { title: `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object === 'vehicle' ? 'vehicle' : 'person'}, ${duration(a.stayAfterSec)}`))),
           h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, `${x.deviceName}: ${x.action === 'off' ? 'Off' : 'On'}`)) : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
           h('td', {}, a.from === a.to ? 'All day' : `${a.from}-${a.to}`),
           h('td', {}, duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
@@ -2538,29 +2538,37 @@ async function loadAutomationSection() {
   automationTimer = setTimeout(refresh, switching ? 2000 : 15000);
 }
 
-// What starts an automation: the camera, and "a person moves" or "cooking"
-// (a moving person in an area of the picture for N seconds). The area is drawn
-// on the camera's live picture.
+// What starts an automation: the camera, and "a person moves" or "stays in an
+// area" (a moving person, or a vehicle, in an area of the picture for N
+// seconds, with an activity name). The area is drawn on the live picture.
 function watchPicker(cams, w) {
   const camera = h('select', { 'aria-label': 'Camera' }, cams.map((c) => h('option', { value: c.id, selected: c.id === w.cameraId }, c.name + (c.enabled ? '' : ' (disabled)'))));
   const trigger = h('select', { 'aria-label': 'What' },
-    h('option', { value: 'person', selected: w.trigger !== 'cooking' }, 'A person moves on the camera'),
-    h('option', { value: 'cooking', selected: w.trigger === 'cooking' }, 'Cooking: someone stays in an area (the stove)'));
-  const cookAfter = h('input', { type: 'number', min: 10, max: 3600, value: w.cookAfterSec, 'aria-label': 'Cooking after (seconds)' });
+    h('option', { value: 'person', selected: w.trigger !== 'area' }, 'A person moves on the camera'),
+    h('option', { value: 'area', selected: w.trigger === 'area' }, 'Something stays in an area'));
+  const object = h('select', { 'aria-label': 'Who or what' },
+    h('option', { value: 'person', selected: w.object !== 'vehicle' }, 'A person (moving: cooking, laundry, at the gate)'),
+    h('option', { value: 'vehicle', selected: w.object === 'vehicle' }, 'A vehicle (car, motorcycle, bus, truck; parked too)'));
+  const examples = { person: 'Cooking', vehicle: 'Parked' };
+  const activity = h('input', { type: 'text', maxlength: 30, value: w.activity || examples[w.object === 'vehicle' ? 'vehicle' : 'person'], 'aria-label': 'Activity name', spellcheck: false });
+  object.addEventListener('change', () => { if (Object.values(examples).includes(activity.value)) activity.value = examples[object.value]; });
+  const stayAfter = h('input', { type: 'number', min: 10, max: 3600, value: w.stayAfterSec, 'aria-label': 'Stays for (seconds)' });
   const area = areaEditor(w.zone);
-  const cookPart = h('div', { class: 'cook-part' },
+  const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
+  const areaPart = h('div', { class: 'area-part' },
+    object,
     area.el,
-    h('label', { class: 'field' }, h('span', {}, 'Cooking after (seconds in the area)'), cookAfter,
-      h('small', {}, '10-3600. 120 = 2 minutes. A moving person must stay in the area this long; then it counts as cooking, with the number of people in the area. It ends 2 minutes after the last person left the area.')));
+    field('Activity name', activity, 'Shown on the Detections page and in the activity log, for example Cooking, Laundry, At the gate or Parked.'),
+    field('Stays for (seconds in the area)', stayAfter, '10-3600. 120 = 2 minutes. A moving person, or a vehicle, must stay in the area this long; then it counts, with the number in the area. It ends 2 minutes after the area is empty.'));
   const sync = () => {
-    cookPart.hidden = trigger.value !== 'cooking';
-    if (cookPart.hidden) area.stop(); else area.show(cams.find((c) => c.id === camera.value));
+    areaPart.hidden = trigger.value !== 'area';
+    if (areaPart.hidden) area.stop(); else area.show(cams.find((c) => c.id === camera.value));
   };
   camera.addEventListener('change', sync);
   trigger.addEventListener('change', sync);
-  const el = h('div', { class: 'watch' }, camera, trigger, cookPart);
+  const el = h('div', { class: 'watch' }, camera, trigger, areaPart);
   setTimeout(sync, 0); // after the dialog is open
-  return { el, get: () => ({ cameraId: camera.value, trigger: trigger.value, zone: area.get(), cookAfterSec: cookAfter.value }) };
+  return { el, get: () => ({ cameraId: camera.value, trigger: trigger.value, object: object.value, activity: activity.value.trim(), zone: area.get(), stayAfterSec: stayAfter.value }) };
 }
 
 // The camera's live picture with a rectangle: drag to draw the area. Values 0-1.
@@ -2594,7 +2602,7 @@ function areaEditor(zone) {
     stop();
     shown = cam.id;
     note.textContent = 'Connecting…';
-    player = new Player(cam, cam.hasSub ? 'sub' : 'main', (st, msg) => { note.textContent = st === 'live' ? 'Drag on the picture to mark the area: the stove and where the cook stands.' : msg; });
+    player = new Player(cam, cam.hasSub ? 'sub' : 'main', (st, msg) => { note.textContent = st === 'live' ? 'Drag on the picture to mark the area, for example the stove and where the cook stands, or the parking place.' : msg; });
     stage.prepend(player.video);
     const watch = setInterval(() => { if (!stage.isConnected) { stop(); clearInterval(watch); } }, 1000);
   };
@@ -2642,7 +2650,7 @@ function drawDetectorStatus(box, det) {
       det.enabled && st.online && h('small', { class: 'muted' }, cams.length ? `Watching ${cams.length} camera(s): ${count('running')} running${count('error') ? `, ${count('error')} with errors` : ''}` : 'No enabled automation: no camera is watched')),
     !switching && det.processor === 'gpu' && st.online && st.device && !st.device.startsWith('GPU')
       && h('div', { class: 'banner' }, `GPU chosen, but the AI runs on the CPU${st.gpuError ? `: ${st.gpuError}` : '.'}`),
-    (det.cooking || []).length > 0 && h('small', { class: 'muted' }, 'Cooking now: ' + det.cooking.map((c) => `${c.name} (${c.persons} ${c.persons === 1 ? 'person' : 'persons'} since ${new Date(c.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${c.counted ? '' : ', not counted yet'})`).join(', ')),
+    (det.areas || []).length > 0 && h('small', { class: 'muted' }, 'Now: ' + det.areas.map((c) => `${c.activity} at ${c.name} (${c.count} ${c.object}${c.count === 1 ? '' : 's'} since ${new Date(c.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${c.counted ? '' : ', not counted yet'})`).join(', ')),
     det.devicesOn.length > 0 && h('small', { class: 'muted' }, 'Switched on now: ' + det.devicesOn.map((l) => `${l.name} (off at ${new Date(l.offAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`).join(', ')),
   ].filter(Boolean));
   return switching;
@@ -2665,7 +2673,7 @@ async function detectionsView(main) {
     const list = await api('GET', '/api/detections?limit=200');
     if (!main.isConnected) return;
     body.replaceChildren(
-      pageHead('Detections', 'People and cooking seen by the person detection, newest first, with what the automations did',
+      pageHead('Detections', 'People, vehicles and activities in areas seen by the AI, newest first, with what the automations did',
         h('button', { class: 'btn', onclick: load }, 'Refresh'),
         h('button', { class: 'btn danger', disabled: !list.length, onclick: () => confirmDialog('Clear detections', 'Delete every detection and its picture? This cannot be undone.', 'Clear', async () => { await api('DELETE', '/api/detections'); toast('Detections cleared.'); await load(); }) }, 'Clear')),
       list.length
@@ -2676,10 +2684,10 @@ async function detectionsView(main) {
           h('div', { class: 'det-text' },
             h('div', { class: 'det-head' }, h('b', {}, e.camera),
               h('span', { class: 'det-chips' },
-                e.kind === 'cooking' && h('span', { class: 'chip warn', title: e.rule || '' }, 'Cooking'),
-                (e.persons || 1) > 1 && h('span', { class: 'chip dim' }, `${e.persons} persons`),
+                e.kind === 'area' && h('span', { class: 'chip warn', title: e.rule || '' }, e.activity),
+                ((e.count || 1) > 1 || e.object === 'vehicle') && h('span', { class: 'chip dim' }, `${e.count || 1} ${e.object || 'person'}${(e.count || 1) === 1 ? '' : 's'}`),
                 h('span', { class: 'chip info' }, `${Math.round(e.confidence * 100)}%`))),
-            e.kind === 'cooking' && e.rule && h('small', {}, e.rule),
+            e.kind === 'area' && e.rule && h('small', {}, e.rule),
             h('small', { class: 'muted' }, e.last && e.last.slice(0, 16) !== e.t.slice(0, 16) ? `${when(e.t)} – ${when(e.last)}` : when(e.t)),
             e.actions.length ? h('ul', {}, e.actions.map((a) => h('li', {}, a.text))) : h('small', { class: 'muted' }, 'No device switched')))))
         : h('div', { class: 'card table-empty' }, 'No detections yet. Turn on person detection and add an automation in Settings.'));

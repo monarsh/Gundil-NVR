@@ -51,11 +51,17 @@ class MotionTests(unittest.TestCase):
 
 
 class FakeModel:
-    def __init__(self, persons):
+    def __init__(self, persons, vehicles=()):
         self.persons = persons
+        self.vehicles = list(vehicles)
+        self.runs = 0
 
     def detect(self, frame, min_score=0.3):
+        self.runs += 1
         return [p for p in self.persons if p[4] >= min_score]
+
+    def detect_all(self, frame, min_score=0.3, vehicles=False):
+        return self.detect(frame, min_score), [v for v in self.vehicles if vehicles and v[4] >= min_score]
 
 
 class AnalyzerTests(unittest.TestCase):
@@ -76,12 +82,28 @@ class AnalyzerTests(unittest.TestCase):
     def test_event_lists_every_person_with_moving(self):
         a = d.Analyzer(FakeModel([(40, 100, 100, 200, 0.9), (220, 20, 300, 120, 0.8)]), 0.6, clock=lambda: self.t)
         a.analyse(self.moving[0])
-        conf, box, persons = a.analyse(self.moving[1])
+        conf, box, persons, vehicles = a.analyse(self.moving[1])
+        self.assertEqual([], vehicles)
         self.assertEqual((0.9, (40, 100, 100, 200)), (conf, box))
         self.assertEqual([True, False], [p[5] for p in persons])
         self.assertEqual([[0.125, 0.4167, 0.3125, 0.8333, 0.9, 1], [0.6875, 0.0833, 0.9375, 0.5, 0.8, 0]], d.persons_json(persons, self.moving[0].shape))
-        jpeg = d.snapshot_jpeg(self.moving[1], box, persons, [[0.1, 0.1, 0.5, 0.5]])
+        jpeg = d.snapshot_jpeg(self.moving[1], box, persons, [[0.1, 0.1, 0.5, 0.5]], [(150, 120, 300, 220, 0.8, 2)])
         self.assertEqual(b"\xff\xd8", jpeg[:2])
+
+    def test_parked_vehicle_is_reported_without_motion(self):
+        car = (150, 120, 300, 220, 0.8, 2)
+        a = d.Analyzer(FakeModel([], [car]), 0.6, clock=lambda: self.t, vehicles=True)
+        self.assertEqual((0.0, car[:4], [], [car]), a.analyse(frame(30)))  # no motion at all
+        self.t = 1.0
+        self.assertIsNone(a.analyse(frame(30)))
+        self.t = d.VEHICLE_EVERY + 0.5
+        self.assertIsNotNone(a.analyse(frame(30)))
+        self.assertEqual([[0.4688, 0.5, 0.9375, 0.9167, 0.8, 2]], d.persons_json([car], frame(30).shape))
+        # Without vehicle areas, a still scene runs no model.
+        m = FakeModel([], [car])
+        b = d.Analyzer(m, 0.6, clock=lambda: self.t)
+        b.analyse(frame(30)); b.analyse(frame(30))
+        self.assertEqual(0, m.runs)
 
     def test_still_person_gives_no_event(self):
         self.a.analyse(frame(30))

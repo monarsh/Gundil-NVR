@@ -41,7 +41,7 @@ Two programs:
    - It manages users, sites, cameras and recorders.
    - It runs in Docker (`docker-compose.yml`: `app` + `mediamtx` + `detector`).
    - Person detection: the `detector` container (`detector/`, Python 3.12, ONNX Runtime,
-     YOLOX-Nano) watches cameras and reports people to the portal. The portal switches Tuya
+     YOLOX-Nano) watches cameras and reports people (and vehicles for area rules) to the portal. The portal switches Tuya
      devices (lights, plugs, fans and other appliances). Off by default.
    - Android app (`android/`): the portal in a WebView, with the portal's own certificate,
      fingerprint sign-in on an IP address and the microphone. See "Android app: the main
@@ -103,7 +103,7 @@ errors (warnings for the trust code are known).
 | `server/recorders.js`, `recorder-sync.js` | Calls the recorder APIs; pushes the camera list to recorders |
 | `server/recorder-install.js`, `recorder-package.js` | Installs recorders over SSH (`recorder/deploy.sh`); builds the update tarball |
 | `server/tuya.js` | Tuya Cloud API client (token, HMAC-SHA256 signing, devices, switch commands) |
-| `server/automations.js` | Rules: person on camera, or cooking (a person in an area for N seconds) → devices on/off within the hours; off after N seconds without a person (`offAfterSec`, 10-14400; checked every 2 s) |
+| `server/automations.js` | Rules: person on camera, or a person/vehicle in an area for N seconds (cooking, parked, ...) → devices on/off within the hours; off after N seconds without a person (`offAfterSec`, 10-14400; checked every 2 s) |
 | `server/detections.js` | Detections with snapshots, `DATA_DIR/detections.json` + `DATA_DIR/snapshots/` (newest 500) |
 | `detector/detector.py` | The detector container: reads cameras over RTSP from MediaMTX, motion check, person model, events |
 | `public/app.js`, `style.css`, `index.html` | Single-page web interface, plain JavaScript |
@@ -161,27 +161,35 @@ errors (warnings for the trust code are known).
     (0.2 s later it reports it). Measured on the CPU in the cloud: Nano 15 ms, S 141 ms per
     frame. S found 3 of the smallest people (about 60 px tall in 1080p) at 30% where Nano found
     none; near people about the same. Same Pascal GPU image for both.
-  - **Cooking detection (2026-12-06, owner asked "option 1: stove area").** An automation
-    has `trigger`: `'person'` (default; old rules have none) or `'cooking'`, with `zone`
-    `{x, y, w, h}` (0-1 of the picture, drawn on the live picture in the dialog,
-    `areaEditor` in `public/app.js`) and `cookAfterSec` (10-3600, default 120).
-    - The detector sends every person in an event: `persons: [[x1, y1, x2, y2, score,
-      moving], ...]` (0-1); it gets the cooking areas per camera (`zones`) only to draw
-      them on the pictures (orange; persons yellow moving, grey still).
-    - `server/automations.js`: a person is in the area when 25% of the box is in it
-      (`inArea`). A moving person in the area starts the timer; after `cookAfterSec` it is
-      one detection (`kind: 'cooking'`, `rule`, `persons` = most people in the area). No
-      one moving in the area for 2 min (`COOK_GAP_MS`) ends it (note "Cooking ended").
-      Devices: same On/Off and hours as person rules; the cooking is recorded outside the
-      hours too. State in memory (`cookingNow()`, shown in Settings): a restart forgets it.
-    - Detections have `persons` (most people at once; old entries: 1) and `kind`.
+  - **Area detection (2026-12-06).** Owner asked for "cooking" (option 1: a stove area),
+    then for any area (laundry, gate, parking) and vehicles. An automation has `trigger`:
+    `'person'` (default; old rules have none) or `'area'`, with `object` (`'person'` |
+    `'vehicle'`), `activity` (name shown, 1-30 characters, e.g. "Cooking", "Parked"),
+    `zone` `{x, y, w, h}` (0-1 of the picture, drawn on the live picture in the dialog,
+    `watchPicker` + `areaEditor` in `public/app.js`) and `stayAfterSec` (10-3600, default
+    120). Rules made with the first build of this day (`trigger: 'cooking'`,
+    `cookAfterSec`) were never released; no conversion.
+    - The detector sends `persons: [[x1, y1, x2, y2, score, moving], ...]` and `vehicles:
+      [[..., score, COCO class]]` (0-1; car 2, motorcycle 3, bus 5, truck 7; one NMS for
+      all vehicle classes). `confidence` is the best moving person, 0 for a vehicle-only
+      event (the portal accepts 0; person rules need > 0). Per camera it gets `zones`
+      (drawn: orange; vehicles blue; persons yellow moving, grey still) and `vehicles`
+      (true when a vehicle area exists): then the model also runs every 5 s
+      (`VEHICLE_EVERY`) without motion, and vehicles are reported moving or not.
+      Checked on a street photo (bus + people) with both models.
+    - `server/automations.js`: a box is in the area when 25% of it is in it (`inArea`).
+      Persons must be moving, vehicles not. After `stayAfterSec` it is one detection
+      (`kind: 'area'`, `activity`, `object`, `rule`, `count` = most in the area). The area
+      empty for 2 min (`AREA_GAP_MS`) ends it ("<activity> ended"). Devices: same On/Off
+      and hours as person rules; the detection is recorded outside the hours too. State
+      in memory (`areasNow()`, shown in Settings): a restart forgets it.
+    - Detections have `count` and `object` (entries from before: 1, person).
     - An automation may have no device (`actions: []`): it only records. The dialog opens
       without Tuya set up. Old rules without `actions` still show "no device: Edit".
-    - Owner's question was "can AI detect a person/persons cooking": the model sees
-      people only, not actions. Option 2 (vision-language model on a snapshot, GPU) was
-      offered and not chosen.
-    - Tested with fake events and in the browser (area drawn, saved, detection shown); not
-      yet with the owner's kitchen camera.
+    - The model sees people and vehicles only, not actions. Option 2 (a vision-language
+      model on a snapshot, GPU) was offered and not chosen.
+    - Tested with fake events and in the browser (area drawn, saved, detections shown);
+      not yet with the owner's cameras.
   - A person is reported only when the person box also moves. One event per camera at most
     every 5 s. An episode ends after 60 s without a person; each episode is one detection.
   - GPU set-up steps for the owner (driver, NVIDIA Container Toolkit, `DETECTOR_GPU=1`, Settings):
@@ -223,7 +231,7 @@ errors (warnings for the trust code are known).
   `POST /api/portal-update` (admin) writes `now` and logs "Asked for a portal update". The
   Settings card polls every 5 s after a click, shows "The portal is restarting" while the
   API is down, and reloads when the version changed.
-  Owner's choices: releases are tags `portal-v<version>` (version = `package.json`, now 1.2.0 with cooking detection, not released yet; `portal-v1.1.0` released 2026-12-06 from 1408a05);
+  Owner's choices: releases are tags `portal-v<version>` (version = `package.json`, now 1.2.0 with area detection, not released yet; `portal-v1.1.0` released 2026-12-06 from 1408a05);
   install at once; read-only GitHub deploy key; recorders update automatically after.
   - `.env`: `UPDATE_REPO` (SSH URL; `scripts/deploy.sh` passes `--update-repo` from the local
     git remote; `off` = no updates), `UPDATE_KEY` (default `~/.ssh/gundil-nvr-update`, made by

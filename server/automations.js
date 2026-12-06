@@ -1,9 +1,11 @@
 'use strict';
 // Automations: a person seen on a camera switches Tuya devices (lights, plugs,
-// fans, ...), only within the automation's hours. A "cooking" automation
-// (trigger 'cooking') waits until a moving person stays in its area of the
-// picture (the stove) for cookAfterSec; that is one cooking detection, with the
-// number of people in the area. Each device of a rule is set
+// fans, ...), only within the automation's hours. An area automation
+// (trigger 'area') waits until something stays in its area of the picture for
+// stayAfterSec: a moving person (object 'person': cooking at the stove, the
+// laundry) or a vehicle, moving or parked (object 'vehicle'). That is one
+// detection named after its activity ("Cooking", "Parked"), with the number of
+// people or vehicles in the area. Each device of a rule is set
 // to "on" (switched off again after N seconds without a person) or "off"
 // (switched off once per episode; it stays off). The detector container only reports "person on camera X"; every
 // rule and every secret lives here.
@@ -14,13 +16,14 @@
 const EPISODE_GAP_MS = 60 * 1000; // no person for this long ends an episode
 const OFF_RETRY_LOG_EVERY = 20; // failed switch-off attempts between log lines
 const OFF_RETRY_MS = 30 * 1000; // wait after a failed switch-off
-const COOK_GAP_MS = 2 * 60 * 1000; // no one in the cooking area for this long ends the cooking
-const IN_AREA = 0.25; // part of a person's box that must lie in the area
+const AREA_GAP_MS = 2 * 60 * 1000; // nothing in the area for this long ends the activity
+const IN_AREA = 0.25; // part of a box that must lie in the area
 
-// persons: [[x1, y1, x2, y2, score, moving], ...], 0-1 of the picture.
-// zone: { x, y, w, h }, 0-1. Persons with enough of their box in the area.
-function inArea(persons, zone, minScore) {
-  return (Array.isArray(persons) ? persons : []).filter((p) => {
+// boxes: [[x1, y1, x2, y2, score, n], ...], 0-1 of the picture (n: moving for
+// persons, the class for vehicles). zone: { x, y, w, h }, 0-1. The boxes with
+// enough of themselves in the area.
+function inArea(boxes, zone, minScore) {
+  return (Array.isArray(boxes) ? boxes : []).filter((p) => {
     const [x1, y1, x2, y2, score] = p;
     if (!(score >= minScore) || !(x2 > x1) || !(y2 > y1)) return false;
     const ix = Math.min(x2, zone.x + zone.w) - Math.max(x1, zone.x);
@@ -28,7 +31,7 @@ function inArea(persons, zone, minScore) {
     return ix > 0 && iy > 0 && (ix * iy) / ((x2 - x1) * (y2 - y1)) >= IN_AREA;
   });
 }
-const people = (n) => `${n} person${n === 1 ? '' : 's'}`;
+const counted = (n, object = 'person') => `${n} ${object}${n === 1 ? '' : 's'}`;
 
 // 300 -> "5 min", 90 -> "1 min 30 s", 45 -> "45 s"
 function duration(sec) {
@@ -53,7 +56,7 @@ function inHours(from, to, date = new Date()) {
 
 function create({ db, store, activity, detections, tuya }) {
   const episodes = new Map(); // cameraId -> { id, lastAt, noted:Set }
-  const cooking = new Map(); // automation id -> { since, lastIn, persons, id (detection, once it counts), noted:Set }
+  const areas = new Map(); // automation id -> { since, lastIn, count, id (detection, once it counts), noted:Set }
   const busy = new Set(); // device keys with a command in flight
   const devicesOn = () => (db.meta.devicesOn = db.meta.devicesOn && typeof db.meta.devicesOn === 'object' ? db.meta.devicesOn : {});
   const log = (action, detail) => activity.add({ user: 'portal', role: '', action, detail });
@@ -124,55 +127,62 @@ function create({ db, store, activity, detections, tuya }) {
     }
   }
 
-  // A cooking automation: someone moving in the area, for cookAfterSec.
-  async function cookingEvent(a, cam, persons, confidence, jpeg, now) {
-    const inside = inArea(persons, a.zone, a.minConfidence);
-    if (!inside.some((p) => p[5])) return; // nobody moving in the area
-    let c = cooking.get(a.id);
-    if (!c || now - c.lastIn > COOK_GAP_MS) {
-      if (c && c.id) endCooking(a.id, c);
-      c = { since: now, lastIn: now, persons: inside.length, id: null, noted: new Set() };
-      cooking.set(a.id, c);
+  // An area automation: a moving person, or a vehicle, in the area for stayAfterSec.
+  async function areaEvent(a, cam, persons, vehicles, jpeg, now) {
+    const object = a.object === 'vehicle' ? 'vehicle' : 'person';
+    const inside = inArea(object === 'vehicle' ? vehicles : persons, a.zone, a.minConfidence);
+    // People must move (a poster does not); a parked vehicle does not.
+    if (!(object === 'vehicle' ? inside.length : inside.some((p) => p[5]))) return;
+    const confidence = Math.max(...inside.map((p) => p[4]));
+    let c = areas.get(a.id);
+    if (!c || now - c.lastIn > AREA_GAP_MS) {
+      if (c) endArea(a.id, c);
+      c = { since: now, lastIn: now, count: inside.length, id: null, noted: new Set() };
+      areas.set(a.id, c);
     }
     c.lastIn = now;
-    c.persons = Math.max(c.persons, inside.length);
+    c.count = Math.max(c.count, inside.length);
     if (!c.id) {
-      if (now - c.since < (a.cookAfterSec || 120) * 1000) return;
-      const entry = detections.add({ cameraId: cam.id, camera: cam.name, confidence, jpeg, kind: 'cooking', rule: a.name, persons: inside.length });
+      if (now - c.since < (a.stayAfterSec || 120) * 1000) return;
+      const activity = a.activity || 'Activity';
+      const entry = detections.add({ cameraId: cam.id, camera: cam.name, confidence, jpeg, kind: 'area', activity, object, rule: a.name, count: inside.length });
       c.id = entry.id;
-      log('Cooking detected', `${cam.name}, ${a.name}: ${people(inside.length)} in the area for ${duration(Math.round((now - c.since) / 1000))}`);
+      c.activity = activity;
+      c.object = object;
+      log(`${activity} detected`, `${cam.name}, ${a.name}: ${counted(inside.length, object)} in the area for ${duration(Math.round((now - c.since) / 1000))}`);
     } else {
       detections.touch(c.id, confidence, inside.length);
     }
     await runActions(a, c, cam, now);
   }
 
-  function endCooking(id, c) {
-    cooking.delete(id);
-    if (c.id) detections.addAction(c.id, `Cooking ended: no one in the area for ${duration(COOK_GAP_MS / 1000)}`);
+  function endArea(id, c) {
+    areas.delete(id);
+    if (c.id) detections.addAction(c.id, `${c.activity} ended: no ${c.object === 'vehicle' ? 'vehicle' : 'one'} in the area for ${duration(AREA_GAP_MS / 1000)}`);
   }
 
-  async function handleEvent({ cameraId, confidence, jpeg, persons }) {
+  // confidence: the best moving person (0 when the event has only vehicles).
+  async function handleEvent({ cameraId, confidence, jpeg, persons, vehicles }) {
     if (!db.detection.enabled) return { ignored: 'person detection is off' };
     const cam = db.cameras.find((c) => c.id === cameraId);
     if (!cam) return { ignored: 'unknown camera' };
     const mine = db.automations.filter((a) => a.enabled && a.cameraId === cameraId);
-    const autos = mine.filter((a) => a.trigger !== 'cooking' && confidence >= a.minConfidence);
-    const cooks = mine.filter((a) => a.trigger === 'cooking' && a.zone);
-    if (!autos.length && !cooks.length) return { ignored: 'no automation for this camera at this confidence' };
+    const autos = mine.filter((a) => a.trigger !== 'area' && confidence > 0 && confidence >= a.minConfidence);
+    const zoned = mine.filter((a) => a.trigger === 'area' && a.zone);
+    if (!autos.length && !zoned.length) return { ignored: 'no automation for this camera at this confidence' };
 
     const now = Date.now();
-    // Moving people of this event (an older detector sends no list: 1).
-    const count = Array.isArray(persons) && persons.length ? Math.max(1, persons.length) : 1;
-    for (const a of cooks) await cookingEvent(a, cam, persons, confidence, jpeg, now);
-    if (!autos.length) return { cooking: cooks.map((a) => a.id).filter((id) => cooking.has(id)) };
+    // People in this event (an older detector sends no list: 1).
+    const count = Array.isArray(persons) && persons.length ? persons.length : 1;
+    for (const a of zoned) await areaEvent(a, cam, persons, vehicles, jpeg, now);
+    if (!autos.length) return { areas: zoned.map((a) => a.id).filter((id) => areas.has(id)) };
 
     let ep = episodes.get(cameraId);
     if (!ep || now - ep.lastAt > EPISODE_GAP_MS) {
-      const entry = detections.add({ cameraId, camera: cam.name, confidence, jpeg, persons: count });
+      const entry = detections.add({ cameraId, camera: cam.name, confidence, jpeg, count });
       ep = { id: entry.id, lastAt: now, noted: new Set() };
       episodes.set(cameraId, ep);
-      log('Person detected', `${cam.name} (${count > 1 ? `${people(count)}, ` : ''}${Math.round(confidence * 100)}%)`);
+      log('Person detected', `${cam.name} (${count > 1 ? `${counted(count)}, ` : ''}${Math.round(confidence * 100)}%)`);
     } else {
       ep.lastAt = now;
       detections.touch(ep.id, confidence, count);
@@ -201,10 +211,10 @@ function create({ db, store, activity, detections, tuya }) {
     }
   }
 
-  // Every 2 s: end cooking without anyone in the area; switch off the devices whose time is up.
+  // Every 2 s: end the activities with nothing in their area; switch off the devices whose time is up.
   async function tick() {
     const now = Date.now();
-    for (const [id, c] of cooking) if (now - c.lastIn > COOK_GAP_MS) endCooking(id, c);
+    for (const [id, c] of areas) if (now - c.lastIn > AREA_GAP_MS) endArea(id, c);
     for (const [key, st] of Object.entries(devicesOn())) {
       // A missing or broken time switches off now rather than never.
       if (!Number.isFinite(st.offAt) || st.offAt <= now) await switchOff(key, `no person for ${duration(st.offAfterSec)}`);
@@ -214,14 +224,14 @@ function create({ db, store, activity, detections, tuya }) {
   // Person detection turned off: switch off what this feature switched on.
   async function allOff(reason) {
     episodes.clear();
-    for (const [id, c] of cooking) endCooking(id, c);
+    for (const [id, c] of areas) endArea(id, c);
     for (const key of Object.keys(devicesOn())) await switchOff(key, reason);
   }
 
-  // Cooking now, for Settings: [{ automationId, since, persons, counted }].
-  const cookingNow = () => [...cooking].map(([id, c]) => ({ automationId: id, since: c.since, persons: c.persons, counted: !!c.id }));
+  // Area activities now, for Settings: [{ automationId, since, count, counted }].
+  const areasNow = () => [...areas].map(([id, c]) => ({ automationId: id, since: c.since, count: c.count, counted: !!c.id }));
 
-  return { handleEvent, tick, allOff, cookingNow, devicesOn: () => Object.values(devicesOn()) };
+  return { handleEvent, tick, allOff, areasNow, devicesOn: () => Object.values(devicesOn()) };
 }
 
-module.exports = { create, inHours, minutes, duration, inArea, COOK_GAP_MS };
+module.exports = { create, inHours, minutes, duration, inArea, AREA_GAP_MS };
