@@ -11,6 +11,7 @@ import java.security.interfaces.ECPublicKey;
  * client data), as server/webauthn.js checks them. Plain Java: also run by
  * android/test/FormatCheck.java on a computer.
  */
+@SuppressWarnings("NewApi")   // used by Passkeys only, on Android 11+ (java.util.Base64 is Android 8+)
 final class WebAuthnFormat {
     private WebAuthnFormat() { }
 

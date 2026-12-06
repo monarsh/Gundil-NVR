@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.http.SslError;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
@@ -64,16 +65,20 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         prefs = getSharedPreferences("gundil", MODE_PRIVATE);
         trust = new Trust(prefs);
-        passkeys = new Passkeys(this, prefs);
+        passkeys = Passkeys.supported() ? new Passkeys(this, prefs) : null;   // Android 11+
         updater = new Updater(this, prefs, trust);
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#111418"));
         setContentView(root);
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
-            v.setPadding(i.left, i.top, i.right, i.bottom);
-            return WindowInsets.CONSUMED;
-        });
+        // Android 15 draws apps under the system bars: keep the page clear of them.
+        // Before Android 11 apps are not drawn there (and these calls do not exist).
+        if (Build.VERSION.SDK_INT >= 30) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+                v.setPadding(i.left, i.top, i.right, i.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
         origin = prefs.getString("server", null);
         if (origin == null) showSetup(null);
         else connect();
@@ -213,7 +218,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onReceivedSslError(WebView v, SslErrorHandler handler, SslError error) {
-                X509Certificate leaf = error.getCertificate().getX509Certificate();
+                X509Certificate leaf = Trust.leafOf(error.getCertificate());
                 String url = error.getUrl();
                 Uri u = Uri.parse(url);
                 if (leaf == null || !origin.equals(u.getScheme() + "://" + u.getAuthority())) { handler.cancel(); return; }
@@ -255,11 +260,7 @@ public class MainActivity extends Activity {
                 fullscreen = view;
                 fullscreenDone = done;
                 root.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                WindowInsetsController c = getWindow().getInsetsController();
-                if (c != null) {
-                    c.hide(WindowInsets.Type.systemBars());
-                    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                }
+                systemBars(false);
             }
 
             @Override
@@ -274,10 +275,26 @@ public class MainActivity extends Activity {
         if (fullscreen == null) return;
         root.removeView(fullscreen);
         fullscreen = null;
-        WindowInsetsController c = getWindow().getInsetsController();
-        if (c != null) c.show(WindowInsets.Type.systemBars());
+        systemBars(true);
         if (fullscreenDone != null) fullscreenDone.onCustomViewHidden();
         fullscreenDone = null;
+    }
+
+    /** Shows or hides the status and navigation bars (full-screen video). */
+    @SuppressWarnings("deprecation")
+    private void systemBars(boolean show) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c == null) return;
+            if (show) c.show(WindowInsets.Type.systemBars());
+            else {
+                c.hide(WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(show ? 0
+                    : View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
     }
 
     private void destroyWeb() {
@@ -338,13 +355,17 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void checkUpdate() { runOnUiThread(() -> { if (origin != null) updater.check(origin, true); }); }
 
+        /** Fingerprint sign-in: Android 11 and newer only. */
+        @JavascriptInterface
+        public boolean passkeysAvailable() { return passkeys != null; }
+
         /** The portal saved the new key: returns the ids (JSON array) of the keys it replaced. */
         @JavascriptInterface
-        public String passkeyAdded(String id) { return passkeys.added(id).toString(); }
+        public String passkeyAdded(String id) { return passkeys == null ? "[]" : passkeys.added(id).toString(); }
 
         /** The portal does not know this key: remove it from the phone. */
         @JavascriptInterface
-        public void forgetPasskey(String id) { passkeys.forget(id); }
+        public void forgetPasskey(String id) { if (passkeys != null) passkeys.forget(id); }
 
         /** kind: "create" or "get"; the answer comes back through window.__gundilAppDone(id, error, result). */
         @JavascriptInterface
@@ -361,6 +382,7 @@ public class MainActivity extends Activity {
                     }
                 };
                 if (!origin.equals(pageOrigin)) { done.fail("SecurityError", "Wrong page"); return; }
+                if (passkeys == null) { done.fail("NotSupportedError", "Fingerprint sign-in needs Android 11 or newer"); return; }
                 try {
                     JSONObject o = new JSONObject(optionsJson);
                     if ("create".equals(kind)) passkeys.create(o, pageOrigin, done);

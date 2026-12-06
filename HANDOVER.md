@@ -55,7 +55,7 @@ Two programs:
 
 ## Android app: the main files
 
-`android/` (Gradle, AGP 8.7.3, Java 17, no libraries, minSdk 30, targetSdk 35, package
+`android/` (Gradle, AGP 8.7.3, Java 17, no libraries, minSdk 24, targetSdk 35, package
 `com.gundil.nvr`). Build: `android/build.sh` (see README); `./gradlew lintRelease` has no
 errors (warnings for the trust code are known).
 - `MainActivity.java`: address screen (saved in SharedPreferences `gundil`/`server`), WebView
@@ -64,6 +64,18 @@ errors (warnings for the trust code are known).
   again" and "Change portal address". User agent ends with `GundilNVR-Android/<version>`.
   JS bridge `window.GundilApp`: `version()`, `changeServer()`, `passkey(kind, json, id)` →
   `window.__gundilAppDone(id, error, result)`.
+- **Android 7-10 (app 1.3, versionCode 7, 2026-12-06).** Owner's car head unit could not
+  install 1.2 (minSdk 30). minSdk is now 24 (Android 7). Fingerprint sign-in stays Android 11+
+  (`Passkeys.supported()`; `Passkeys` is `@TargetApi(30)` and only created then;
+  `GundilApp.passkeysAvailable()` makes the page hide the fingerprint buttons; apps before
+  1.3 lack it and the page then assumes yes). Fallbacks for 7-10: window insets only on 11+;
+  full screen with `setSystemUiVisibility`; the SSL-error leaf from
+  `SslCertificate.saveState()` (`x509-certificate`) before Android 10 (`Trust.leafOf`);
+  self update: `canRequestPackageInstalls` only on 8+, signers from `GET_SIGNATURES` before
+  9, and on 7 the install-result receiver is protected by the signature permission
+  `com.gundil.nvr.permission.INSTALL_STATUS` (no receiver flags before 8). Lint: no errors.
+  Not run on an Android 7-10 device or emulator yet (no emulator here). The owner did not yet
+  say the car unit's Android version, nor whether it is Android Auto (no APK works there).
 - `Trust.java`: when the system does not trust the portal, it downloads
   `/api/https/local-ca.crt` once, shows its SHA-256 fingerprint, and saves it per origin after
   "Trust". `onReceivedSslError` proceeds only when a new connection that trusts only that root
@@ -515,7 +527,7 @@ switch works (light, plug, fan, ...).
 (router DNS `nvr.lan`, `--local-hosts "192.168.70.2 nvr.lan"`, local CA installed). The
 Android app works on the IP address.
 
-**Android app (2026-12-06):** version 1.2 (versionCode 6; self update every hour). Releases: `android-v1.0` (versionCode 4), `android-v1.1` and `android-v1.2`, `public/download/gundil-nvr.apk`
+**Android app (2026-12-06):** version 1.3 (versionCode 7; Android 7+; self update every hour). Releases: `android-v1.0` (versionCode 4), `android-v1.1`, `android-v1.2` and `android-v1.3`, `public/download/gundil-nvr.apk`
 (88 KB). Signed with the owner's release key (`CN=Gundil NVR`, certificate SHA-256
 `006e0eff3920c7ed9640e07d215ccfc634c8f5b20d872d5f20ccb8cc1547a7b1`). The keystore and password
 are NOT in git: the owner keeps them. A later session needs them from the owner to build an

@@ -90,7 +90,7 @@ final class Updater {
 
     /** After the user allowed installs from this app in the system settings. */
     void resume() {
-        if (pending != null && activity.getPackageManager().canRequestPackageInstalls()) {
+        if (pending != null && canInstall()) {
             File f = pending;
             pending = null;
             install(f);
@@ -156,21 +156,33 @@ final class Updater {
         }).start();
     }
 
+    /** "Install unknown apps" for this app (Android 8+); before, one setting for all apps, asked by the installer. */
+    private boolean canInstall() {
+        return Build.VERSION.SDK_INT < 26 || activity.getPackageManager().canRequestPackageInstalls();
+    }
+
     // Android refuses an update with another key too; this gives a clear message first.
     private void checkSignature(File f) throws Exception {
-        PackageManager pm = activity.getPackageManager();
-        PackageInfo mine = pm.getPackageInfo(activity.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
-        PackageInfo theirs = pm.getPackageArchiveInfo(f.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
-        if (theirs == null || theirs.signingInfo == null || !activity.getPackageName().equals(theirs.packageName)) {
-            throw new Exception("The download is not a Gundil NVR app");
-        }
-        Signature[] a = mine.signingInfo.getApkContentsSigners(), b = theirs.signingInfo.getApkContentsSigners();
-        if (!Arrays.equals(a, b)) throw new Exception("The new app has another signing key: install it by hand");
+        String me = activity.getPackageName();
+        Signature[] a = signers(activity.getPackageManager().getPackageInfo(me, signFlag()));
+        PackageInfo theirs = activity.getPackageManager().getPackageArchiveInfo(f.getPath(), signFlag());
+        if (theirs == null || !me.equals(theirs.packageName)) throw new Exception("The download is not a Gundil NVR app");
+        Signature[] b = signers(theirs);
+        if (b == null || !Arrays.equals(a, b)) throw new Exception("The new app has another signing key: install it by hand");
+    }
+
+    @SuppressWarnings("deprecation")
+    private static int signFlag() { return Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES; }
+
+    @SuppressWarnings("deprecation")
+    private static Signature[] signers(PackageInfo p) {
+        if (Build.VERSION.SDK_INT >= 28) return p.signingInfo == null ? null : p.signingInfo.getApkContentsSigners();
+        return p.signatures;   // Android 7-8.1
     }
 
     private void install(File f) {
         PackageManager pm = activity.getPackageManager();
-        if (!pm.canRequestPackageInstalls()) {
+        if (!canInstall()) {
             pending = f;
             new AlertDialog.Builder(activity)
                     .setTitle("Allow updates")
@@ -207,6 +219,8 @@ final class Updater {
 
     private BroadcastReceiver receiver;
 
+    // Android 7 has no receiver flags: the signature permission keeps other apps out.
+    @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")
     private void listen() {
         if (receiver != null) return;
         receiver = new BroadcastReceiver() {
@@ -227,7 +241,8 @@ final class Updater {
             }
         };
         IntentFilter filter = new IntentFilter(ACTION);
-        activity.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);   // older Android ignores the flag
+        if (Build.VERSION.SDK_INT >= 26) activity.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);   // Android 8-12 ignore the flag
+        else activity.registerReceiver(receiver, filter, "com.gundil.nvr.permission.INSTALL_STATUS", null);   // Android 7: only this app
     }
 
     @SuppressWarnings("deprecation")

@@ -615,7 +615,8 @@ function appPasskey(kind, options) {
     window.GundilApp.passkey(kind, JSON.stringify(options), id);
   });
 }
-const passkeysSupported = () => inApp() || !!(window.PublicKeyCredential && navigator.credentials);
+// The app has fingerprint sign-in on Android 11+ (passkeysAvailable: app 1.3+; older apps need Android 11).
+const passkeysSupported = () => (inApp() ? !window.GundilApp.passkeysAvailable || window.GundilApp.passkeysAvailable() : !!(window.PublicKeyCredential && navigator.credentials));
 const PASSKEY_NAME_HINT = 'In a browser, fingerprint sign-in needs a name for this portal, not an IP address, for example https://nvr.lan. The Android app works on an IP address too.';
 const onIpAddress = () => !inApp() && (/^[\d.]+$/.test(location.hostname) || location.hostname.includes(':') || location.hostname.startsWith('['));
 const ANDROID_APK = '/download/gundil-nvr.apk';
@@ -713,7 +714,7 @@ function passkeysDialog() {
     add.disabled = true;
     try { await addPasskey(name.value.trim()); toast('Fingerprint sign-in added.', 'ok'); await load(); } catch (err) { error.textContent = err.message; } finally { add.disabled = false; }
   });
-  const blocked = !passkeysSupported() ? 'This browser has no passkeys.' : onIpAddress() ? PASSKEY_NAME_HINT : '';
+  const blocked = !passkeysSupported() ? (inApp() ? 'Fingerprint sign-in in the app needs Android 11 or newer. Sign in with your password.' : 'This browser has no passkeys.') : onIpAddress() ? PASSKEY_NAME_HINT : '';
   const dlg = h('dialog', {}, h('form', { onsubmit: (e) => e.preventDefault() },
     h('h2', {}, 'Fingerprint sign-in'),
     h('p', { class: 'muted' }, 'Sign in with the fingerprint, face or PIN of a phone or computer (a passkey). The fingerprint stays on the device. Your password keeps working.'),

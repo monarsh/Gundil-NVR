@@ -202,7 +202,8 @@ key. The password keeps working.
 
 ## Android app
 
-`android/` holds the app **Gundil NVR** for Android 11 and newer. It shows the
+`android/` holds the app **Gundil NVR** for Android 7 and newer (phones,
+tablets and Android car head units). It shows the
 portal and adds what a browser tab cannot do on a local address:
 
 - It trusts the portal's own certificate (no warning, no install of the local
@@ -210,6 +211,8 @@ portal and adds what a browser tab cannot do on a local address:
   fingerprint: compare it with **Settings → HTTPS on the local network**.
 - Fingerprint sign-in also on `https://192.168.x.x`. The key stays in the phone
   (Android Keystore) and signs only after the fingerprint, face or screen lock.
+  This needs Android 11 or newer; on Android 7-10 the app signs in with the
+  password only and hides the fingerprint buttons.
 - The microphone for talking through cameras; full-screen video.
 
 Install:

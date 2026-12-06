@@ -29,6 +29,7 @@ import java.util.List;
  * (server/webauthn.js), so the same portal routes serve browsers and the app.
  * This also works on an IP address, where browsers refuse passkeys.
  */
+@android.annotation.TargetApi(30)   // created only when supported()
 final class Passkeys {
     interface Done { void ok(JSONObject result); void fail(String name, String message); }
 
@@ -36,6 +37,9 @@ final class Passkeys {
             BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
     private final Activity activity;
     private final SharedPreferences prefs;
+
+    /** Keys that need the fingerprint (or screen lock) for each use: Android 11+. */
+    static boolean supported() { return android.os.Build.VERSION.SDK_INT >= 30; }
 
     Passkeys(Activity activity, SharedPreferences prefs) {
         this.activity = activity;

@@ -126,6 +126,18 @@ final class Trust {
         return c;
     }
 
+    /** The server's certificate from a WebView SSL error (Android 10+ gives it directly). */
+    static X509Certificate leafOf(android.net.http.SslCertificate c) {
+        if (c == null) return null;
+        if (android.os.Build.VERSION.SDK_INT >= 29) return c.getX509Certificate();
+        try {   // Android 7-9: the DER bytes are in the saved state
+            byte[] der = android.net.http.SslCertificate.saveState(c).getByteArray("x509-certificate");
+            return der == null ? null : (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(der));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     static String fingerprint(X509Certificate cert) {
         try {
             byte[] d = MessageDigest.getInstance("SHA-256").digest(cert.getEncoded());
