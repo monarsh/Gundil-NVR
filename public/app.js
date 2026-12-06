@@ -1639,6 +1639,7 @@ async function settingsView(main) {
     onDemand: h('input', { type: 'checkbox', checked: st.onDemand }),
     sessionHours: h('input', { type: 'number', min: 1, max: 720, value: st.sessionHours }),
     idleMinutes: h('input', { type: 'number', min: 0, max: 1440, value: st.idleMinutes }),
+    autoUpdateRecorders: h('input', { type: 'checkbox', checked: st.autoUpdateRecorders !== false }),
   };
   const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
   main.replaceChildren(h('div', {},
@@ -1652,7 +1653,7 @@ async function settingsView(main) {
           state.settings = await api('PUT', '/api/settings', {
             appName: f.appName.value, defaultLayout: f.defaultLayout.value, rotateSeconds: Number(f.rotateSeconds.value),
             rtspTransport: f.rtspTransport.value, onDemand: f.onDemand.checked, sessionHours: Number(f.sessionHours.value),
-            idleMinutes: Number(f.idleMinutes.value),
+            idleMinutes: Number(f.idleMinutes.value), autoUpdateRecorders: f.autoUpdateRecorders.checked,
           });
           render();
           toast('Settings saved.', 'ok');
@@ -1667,6 +1668,8 @@ async function settingsView(main) {
     h('small', { class: 'muted' }, 'Saves bandwidth. When off, every enabled camera stays connected and opens faster.'),
     field('Sign-in session length (hours)', f.sessionHours, 'Users must sign in again after this long, active or not.'),
     field('Sign out after inactivity (minutes)', f.idleMinutes, 'Signs users out when there is no mouse, keyboard or touch input. 0 turns it off; use 0 for unattended wall displays. Otherwise 5-1440.'),
+    h('label', { class: 'check' }, f.autoUpdateRecorders, h('span', {}, 'Update recorders automatically')),
+    h('small', { class: 'muted' }, 'When this portal has a newer recorder program, it installs it on each recorder by itself (checked every 10 minutes). A recorder goes back to its old version if the new one fails.'),
     h('div', { class: 'form-actions' }, msg, h('button', { class: 'btn primary', type: 'submit' }, 'Save settings'))),
     brandingSection(),
     localHttpsSection(),

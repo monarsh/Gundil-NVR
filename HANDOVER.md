@@ -194,6 +194,14 @@ errors (warnings for the trust code are known).
   - Sound already plays through WebRTC when the camera sends G.711 or Opus (Tapo: G.711).
   - Tested with a fake Tapo-like camera (`server/tests/onvif.test.js`), not yet with the
     owner's Tapo.
+- **Automatic recorder updates**: `server/recorder-autoupdate.js`, started in `index.js`
+  (`recorderUpdates`). Every 10 min (first 1 min after start), one recorder at a time: GET
+  `/api/info`; another build → `recorders.pushUpdate` (as the Update button). Waits 1 h after
+  an error or offline, 6 h when the recorder cannot be updated (old version, key without
+  updates, not under its service). A build that failed/rolled back on a recorder is not pushed
+  to it again until the portal ships another build. Setting `autoUpdateRecorders` (default
+  true, Settings checkbox). Activity: user "automatic", "Updated recorder software" /
+  "Recorder update failed". Tests: `server/tests/recorder-autoupdate.test.js`.
 - **Fingerprint sign-in (passkeys, WebAuthn)**: `server/webauthn.js` (no deps: small CBOR
   decoder, authenticator data, COSE key → SPKI, ES256/EdDSA/RS256 checks, one-time 2-minute
   challenges). No attestation check (`attestation: 'none'`); user verification required;

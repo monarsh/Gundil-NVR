@@ -53,7 +53,9 @@ admins, operators and viewers.
   all recorders** at once) if the
   key has **Allow software updates**.
   The recorder goes back to its previous version by itself if the new one
-  does not start. A first installation still uses `recorder/deploy.sh`.
+  does not start. By default the portal also does this by itself: every 10
+  minutes it updates each recorder that runs another version (**Settings →
+  Update recorders automatically**; the Activity Log shows each update). A first installation still uses `recorder/deploy.sh`.
   Release files for Linux and Windows are on GitHub (see
   [Release files](recorder/README.md#release-files)).
   Every play, download, deletion and update goes in the activity log.

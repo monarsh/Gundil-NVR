@@ -15,6 +15,7 @@ const onvif = require('./onvif');
 const branding = require('./branding');
 const { TapoTalk, TapoError } = require('./tapo-talk');
 const webauthn = require('./webauthn');
+const { makeAutoUpdate } = require('./recorder-autoupdate');
 
 const { db } = store;
 const PORT = Number(process.env.PORT) || 3000;
@@ -876,9 +877,11 @@ route('PUT', '/api/settings', 'admin', async (req, res, { user }) => {
     onDemand: !!body.onDemand,
     sessionHours: hours,
     idleMinutes: idle,
+    autoUpdateRecorders: body.autoUpdateRecorders === undefined ? db.settings.autoUpdateRecorders !== false : !!body.autoUpdateRecorders,
   });
   store.save();
-  const labels = { appName: 'name', defaultLayout: 'default layout', rotateSeconds: 'auto-rotate seconds', rtspTransport: 'RTSP transport', onDemand: 'connect on demand', sessionHours: 'session hours', idleMinutes: 'idle sign-out minutes' };
+  if (db.settings.autoUpdateRecorders && !old.autoUpdateRecorders) recorderUpdates.tick().catch(() => {});
+  const labels = { appName: 'name', defaultLayout: 'default layout', rotateSeconds: 'auto-rotate seconds', rtspTransport: 'RTSP transport', onDemand: 'connect on demand', sessionHours: 'session hours', idleMinutes: 'idle sign-out minutes', autoUpdateRecorders: 'update recorders automatically' };
   const diff = Object.keys(labels).filter((k) => old[k] !== db.settings[k]).map((k) => `${labels[k]}: ${old[k]} → ${db.settings[k]}`);
   logActivity(req, user, 'Changed settings', diff.join(', ') || '(no changes)');
   mtx.sync();
@@ -1738,3 +1741,14 @@ forgetInitialPassword();
 mtx.sync();
 setInterval(() => mtx.sync(), 15000).unref();
 server.listen(PORT, () => console.log(`Gundil NVR listening on http://localhost:${PORT}`));
+
+// Recorders take the portal's recorder program by themselves (Settings).
+const recorderUpdates = makeAutoUpdate({
+  recordersList: () => db.recorders,
+  enabled: () => db.settings.autoUpdateRecorders !== false,
+  pkg: () => recorderPackage.get(),
+  info: (r) => recorders.getJson(r, '/api/info'),
+  push: (r, p) => recorders.pushUpdate(r, p),
+  log: (r, detail, ok) => logActivity(null, 'automatic', ok ? 'Updated recorder software' : 'Recorder update failed', detail),
+});
+recorderUpdates.start();
