@@ -12,6 +12,8 @@ commit, made on this date.
 - **History.** When the owner asks to "start git as initial", squash `main` into one commit and
   force-push it. Then remove the old commits from the local clone too.
 - **Commits.** Write one commit per change. The message says what changed for the user.
+- **Runners.** Release workflows run on GitHub-hosted runners (`ubuntu-latest`), owner's rule
+  2026-12-07. The owner's self-hosted runner is no longer needed. The repository is public.
 - **Releases.** Publish every change without asking the owner (owner's rule, 2026-12-07). The
   portal self update and the app update see only published releases. After each change that is
   pushed, release what it touches, in the same task:
@@ -366,7 +368,7 @@ errors (warnings for the trust code are known).
   - `.update/status.json` {state ok|available|updating|failed|error|off, message, current,
     latest, checkedAt}; mounted read-only into the app at `/update` (`docker-compose.yml`);
     `GET /api/portal-update` (admin) → Settings card "Portal updates".
-  - Release: `.github/workflows/portal-release.yml` (workflow_dispatch, self-hosted runner)
+  - Release: `.github/workflows/portal-release.yml` (workflow_dispatch, GitHub-hosted runner `ubuntu-latest`)
     makes tag + release `portal-v<package.json version>`, refuses an existing one. Raise the
     version in `package.json` first. The cloud session starts it through the API.
   - Tests: `server/tests/self-update.test.js` (local bare repo in place of GitHub: install,
@@ -569,8 +571,9 @@ DATA_DIR=/tmp/portal-data PORT=3006 node server/index.js
 - `scripts/build-recorder-release.sh` builds the Linux and OpenWrt packages, the Windows setup and
   `SHA256SUMS` in `recorder-dist/release/`. It runs the unit tests first.
 - It stops when a source or release file holds an old product name.
-- `.github/workflows/recorder-release.yml` runs it on a self-hosted runner (labels
-  `self-hosted`, `Linux`, `X64`) and publishes a GitHub release.
+- `.github/workflows/recorder-release.yml` runs it on a GitHub-hosted runner (`ubuntu-latest`,
+  installs NSIS first) and publishes a GitHub release. Not run there yet: the next recorder
+  release is its first run on GitHub's runner.
 - Start it with a tag `recorder-v<version>` or with Run workflow. The tag must match
   `__version__`.
 - The runner needs bash, git, python3, tar and sha256sum, and makensis + curl + unzip or Docker.
@@ -641,7 +644,7 @@ Android app works on the IP address.
 `006e0eff3920c7ed9640e07d215ccfc634c8f5b20d872d5f20ccb8cc1547a7b1`). The keystore and password
 are NOT in git: the owner keeps them. A later session needs them from the owner to build an
 update. Tested on the owner's phone (sign-in, fingerprint) on 2026-12-06.
-Release: `.github/workflows/android-release.yml` (self-hosted runner) publishes the committed
+Release: `.github/workflows/android-release.yml` (GitHub-hosted runner) publishes the committed
 APK as `android-v<versionName>` (`Gundil-NVR-<version>.apk` + `SHA256SUMS`, not marked latest)
 when a push to `main` changes the APK, on a tag `android-v*`, or by hand. It skips a version
 that has a release already. A cloud session cannot create releases itself.

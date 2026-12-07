@@ -1,13 +1,12 @@
-# Build and release Gundil Recorder for Linux, OpenWrt and Windows on a self-hosted runner.
+# Build and release Gundil Recorder for Linux, OpenWrt and Windows on a GitHub-hosted runner.
 #
 # Start it in one of two ways:
 #   - push a tag recorder-v<version>, for example recorder-v1.0.0;
 #   - Actions -> Recorder release -> Run workflow (it then makes the tag).
 # The version must match __version__ in recorder/sprec/__init__.py.
 #
-# The runner needs the labels self-hosted, Linux and X64, and bash, git,
-# python3, tar and sha256sum. For the Windows setup it needs makensis, curl and
-# unzip, or Docker.
+# It runs on ubuntu-latest (bash, git, python3, tar, sha256sum, curl and unzip
+# are there); the job installs NSIS (makensis) for the Windows setup.
 name: Recorder release
 
 on:
@@ -24,7 +23,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +38,9 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install NSIS (Windows setup)
+        run: sudo apt-get update -q && sudo apt-get install -y -q nsis
 
       - name: Build
         run: scripts/build-recorder-release.sh
