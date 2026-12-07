@@ -12,6 +12,11 @@ commit, made on this date.
 - **History.** When the owner asks to "start git as initial", squash `main` into one commit and
   force-push it. Then remove the old commits from the local clone too.
 - **Commits.** Write one commit per change. The message says what changed for the user.
+- **Releases.** Publish without asking the owner (owner's rule, 2026-12-07). After a change
+  to the portal, raise `version` in `package.json` and run the portal release workflow. After
+  a change to the app, raise `versionCode`/`versionName` and run the Android release workflow:
+  `gh api -X POST repos/monarsh/gundil-nvr/actions/workflows/<portal|android>-release.yml/dispatches -f ref=main`.
+  Then check that the run succeeded and tell the owner.
 - **Deploy command in replies.** Write `scripts/deploy.sh user@server`. Do not write the
   real server address.
 - **Credentials.** Never repeat a camera RTSP URL, password or key in replies, commits or files.
