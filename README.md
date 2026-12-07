@@ -648,3 +648,48 @@ browser and network.
   session and site access.
 - RTSP URLs (with camera passwords) are stored in `data/db.json`; protect that
   file. Only admins and operators can see or change them.
+
+## Release notes
+
+Newest first. Every release on GitHub is listed here with its fixes and changes.
+The portal's self update installs `portal-v*` releases; the app's update
+installs `android-v*` releases.
+
+### Portal 1.3.6 (2026-12-07)
+- **Automations** is a main page in the sidebar, with the sub pages
+  **Detections** and **Smart Devices**. Tabs at the top of the three pages.
+- Settings no longer has the Smart devices and Automations sections.
+
+### Portal 1.3.5 and Android app 1.4 (2026-12-07)
+- **Sign in with fingerprint** shows only in the Android app, and only on a
+  phone with a fingerprint or face set up (Android 11+).
+- Browsers no longer show the fingerprint button.
+
+### Portal 1.3.4 (2026-12-07)
+- **Switch off after** `0` = never: devices set to On stay on.
+
+### Portal 1.3.3 (2026-12-07)
+- Fix: area rules counted late. Cameras with an area now report every
+  2 seconds, also people who stand still. The count starts about 2 seconds
+  after **Stays for**.
+
+### Portal 1.3.2 (2026-12-07)
+- Fix: "person stays in area" did not count. A small area (a stove top) now
+  works, and a person who stands still keeps the activity going.
+- Each area rule shows its **last check**: people seen, in the area, moving,
+  best overlap.
+- Fix: the detector stopped reporting at the first person (person, area and
+  vehicle rules did not work).
+- Automations can run **Tap-to-Run scenes** of the Smart Life app.
+- Activity log: the user filter is grouped (users, system).
+
+### Portal 1.2.0 (2026-12-06)
+- **Remember this device**: sign in again without the password.
+- Area detection: any activity (cooking, laundry, parking), people and vehicles.
+
+### Android app 1.3 (2026-12-06)
+- Runs on Android 7 and newer (car head units).
+
+### Portal 1.1.0, Android app 1.0-1.2, Recorder 1.0.0 (2026-12-04 to 2026-12-06)
+- First releases. App 1.1: update from the portal. App 1.2: looks for
+  updates every hour. Portal 1.1.0: **Check for updates now** in Settings.

@@ -22,6 +22,8 @@ commit, made on this date.
   - Run: `gh api -X POST repos/monarsh/gundil-nvr/actions/workflows/<name>.yml/dispatches -f ref=main`.
     Then check that the run succeeded and the release exists, and tell the owner.
   - Changes to docs only (`README.md`, `HANDOVER.md`) need no release.
+  - Before each release, add its entry at the top of **Release notes** in `README.md`
+    (owner's rule, 2026-12-07): version, date, the fixes and changes in plain words.
 - **Deploy command in replies.** Write `scripts/deploy.sh user@server`. Do not write the
   real server address.
 - **Credentials.** Never repeat a camera RTSP URL, password or key in replies, commits or files.
