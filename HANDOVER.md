@@ -221,8 +221,12 @@ errors (warnings for the trust code are known).
       (true when a vehicle area exists): then the model also runs every 5 s
       (`VEHICLE_EVERY`) without motion, and vehicles are reported moving or not.
       Checked on a street photo (bus + people) with both models.
-    - `server/automations.js`: a box is in the area when 25% of it is in it (`inArea`).
-      Persons must be moving, vehicles not. After `stayAfterSec` it is one detection
+    - `server/automations.js`: a box is in the area when 25% of it is in it, or it
+      covers 25% of the area (`inArea`, `overlap`: small areas such as a stove top).
+      A moving person starts it; once it runs (gap < 2 min), a still person keeps it
+      going. Vehicles need not move. `areaCheck(id)` keeps the last report per rule
+      (seen, inside, moving, best overlap %, low = below the min. confidence);
+      GET /api/automations returns it as `check`, shown as "Last check" in the rules table. After `stayAfterSec` it is one detection
       (`kind: 'area'`, `activity`, `object`, `rule`, `count` = most in the area). The area
       empty for 2 min (`AREA_GAP_MS`) ends it ("<activity> ended"). Devices: same On/Off
       and hours as person rules; the detection is recorded outside the hours too. State

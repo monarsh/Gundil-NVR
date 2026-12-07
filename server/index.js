@@ -1718,7 +1718,10 @@ function automationFields(body) {
   }
   return out;
 }
-const automationPublic = (a) => ({ ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)' });
+const automationPublic = (a) => {
+  const check = a.trigger === 'area' ? automations.areaCheck(a.id) : null;
+  return { ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)', ...(check ? { check: { ...check, at: new Date(check.at).toISOString() } } : {}) };
+};
 const actionsText = (a) => (Array.isArray(a.actions) ? a.actions : []).map((x) => (x.type === 'scene' ? `scene ${x.sceneName}` : `${x.deviceName} ${x.action}`)).join(', ') || 'no device';
 const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} in the area for ${makeAutomations.duration(a.stayAfterSec)}` : ''} -> ${actionsText(a)}, ${a.from}-${a.to}, off after ${makeAutomations.duration(a.offAfterSec)}${a.enabled ? '' : ' (off)'}`;
 route('GET', '/api/automations', 'admin', async (req, res) => send(res, 200, db.automations.map(automationPublic)));

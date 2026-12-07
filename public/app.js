@@ -2527,6 +2527,17 @@ async function loadDevicesSection() {
 // ---------- Settings → Automations (person detection) ----------
 const automationSection = h('section', { class: 'card settings-section' });
 let automationTimer = null;
+// Why an area rule counts or not, from the last detector report.
+function areaCheckText(a) {
+  const c = a.check;
+  const at = new Date(c.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const what = a.object === 'vehicle' ? 'vehicle' : 'person';
+  const low = c.low ? `, ${c.low} below the min. confidence` : '';
+  if (!c.seen) return `Last check ${at}: no ${what} seen${low}.`;
+  if (!c.inside) return `Last check ${at}: ${c.seen} ${what}(s) seen, not in the area (best overlap ${c.best}%, needs 25%)${low}.`;
+  return `Last check ${at}: ${c.inside} ${what}(s) in the area${what === 'vehicle' ? '' : c.moving ? ', moving' : ', not moving'}.`;
+}
+
 async function loadAutomationSection() {
   const sec = automationSection;
   clearTimeout(automationTimer);
@@ -2618,7 +2629,7 @@ async function loadAutomationSection() {
         h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Devices and scenes', 'Hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
         h('tbody', {}, autos.map((a) => h('tr', {},
           h('td', {}, a.name),
-          h('td', {}, a.camera, a.trigger === 'area' && h('div', { title: `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object === 'vehicle' ? 'vehicle' : 'person'}, ${duration(a.stayAfterSec)}`))),
+          h('td', {}, a.camera, a.trigger === 'area' && h('div', { title: `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object === 'vehicle' ? 'vehicle' : 'person'}, ${duration(a.stayAfterSec)}`), a.check && h('div', { class: 'muted', title: 'What the detector sent at the last check' }, h('small', {}, areaCheckText(a))))),
           h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: Run` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : 'On'}`)) : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
           h('td', {}, a.from === a.to ? 'All day' : `${a.from}-${a.to}`),
           h('td', {}, duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),

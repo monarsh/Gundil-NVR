@@ -19,16 +19,25 @@ const OFF_RETRY_MS = 30 * 1000; // wait after a failed switch-off
 const AREA_GAP_MS = 2 * 60 * 1000; // nothing in the area for this long ends the activity
 const IN_AREA = 0.25; // part of a box that must lie in the area
 
+// How much a box and the area overlap: the part of the box in the area, and
+// the part of the area the box covers (0-1 each).
+function overlap(p, zone) {
+  const [x1, y1, x2, y2] = p;
+  if (!(x2 > x1) || !(y2 > y1) || !(zone.w > 0) || !(zone.h > 0)) return { box: 0, area: 0 };
+  const ix = Math.max(0, Math.min(x2, zone.x + zone.w) - Math.max(x1, zone.x));
+  const iy = Math.max(0, Math.min(y2, zone.y + zone.h) - Math.max(y1, zone.y));
+  return { box: (ix * iy) / ((x2 - x1) * (y2 - y1)), area: (ix * iy) / (zone.w * zone.h) };
+}
+
 // boxes: [[x1, y1, x2, y2, score, n], ...], 0-1 of the picture (n: moving for
-// persons, the class for vehicles). zone: { x, y, w, h }, 0-1. The boxes with
-// enough of themselves in the area.
+// persons, the class for vehicles). zone: { x, y, w, h }, 0-1. In the area: a
+// quarter of the box is in it, or the box covers a quarter of it (a small area
+// such as a stove top, next to a tall person box).
 function inArea(boxes, zone, minScore) {
   return (Array.isArray(boxes) ? boxes : []).filter((p) => {
-    const [x1, y1, x2, y2, score] = p;
-    if (!(score >= minScore) || !(x2 > x1) || !(y2 > y1)) return false;
-    const ix = Math.min(x2, zone.x + zone.w) - Math.max(x1, zone.x);
-    const iy = Math.min(y2, zone.y + zone.h) - Math.max(y1, zone.y);
-    return ix > 0 && iy > 0 && (ix * iy) / ((x2 - x1) * (y2 - y1)) >= IN_AREA;
+    if (!(p[4] >= minScore)) return false;
+    const o = overlap(p, zone);
+    return o.box >= IN_AREA || o.area >= IN_AREA;
   });
 }
 const counted = (n, object = 'person') => `${n} ${object}${n === 1 ? '' : 's'}`;
@@ -57,6 +66,7 @@ function inHours(from, to, date = new Date()) {
 function create({ db, store, activity, detections, tuya }) {
   const episodes = new Map(); // cameraId -> { id, lastAt, noted:Set }
   const areas = new Map(); // automation id -> { since, lastIn, count, id (detection, once it counts), noted:Set }
+  const checks = new Map(); // automation id -> what the last report showed (for Settings)
   const busy = new Set(); // device keys with a command in flight
   const devicesOn = () => (db.meta.devicesOn = db.meta.devicesOn && typeof db.meta.devicesOn === 'object' ? db.meta.devicesOn : {});
   const log = (action, detail) => activity.add({ user: 'portal', role: '', action, detail });
@@ -147,11 +157,18 @@ function create({ db, store, activity, detections, tuya }) {
   // An area automation: a moving person, or a vehicle, in the area for stayAfterSec.
   async function areaEvent(a, cam, persons, vehicles, jpeg, now) {
     const object = a.object === 'vehicle' ? 'vehicle' : 'person';
-    const inside = inArea(object === 'vehicle' ? vehicles : persons, a.zone, a.minConfidence);
-    // People must move (a poster does not); a parked vehicle does not.
-    if (!(object === 'vehicle' ? inside.length : inside.some((p) => p[5]))) return;
-    const confidence = Math.max(...inside.map((p) => p[4]));
+    const boxes = (Array.isArray(object === 'vehicle' ? vehicles : persons) ? (object === 'vehicle' ? vehicles : persons) : []);
+    const inside = inArea(boxes, a.zone, a.minConfidence);
     let c = areas.get(a.id);
+    const running = c && now - c.lastIn <= AREA_GAP_MS;
+    // What this report showed, for Settings ("Last check").
+    const best = boxes.reduce((m, p) => { const o = overlap(p, a.zone); return Math.max(m, o.box, o.area); }, 0);
+    const check = { at: now, seen: boxes.length, inside: inside.length, moving: inside.some((p) => p[5]), best: Math.round(best * 100), low: boxes.filter((p) => !(p[4] >= a.minConfidence)).length };
+    checks.set(a.id, check);
+    // A person must move in the area to start it (a poster does not); then a
+    // person who stands still keeps it going. A vehicle may be parked.
+    if (!inside.length || (object === 'person' && !running && !check.moving)) return;
+    const confidence = Math.max(...inside.map((p) => p[4]));
     if (!c || now - c.lastIn > AREA_GAP_MS) {
       if (c) endArea(a.id, c);
       c = { since: now, lastIn: now, count: inside.length, id: null, noted: new Set() };
@@ -247,8 +264,9 @@ function create({ db, store, activity, detections, tuya }) {
 
   // Area activities now, for Settings: [{ automationId, since, count, counted }].
   const areasNow = () => [...areas].map(([id, c]) => ({ automationId: id, since: c.since, count: c.count, counted: !!c.id }));
+  const areaCheck = (id) => checks.get(id) || null;
 
-  return { handleEvent, tick, allOff, areasNow, devicesOn: () => Object.values(devicesOn()) };
+  return { handleEvent, tick, allOff, areasNow, areaCheck, devicesOn: () => Object.values(devicesOn()) };
 }
 
-module.exports = { create, inHours, minutes, duration, inArea, AREA_GAP_MS };
+module.exports = { create, inHours, minutes, duration, inArea, overlap, AREA_GAP_MS };

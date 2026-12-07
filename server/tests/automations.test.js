@@ -162,6 +162,27 @@ test('area: inArea counts boxes mostly in the area', () => {
   assert.deepStrictEqual(inArea([[0.4, 0.2, 0.52, 0.8, 0.9, 1]], zone, 0.5).length, 0, 'a sixth in the area');
 });
 
+test('area: a person counts for a small area they cover (a stove top)', () => {
+  const { inArea } = require('../automations');
+  const stove = { x: 0.6, y: 0.55, w: 0.1, h: 0.1 }; // a twentieth of the person box
+  assert.strictEqual(inArea([atStove], stove, 0.5).length, 1);
+  assert.strictEqual(inArea([atDoor], stove, 0.5).length, 0);
+});
+
+test('area: a person who stands still keeps it going; Settings sees the last check', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const s = areaSetup();
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
+  for (let i = 0; i < 5; i++) {
+    t.mock.timers.tick(30_000);
+    await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [stillAtStove] });
+  }
+  assert.strictEqual(s.eps.length, 1, 'counted after 2 min with a still person');
+  assert.deepStrictEqual(s.auto.areaCheck('k1'), { at: Date.now(), seen: 1, inside: 1, moving: false, best: 85, low: 0 });
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atDoor, [0.6, 0.3, 0.8, 0.9, 0.3, 1]] });
+  assert.deepStrictEqual(s.auto.areaCheck('k1'), { at: Date.now(), seen: 2, inside: 0, moving: false, best: 83, low: 1 });
+});
+
 test('area: counts after the time, with the activity and the number of people, then ends', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   const s = areaSetup({ actions: [{ deviceId: 'fan', deviceName: 'Hood fan', switchCode: 'switch_1', action: 'on' }] });

@@ -414,8 +414,13 @@ An automation can watch an area of the picture instead of the whole camera. In
    Parked. The Detections page and the activity log show this name.
 4. Set **Stays for** (seconds in the area, default 120).
 
-- **A person** counts when a moving person stays in the area for that time.
-  A person counts as in the area when at least a quarter of their box is in it.
+- **A person** counts when a person stays in the area for that time. A moving
+  person starts it; then a person who stands still keeps it going. A person is
+  in the area when a quarter of their box is in it, or their box covers a
+  quarter of the area (so a small area, such as a stove top, works).
+- The rules table in Settings shows the **last check** of each area rule: how
+  many were seen, how many in the area, moving or not, and the best overlap.
+  Use it to see why a rule does not count.
 - **A vehicle** counts when a vehicle stays in the area for that time, moving
   or parked. For a camera with a vehicle area, the AI also runs every 5 seconds
   without motion, so a parked vehicle is seen. This adds a little CPU.
