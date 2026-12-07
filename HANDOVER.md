@@ -106,6 +106,12 @@ errors (warnings for the trust code are known).
   again" and "Change portal address". User agent ends with `GundilNVR-Android/<version>`.
   JS bridge `window.GundilApp`: `version()`, `changeServer()`, `passkey(kind, json, id)` →
   `window.__gundilAppDone(id, error, result)`.
+- **Fingerprint button (app 1.4, versionCode 8, 2026-12-07).** Owner's rule: show **Sign in
+  with fingerprint** only in the app, and only when the phone has a fingerprint or face set up.
+  `GundilApp.passkeysAvailable()` = Android 11+ and `Passkeys.hasBiometric()`
+  (`BiometricManager.canAuthenticate(BIOMETRIC_STRONG)`, checked each call). In
+  `public/app.js`, `passkeysSupported()` is false in every browser, so browsers show no
+  button and cannot add a passkey (the server routes stay; old browser passkeys go unused).
 - **Android 7-10 (app 1.3, versionCode 7, 2026-12-06).** Owner's car head unit could not
   install 1.2 (minSdk 30). minSdk is now 24 (Android 7). Fingerprint sign-in stays Android 11+
   (`Passkeys.supported()`; `Passkeys` is `@TargetApi(30)` and only created then;

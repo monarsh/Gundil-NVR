@@ -178,27 +178,19 @@ Then open the addresses the deploy prints, for example
 
 ### Fingerprint sign-in (passkeys)
 
-Each account can sign in with the fingerprint, face or PIN of a phone or
-computer. The fingerprint stays on the device; the portal keeps only a public
-key. The password keeps working.
+Each account can sign in with the fingerprint or face of an Android phone, in
+the Android app (below). The fingerprint stays on the phone; the portal keeps
+only a public key. The password keeps working.
 
-- Add one: sign in with the password, click **Fingerprint & devices** (left,
-  bottom) → **Add this device**. Then the sign-in page has **Sign in with
+- Add one: in the app, sign in with the password, tap **Fingerprint & devices**
+  (left, bottom) → **Add this device**. Then the sign-in page has **Sign in with
   fingerprint**.
-- Browsers allow passkeys only on an `https://` **name** with a **trusted**
-  certificate, never on an IP address. A passkey belongs to the name it was
-  added on.
-  - With a domain (`HTTPS_DOMAIN`): it works as it is.
-  - On the local network: give the server a name, for example `nvr.lan`.
-    1. In the router's DNS (or the hosts file of each computer), point
-       `nvr.lan` to the server's IP.
-    2. Deploy with the name: `scripts/deploy.sh user@server --local-hosts "192.168.70.2 nvr.lan"`.
-    3. Install the local certificate on each device (Settings → HTTPS on the
-       local network). Chrome refuses passkeys while the browser warns.
-    4. Open `https://nvr.lan` and add the passkey there.
+- The app shows the button only on Android 11 or newer with a fingerprint or
+  face set up in the phone settings (app 1.4+). It works on an IP address too.
+- A browser does not show the button: sign in there with the password, or use
+  **Remember this device**.
 - Lost phone: an admin opens **Users** → **Remove fingerprints**. Each user can
   remove their own in the **Fingerprint & devices** window.
-- The Android app (below) has fingerprint sign-in also on an IP address.
 
 ### Remember this device
 

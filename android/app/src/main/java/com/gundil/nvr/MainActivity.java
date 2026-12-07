@@ -357,7 +357,7 @@ public class MainActivity extends Activity {
 
         /** Fingerprint sign-in: Android 11 and newer only. */
         @JavascriptInterface
-        public boolean passkeysAvailable() { return passkeys != null; }
+        public boolean passkeysAvailable() { return passkeys != null && passkeys.hasBiometric(); }
 
         /** The portal saved the new key: returns the ids (JSON array) of the keys it replaced. */
         @JavascriptInterface

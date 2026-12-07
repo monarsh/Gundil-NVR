@@ -41,6 +41,16 @@ final class Passkeys {
     /** Keys that need the fingerprint (or screen lock) for each use: Android 11+. */
     static boolean supported() { return android.os.Build.VERSION.SDK_INT >= 30; }
 
+    /** The phone has a fingerprint or face set up (checked each time: it can be added later). */
+    boolean hasBiometric() {
+        try {
+            BiometricManager bm = activity.getSystemService(BiometricManager.class);
+            return bm != null && bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     Passkeys(Activity activity, SharedPreferences prefs) {
         this.activity = activity;
         this.prefs = prefs;

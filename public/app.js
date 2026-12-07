@@ -637,8 +637,10 @@ function appPasskey(kind, options) {
     window.GundilApp.passkey(kind, JSON.stringify(options), id);
   });
 }
-// The app has fingerprint sign-in on Android 11+ (passkeysAvailable: app 1.3+; older apps need Android 11).
-const passkeysSupported = () => (inApp() ? !window.GundilApp.passkeysAvailable || window.GundilApp.passkeysAvailable() : !!(window.PublicKeyCredential && navigator.credentials));
+// The app has fingerprint sign-in on Android 11+ with a fingerprint or face set up
+// (passkeysAvailable: app 1.4+ checks both; app 1.3 checks Android 11; older apps neither).
+// In a browser it is hidden: fingerprint sign-in is for the Android app only.
+const passkeysSupported = () => inApp() && (!window.GundilApp.passkeysAvailable || window.GundilApp.passkeysAvailable());
 const PASSKEY_NAME_HINT = 'In a browser, fingerprint sign-in needs a name for this portal, not an IP address, for example https://nvr.lan. The Android app works on an IP address too.';
 const onIpAddress = () => !inApp() && (/^[\d.]+$/.test(location.hostname) || location.hostname.includes(':') || location.hostname.startsWith('['));
 const ANDROID_APK = '/download/gundil-nvr.apk';
@@ -749,10 +751,10 @@ function passkeysDialog() {
     add.disabled = true;
     try { await addPasskey(name.value.trim()); toast('Fingerprint sign-in added.', 'ok'); await load(); } catch (err) { error.textContent = err.message; } finally { add.disabled = false; }
   });
-  const blocked = !passkeysSupported() ? (inApp() ? 'Fingerprint sign-in in the app needs Android 11 or newer. Sign in with your password.' : 'This browser has no passkeys.') : onIpAddress() ? PASSKEY_NAME_HINT : '';
+  const blocked = !passkeysSupported() ? (inApp() ? 'Fingerprint sign-in in the app needs Android 11 or newer, with a fingerprint or face set up in the phone settings. Sign in with your password.' : 'Fingerprint sign-in works in the Android app only. In a browser, sign in with your password.') : onIpAddress() ? PASSKEY_NAME_HINT : '';
   const dlg = h('dialog', {}, h('form', { onsubmit: (e) => e.preventDefault() },
     h('h2', {}, 'Fingerprint sign-in'),
-    h('p', { class: 'muted' }, 'Sign in with the fingerprint, face or PIN of a phone or computer (a passkey). The fingerprint stays on the device. Your password keeps working.'),
+    h('p', { class: 'muted' }, 'Sign in with the fingerprint or face of your phone, in the Android app. The fingerprint stays on the phone. Your password keeps working.'),
     list,
     blocked ? h('div', { class: 'banner' }, blocked)
       : h('div', { class: 'passkey-add' }, h('label', { class: 'field' }, h('span', {}, 'Device name'), name), add),
