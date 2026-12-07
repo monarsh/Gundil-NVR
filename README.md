@@ -686,10 +686,11 @@ installs `android-v*` releases.
 ### Portal 1.2.0 (2026-12-06)
 - **Remember this device**: sign in again without the password.
 - Area detection: any activity (cooking, laundry, parking), people and vehicles.
+- **Check for updates now** in Settings → Portal updates.
 
 ### Android app 1.3 (2026-12-06)
 - Runs on Android 7 and newer (car head units).
 
 ### Portal 1.1.0, Android app 1.0-1.2, Recorder 1.0.0 (2026-12-04 to 2026-12-06)
 - First releases. App 1.1: update from the portal. App 1.2: looks for
-  updates every hour. Portal 1.1.0: **Check for updates now** in Settings.
+  updates every hour.
