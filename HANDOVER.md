@@ -574,7 +574,7 @@ scripts/deploy.sh user@server
 
 Everything requested is done and pushed to `main`.
 
-**Portal releases:** `portal-v1.3.2` is published (2026-12-07): scenes, detector fix,
+**Portal releases:** `portal-v1.3.3` is published (2026-12-07; area cameras every 2 s). `portal-v1.3.2`: scenes, detector fix,
 grouped log filter, area fix. 1.3.0 and 1.3.1 were never released.
 
 **Recorder releases:**
