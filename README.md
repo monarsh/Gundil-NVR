@@ -332,7 +332,7 @@ When a camera sees a person move, or a person or a vehicle stays in an area
 switches smart devices (Tuya,
 Smart Life or Tuya Smart app) on or off: one rule can switch several devices.
 Devices it switched on go off again after a set number of seconds without a
-person; devices it switched off stay off. Admins set this up in **Settings**; the **Detections** page
+person; devices it switched off stay off. Admins set this up on the **Automations** page (sidebar); its sub page **Detections**
 shows each detection with a picture and what the devices did. A device is a
 light, a smart plug, a fan, a siren or another electrical appliance with an
 on/off switch in the app.
@@ -350,7 +350,7 @@ on/off switch in the app.
   about 4-6 cameras at 2 frames per second (`DETECTOR_CPUS` limits it, default
   1). An NVIDIA GPU handles many more cameras and frames: see
   [Enable the NVIDIA GPU](#enable-the-nvidia-gpu). When the GPU cannot start,
-  the detector uses the CPU and Settings shows why.
+  the detector uses the CPU and the Automations page shows why.
 - **Video for AI and AI model.** Two more settings, for CPU and GPU alike:
 
   | Setting | Default | Other choice |
@@ -375,12 +375,12 @@ on/off switch in the app.
 2. **Link the app.** In the project: **Devices → Link App Account → Add App
    Account**, then scan the QR code in the Smart Life or Tuya Smart app (**Me**,
    the scan icon at the top). The app's devices then show in the project.
-3. **Settings → Smart devices**, Service **Tuya / Smart Life**. Choose the data centre, enter the
+3. **Automations → Smart Devices**, Service **Tuya / Smart Life**. Choose the data centre, enter the
    project's **Access ID** and **Access Secret** (project **Overview**), and
    **Save**. **Test connection**, then **Show devices**: **Test** switches a
    device on for 5 seconds. The app account UID is optional (**Devices → Link
    App Account**); with it, only that account's devices are listed.
-4. **Settings → Automations.** **Add automation**: the camera, the devices
+4. **Automations.** **Add automation**: the camera, the devices
    (**Add device**; up to 10, each set to **On** or **Off**: On devices go off
    again after the seconds set below, Off devices are switched off once per detection
    and stay off),
@@ -403,14 +403,14 @@ An automation can watch an area of the picture instead of the whole camera. In
    the place where the cook stands, the washing machine, the gate, or a parking
    place.
 3. Type the **Activity name**: for example Cooking, Laundry, At the gate or
-   Parked. The Detections page and the activity log show this name.
+   Parked. **Automations → Detections** and the activity log show this name.
 4. Set **Stays for** (seconds in the area, default 120).
 
 - **A person** counts when a person stays in the area for that time. A moving
   person starts it; then a person who stands still keeps it going. A person is
   in the area when a quarter of their box is in it, or their box covers a
   quarter of the area (so a small area, such as a stove top, works).
-- The rules table in Settings shows the **last check** of each area rule: how
+- The rules table on the Automations page shows the **last check** of each area rule: how
   many were seen, how many in the area, moving or not, and the best overlap.
   Use it to see why a rule does not count.
 - **A vehicle** counts when a vehicle stays in the area for that time, moving
@@ -420,7 +420,7 @@ An automation can watch an area of the picture instead of the whole camera. In
   2 seconds after **Stays for**. This adds some CPU for that camera.
 - The detection shows the activity name, the automation's name and the most
   people or vehicles in the area at once (for example "2 persons"). The status
-  line in Settings shows the activities now.
+  line on the Automations page shows the activities now.
 - The activity ends 2 minutes after the area is empty. Devices set to **On** go
   off after the seconds set with nothing in the area. A vehicle parked all
   night keeps an On device on all night.
@@ -443,7 +443,7 @@ its devices. One scene can do what an on/off switch cannot: set the brightness
 or colour of a light, a fan speed, or an air conditioner.
 
 1. Make the scene in the Smart Life app: **Scene → Tap-to-Run**.
-2. **Settings → Smart devices → Show scenes** lists the scenes; **Run** runs one
+2. **Automations → Smart Devices → Show scenes** lists the scenes; **Run** runs one
    now (a test).
 3. In **Add automation**, **Add device or scene**, choose **Scene: ...**. The
    scene runs once per detection (once per activity for an area automation),
@@ -518,11 +518,11 @@ and needs more memory to build.
    `remote-deploy.sh` then adds `docker-compose.gpu.yml` (it sets
    `COMPOSE_FILE` in `.env`), and stops with a message when Docker has no
    NVIDIA runtime.
-6. **Choose the GPU.** **Settings → Automations → AI processing: GPU**, then
+6. **Choose the GPU.** **Automations → AI processing: GPU**, then
    **Save**. The status line shows **Running on GPU: <name>**. A warning means
    the detector runs on the CPU; it says why.
 
-To go back to the CPU, choose **CPU** in Settings. To also remove the GPU
+To go back to the CPU, choose **CPU** on the Automations page. To also remove the GPU
 image, set `DETECTOR_GPU=0` and deploy again.
 
 ## Logo and icon

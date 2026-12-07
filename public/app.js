@@ -477,8 +477,10 @@ const PAGES = [
   { hash: '#/recordings', label: 'Recordings', view: recordingsView, rec: true },
   { hash: '#/sites', label: 'Sites', view: sitesView, staff: true },
   { hash: '#/cameras', label: 'Cameras', view: camerasView, staff: true },
+  { hash: '#/automations', label: 'Automations', view: automationsView, admin: true },
+  { hash: '#/automations/detections', label: 'Detections', view: detectionsView, admin: true, sub: true },
+  { hash: '#/automations/devices', label: 'Smart Devices', view: devicesView, admin: true, sub: true },
   { hash: '#/settings', label: 'Settings', view: settingsView, admin: true },
-  { hash: '#/detections', label: 'Detections', view: detectionsView, admin: true },
   { hash: '#/users', label: 'Users', view: usersView, admin: true },
   { hash: '#/activity', label: 'Activity Log', view: activityView, admin: true },
 ];
@@ -497,7 +499,7 @@ function render() {
   root.replaceChildren(
     h('aside', { class: 'sidebar' },
       brand('brand'),
-      h('nav', { class: 'nav' }, pages.map((p) => h('a', { href: p.hash, class: p === page ? 'active' : '' }, p.label))),
+      h('nav', { class: 'nav' }, pages.map((p) => h('a', { href: p.hash, class: [p.sub ? 'sub' : '', p === page ? 'active' : '', !p.sub && page.sub && page.hash.startsWith(p.hash + '/') ? 'parent' : ''].filter(Boolean).join(' ') }, p.label))),
       h('div', { class: 'sidebar-foot' },
         h('div', { class: 'user-chip' },
           h('span', { class: 'user-name', title: state.user.username }, state.user.username), roleChip(state.user.role)),
@@ -1749,14 +1751,9 @@ async function settingsView(main) {
     brandingSection(),
     portalUpdateSection(),
     localHttpsSection(),
-    devicesSection,
-    automationSection,
     recorderSection,
     backupSection()));
-  cleanup = () => { clearTimeout(automationTimer); clearTimeout(portalUpdateTimer); };
-  loadDevicesSection();
-  automationSection.replaceChildren();
-  loadAutomationSection();
+  cleanup = () => { clearTimeout(portalUpdateTimer); };
   loadRecorderSection();
 }
 
@@ -2437,12 +2434,36 @@ const switchList = (d) => (Array.isArray(d.switches) ? d.switches : (d.switchCod
 // "Lamp" for a one-switch device, "Wall switch: Porch" for one switch of several.
 const switchLabel = (d, sw) => (sw.name ? `${d.name}: ${sw.name}` : d.name);
 
-// ---------- Settings → Smart devices ----------
+// ---------- Automations: the page and its sub pages ----------
+// Tabs on the three pages, so the sub pages are easy to reach on a phone too.
+const AUTOMATION_TABS = [['#/automations', 'Rules'], ['#/automations/detections', 'Detections'], ['#/automations/devices', 'Smart Devices']];
+const automationTabs = () => h('div', { class: 'seg tabs', role: 'tablist', 'aria-label': 'Automations' },
+  AUTOMATION_TABS.map(([hash, label]) => h('a', { class: 'btn' + (location.hash === hash ? ' on' : ''), href: hash, role: 'tab', 'aria-selected': String(location.hash === hash) }, label)));
+
+async function automationsView(main) {
+  main.replaceChildren(
+    pageHead('Automations', 'Person detection, and the rules that switch devices and run scenes'),
+    automationTabs(),
+    automationSection);
+  cleanup = () => clearTimeout(automationTimer);
+  automationSection.replaceChildren();
+  loadAutomationSection();
+}
+
+async function devicesView(main) {
+  main.replaceChildren(
+    pageHead('Smart Devices', 'The Tuya / Smart Life devices and Tap-to-Run scenes the automations use'),
+    automationTabs(),
+    devicesSection);
+  loadDevicesSection();
+}
+
+// ---------- Automations → Smart Devices ----------
 // The service that switches the devices (lights, plugs, fans, ...). Today: Tuya Cloud (Smart Life / Tuya Smart app).
 const devicesSection = h('section', { class: 'card settings-section' });
 async function loadDevicesSection() {
   const sec = devicesSection;
-  sec.replaceChildren(h('h2', {}, 'Smart devices'), h('span', { class: 'muted' }, 'Loading…'));
+  sec.replaceChildren(h('h2', {}, 'Device service'), h('span', { class: 'muted' }, 'Loading…'));
   let t;
   try { t = await api('GET', '/api/tuya'); } catch (e) { sec.lastChild.textContent = e.message; return; }
   const msg = h('span', { class: 'muted', role: 'status' });
@@ -2502,7 +2523,7 @@ async function loadDevicesSection() {
       : h('span', { class: 'muted' }, 'No devices in this Tuya project. Link the Smart Life app account to the project (see the README).'));
   }
   sec.replaceChildren(
-    h('h2', {}, 'Smart devices'),
+    h('h2', {}, 'Device service'),
     h('p', { class: 'muted small' }, 'Lights, plugs, fans and other electrical appliances that the automations switch on and off, and the Tap-to-Run scenes of the app that they run.'),
     h('form', {
       class: 'settings-form',
@@ -2526,7 +2547,7 @@ async function loadDevicesSection() {
     devices);
 }
 
-// ---------- Settings → Automations (person detection) ----------
+// ---------- Automations → Rules (person detection) ----------
 const automationSection = h('section', { class: 'card settings-section' });
 let automationTimer = null;
 // Why an area rule counts or not, from the last detector report.
@@ -2543,11 +2564,11 @@ function areaCheckText(a) {
 async function loadAutomationSection() {
   const sec = automationSection;
   clearTimeout(automationTimer);
-  if (!sec.childNodes.length) sec.replaceChildren(h('h2', {}, 'Automations'), h('span', { class: 'muted' }, 'Loading…'));
+  if (!sec.childNodes.length) sec.replaceChildren(h('h2', {}, 'Person detection'), h('span', { class: 'muted' }, 'Loading…'));
   let det; let autos; let cams;
   try {
     [det, autos, cams] = await Promise.all([api('GET', '/api/detection'), api('GET', '/api/automations'), api('GET', '/api/cameras')]);
-  } catch (e) { sec.replaceChildren(h('h2', {}, 'Automations'), h('div', { class: 'banner' }, e.message)); return; }
+  } catch (e) { sec.replaceChildren(h('h2', {}, 'Person detection'), h('div', { class: 'banner' }, e.message)); return; }
   const st = det.status;
   const msg = h('span', { class: 'muted', role: 'status' });
   const enabled = h('input', { type: 'checkbox', checked: det.enabled });
@@ -2603,7 +2624,7 @@ async function loadAutomationSection() {
   }
 
   sec.replaceChildren(
-    h('h2', {}, 'Automations'),
+    h('h2', {}, 'Person detection'),
     h('p', { class: 'muted small' }, 'The portal watches cameras with AI. When a person moves, or a person or a vehicle stays in an area (cooking at the stove, a parked car), it switches smart devices (lights, plugs, fans, ...) on or off. Devices it switched on go off again after a set number of seconds without a person. Each detection is kept with a picture on the Detections page.'),
     h('form', {
       class: 'settings-form',
@@ -2794,6 +2815,7 @@ async function detectionsView(main) {
       pageHead('Detections', 'People, vehicles and activities in areas seen by the AI, newest first, with what the automations did',
         h('button', { class: 'btn', onclick: load }, 'Refresh'),
         h('button', { class: 'btn danger', disabled: !list.length, onclick: () => confirmDialog('Clear detections', 'Delete every detection and its picture? This cannot be undone.', 'Clear', async () => { await api('DELETE', '/api/detections'); toast('Detections cleared.'); await load(); }) }, 'Clear')),
+      automationTabs(),
       list.length
         ? h('div', { class: 'detections' }, list.map((e) => h('div', { class: 'card detection' },
           e.snapshot
@@ -2808,7 +2830,7 @@ async function detectionsView(main) {
             e.kind === 'area' && e.rule && h('small', {}, e.rule),
             h('small', { class: 'muted' }, e.last && e.last.slice(0, 16) !== e.t.slice(0, 16) ? `${when(e.t)} – ${when(e.last)}` : when(e.t)),
             e.actions.length ? h('ul', {}, e.actions.map((a) => h('li', {}, a.text))) : h('small', { class: 'muted' }, 'No device switched')))))
-        : h('div', { class: 'card table-empty' }, 'No detections yet. Turn on person detection and add an automation in Settings.'));
+        : h('div', { class: 'card table-empty' }, 'No detections yet. Turn on person detection and add an automation on the Automations page.'));
   }
   await load();
 }

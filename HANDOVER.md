@@ -198,8 +198,12 @@ errors (warnings for the trust code are known).
     `switch_1` or `1`), else from the product model (`/v1.0/iot-03/devices/{id}/functions`,
     e.g. "Switch 1"), else the code. Labels: "Lamp", or "Hall switch: Stairs". A rule keeps
     the label it was saved with until it is edited. Not yet checked with the owner's devices.
-  - Settings cards: **Smart devices** (field **Service**; one choice today, Tuya / Smart Life)
-    and **Automations**. Admin page **Detections**.
+  - Sidebar page **Automations** (`#/automations`, card "Person detection" + Rules) with sub
+    pages **Detections** (`#/automations/detections`) and **Smart Devices**
+    (`#/automations/devices`, card "Device service", field **Service**; one choice today,
+    Tuya / Smart Life). Sub links are indented in the sidebar (`PAGES` `sub: true`) and the
+    three pages share a tab bar (`automationTabs()`). Owner's request, 2026-12-07: these
+    were Settings cards and a separate Detections page before (portal 1.3.6).
   - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second, Video for AI
     sub-stream, AI model Standard (`DEFAULT_DETECTION` in `server/store.js`). A restored backup without these keys gets the
     defaults.
@@ -249,7 +253,7 @@ errors (warnings for the trust code are known).
       (`kind: 'area'`, `activity`, `object`, `rule`, `count` = most in the area). The area
       empty for 2 min (`AREA_GAP_MS`) ends it ("<activity> ended"). Devices: same On/Off
       and hours as person rules; the detection is recorded outside the hours too. State
-      in memory (`areasNow()`, shown in Settings): a restart forgets it.
+      in memory (`areasNow()`, shown on the Automations page): a restart forgets it.
     - Detections have `count` and `object` (entries from before: 1, person).
     - An automation may have no device (`actions: []`): it only records. The dialog opens
       without Tuya set up. Old rules without `actions` still show "no device: Edit".
