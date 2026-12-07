@@ -105,6 +105,22 @@ class AnalyzerTests(unittest.TestCase):
         b.analyse(frame(30)); b.analyse(frame(30))
         self.assertEqual(0, m.runs)
 
+    def test_event_is_json_with_numpy_numbers(self):
+        # The real model gives numpy numbers; the report must still be JSON.
+        import json
+        f32 = np.float32
+        persons = [(f32(40), f32(100), f32(100), f32(200), f32(0.9), np.bool_(True))]
+        vehicles = [(f32(150), f32(120), f32(300), f32(220), f32(0.8), 2)]
+        sent = []
+        app = d.App()
+        orig = d.portal
+        d.portal = lambda path, body, timeout=10: sent.append(json.dumps(body))
+        try:
+            app.send_event("c1", f32(0.9), b"", d.persons_json(persons, (240, 320, 3)), d.persons_json(vehicles, (240, 320, 3)))
+        finally:
+            d.portal = orig
+        self.assertEqual({"cameraId": "c1", "confidence": 0.9, "persons": [[0.125, 0.4167, 0.3125, 0.8333, 0.9, 1]], "vehicles": [[0.4688, 0.5, 0.9375, 0.9167, 0.8, 2]]}, json.loads(sent[0]))
+
     def test_still_person_gives_no_event(self):
         self.a.analyse(frame(30))
         self.assertIsNone(self.a.analyse(frame(30)))
@@ -143,6 +159,13 @@ class ModelTests(unittest.TestCase):
             self.skipTest("this machine has a GPU")
         self.assertEqual("CPU", m.device)
         self.assertTrue(m.gpu_error)
+
+    def test_real_model_boxes_are_plain_floats(self):
+        img = frame(120, 640, 480)
+        img[100:400, 250:330] = 30  # whatever it finds, the numbers must be floats
+        persons, vehicles = self.model.detect_all(img, 0.01, vehicles=True)
+        for p in persons + vehicles:
+            self.assertTrue(all(type(v) is float for v in p[:5]), p)
 
     def test_empty_scene_has_no_person(self):
         self.assertEqual([], self.model.detect(frame(120, 640, 480), 0.5))

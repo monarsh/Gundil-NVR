@@ -203,7 +203,8 @@ class PersonModel:
             result = []
             for i in np.array(idx).flatten():
                 x, y, bw, bh = b[i]
-                box = (max(0.0, x), max(0.0, y), min(float(w), x + bw), min(float(h), y + bh), float(sc[i]))
+                # Plain floats: numpy numbers cannot go into JSON.
+                box = (max(0.0, float(x)), max(0.0, float(y)), min(float(w), float(x + bw)), min(float(h), float(y + bh)), float(sc[i]))
                 result.append(box if c is None else box + (int(c[i]),))
             return result
 
@@ -259,7 +260,7 @@ def persons_json(persons, frame_shape):
     """Boxes as 0-1 of the frame, for the portal: [x1, y1, x2, y2, score, n],
     n = 1/0 moving for persons, the COCO class for vehicles."""
     h, w = frame_shape[:2]
-    return [[round(p[0] / w, 4), round(p[1] / h, 4), round(p[2] / w, 4), round(p[3] / h, 4), round(p[4], 3), int(p[5])] for p in persons]
+    return [[round(float(p[0]) / w, 4), round(float(p[1]) / h, 4), round(float(p[2]) / w, 4), round(float(p[3]) / h, 4), round(float(p[4]), 3), int(p[5])] for p in persons]
 
 
 def snapshot_jpeg(frame, box, persons=(), zones=(), vehicles=()):
@@ -336,8 +337,11 @@ class CameraWorker(threading.Thread):
                 if hit:
                     confidence, box, persons, vehicles = hit
                     log.info("%s: %d person(s), %d vehicle(s)", self.cam["name"], len(persons), len(vehicles))
-                    self.app.send_event(self.cam["cameraId"], confidence, snapshot_jpeg(frame, box, persons, self.cam.get("zones") or (), vehicles),
-                                        persons_json(persons, frame.shape), persons_json(vehicles, frame.shape))
+                    try:
+                        self.app.send_event(self.cam["cameraId"], confidence, snapshot_jpeg(frame, box, persons, self.cam.get("zones") or (), vehicles),
+                                            persons_json(persons, frame.shape), persons_json(vehicles, frame.shape))
+                    except Exception as e:  # noqa: BLE001 - keep the camera running
+                        log.warning("%s: event not sent: %s", self.cam["name"], e)
             cap.release()
             self.stop_event.wait(2)
         self.state = "stopped"
@@ -366,12 +370,12 @@ class App:
         self.gpu = None  # (available, name), probed once
 
     def send_event(self, camera_id, confidence, jpeg, persons=(), vehicles=()):
-        body = {"cameraId": camera_id, "confidence": round(confidence, 3), "persons": list(persons), "vehicles": list(vehicles)}
+        body = {"cameraId": camera_id, "confidence": round(float(confidence), 3), "persons": list(persons), "vehicles": list(vehicles)}
         if jpeg:
             body["jpeg"] = base64.b64encode(jpeg).decode()
         try:
             portal("/api/internal/detector/events", body)
-        except (urllib.error.URLError, OSError, ValueError) as e:
+        except (urllib.error.URLError, OSError, ValueError, TypeError) as e:
             log.warning("could not report to the portal: %s", e)
 
     def status(self):

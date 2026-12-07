@@ -240,6 +240,14 @@ errors (warnings for the trust code are known).
     NOT confirmed in the docs: not yet tried with the owner's project. Routes: `GET
     /api/tuya/scenes` (cache 60 s), `POST /api/tuya/scenes/:id/run`. UI: Smart devices →
     "Show scenes" (Run), automation rows "Scene: ..." (optgroup) with "Run".
+  - **Bug in portal 1.2.0-1.3.0 detector (owner, 2026-12-07: "person detection, stays,
+    vehicle not working").** The new person/vehicle boxes were numpy float32; `json.dumps`
+    raised TypeError, which was not caught, so each camera thread stopped at the first
+    person: no detection at all. Fixed: plain floats in `detect_all` and `persons_json`,
+    TypeError caught in `send_event`, and a failed report never stops the camera. Tests
+    now use numpy numbers and the real model; checked end to end (real model on a street
+    photo → running portal → a person detection with 3 people and a "Parked" vehicle
+    area). Lesson: test the detector's report with the real model's output types.
   - A person is reported only when the person box also moves. One event per camera at most
     every 5 s. An episode ends after 60 s without a person; each episode is one detection.
   - GPU set-up steps for the owner (driver, NVIDIA Container Toolkit, `DETECTOR_GPU=1`, Settings):
@@ -281,7 +289,7 @@ errors (warnings for the trust code are known).
   `POST /api/portal-update` (admin) writes `now` and logs "Asked for a portal update". The
   Settings card polls every 5 s after a click, shows "The portal is restarting" while the
   API is down, and reloads when the version changed.
-  Owner's choices: releases are tags `portal-v<version>` (version = `package.json`, now 1.3.0 (Tap-to-Run scenes, not released yet); `portal-v1.1.0` released 2026-12-06 from 1408a05, `portal-v1.2.0` (area detection, remember this device, app 1.3) from 11d9aac);
+  Owner's choices: releases are tags `portal-v<version>` (version = `package.json`, now 1.3.1 (Tap-to-Run scenes, detector fix; not released yet); `portal-v1.1.0` released 2026-12-06 from 1408a05, `portal-v1.2.0` (area detection, remember this device, app 1.3) from 11d9aac);
   install at once; read-only GitHub deploy key; recorders update automatically after.
   - `.env`: `UPDATE_REPO` (SSH URL; `scripts/deploy.sh` passes `--update-repo` from the local
     git remote; `off` = no updates), `UPDATE_KEY` (default `~/.ssh/gundil-nvr-update`, made by
