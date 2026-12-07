@@ -1535,7 +1535,8 @@ route('POST', '/api/backup/restore', 'admin', async (req, res, { user }) => {
 route('GET', '/api/activity', 'admin', async (req, res, { query }) => {
   const limit = Math.min(500, Math.max(1, Number(query.get('limit')) || 100));
   const offset = Math.max(0, Number(query.get('offset')) || 0);
-  send(res, 200, { ...activity.list({ user: query.get('user') || '', limit, offset }), users: activity.users() });
+  // accounts: the current usernames, so the filter can tell them from failed sign-ins and deleted users.
+  send(res, 200, { ...activity.list({ user: query.get('user') || '', limit, offset }), users: activity.users(), accounts: db.users.map((u) => u.username) });
 });
 route('DELETE', '/api/activity', 'admin', async (req, res, { user }) => {
   const { total } = activity.list({ limit: 1 });

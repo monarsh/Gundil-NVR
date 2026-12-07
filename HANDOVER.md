@@ -53,6 +53,15 @@ Two programs:
    - It runs on Linux (systemd), OpenWrt (procd + LuCI pages) and Windows (a WinSW service,
      NSIS setup).
 
+## Activity log user filter (2026-12-07)
+
+Owner asked why the filter lists more users than the Users page. It lists every name in the
+log: accounts, `portal` / `automatic` (the portal itself), `(passkey)` and typed usernames
+of failed sign-ins, and deleted users. Kept on purpose (security record). `GET
+/api/activity` now also returns `accounts` (current usernames); the filter groups the names
+in "Accounts", "System (the portal itself)" (`SYSTEM_NAMES` in `public/app.js`) and "Not
+accounts (failed sign-ins, deleted users)".
+
 ## Remember this device (2026-12-06)
 
 Owner asked "auto sign in if last login success"; chosen design: a remembered device.

@@ -1654,6 +1654,8 @@ async function recordingsView(main) {
 }
 
 // ---------- activity log ----------
+// Names the portal itself writes in the log (automations, recorder updates).
+const SYSTEM_NAMES = ['portal', 'automatic'];
 async function activityView(main) {
   const PAGE = 100;
   let user = '';
@@ -1671,7 +1673,13 @@ async function activityView(main) {
     body.replaceChildren(
       pageHead('Activity Log', 'Sign-ins, live viewing and every change, newest first',
         h('select', { 'aria-label': 'Filter by user', onchange: (e) => { user = e.target.value; load(false); } },
-          h('option', { value: '' }, 'All users'), names.map((n) => h('option', { value: n, selected: n === user }, n))),
+          h('option', { value: '' }, 'All users'),
+          // Accounts; the portal itself; and names that are no account (typed in a failed sign-in, deleted users).
+          [['Accounts', names.filter((n) => (r.accounts || []).includes(n))],
+            ['System (the portal itself)', names.filter((n) => SYSTEM_NAMES.includes(n) && !(r.accounts || []).includes(n))],
+            ['Not accounts (failed sign-ins, deleted users)', names.filter((n) => !SYSTEM_NAMES.includes(n) && !(r.accounts || []).includes(n))]]
+            .filter(([, list]) => list.length)
+            .map(([label, list]) => h('optgroup', { label }, list.map((n) => h('option', { value: n, selected: n === user }, n))))),
         h('button', { class: 'btn', onclick: () => load(false) }, 'Refresh'),
         h('button', { class: 'btn danger', onclick: () => confirmDialog('Clear activity log', 'Delete every entry in the activity log, for all users? This cannot be undone.', 'Clear log', async () => { await api('DELETE', '/api/activity'); user = ''; toast('Activity log cleared'); await load(false); }) }, 'Clear log')),
       h('div', { class: 'table-wrap' }, rows.length
