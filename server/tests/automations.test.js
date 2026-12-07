@@ -284,6 +284,30 @@ test('area: a car rule ignores motorcycles, a motorcycle rule ignores cars', asy
   assert.deepStrictEqual(c.auto.areasNow(), []);
 });
 
+test('area: a cat counts moving or resting; vehicles and people do not', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const cat = [0.6, 0.6, 0.7, 0.75, 0.7, 15, 0];
+  const s = areaSetup({ object: 'cat', activity: 'Cat resting' });
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove], vehicles: [car] });
+  assert.deepStrictEqual(s.auto.areasNow(), []);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [cat] });
+  t.mock.timers.tick(60_000);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [cat] });
+  t.mock.timers.tick(61_000);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [cat, car] });
+  assert.deepStrictEqual([s.eps[0].object, s.eps[0].count], ['cat', 1]);
+  assert.match(s.logs.find((x) => x.action === 'Cat resting detected').detail, /1 cat in the area/);
+  const anyVehicle = areaSetup({ object: 'vehicle' });
+  await anyVehicle.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [cat] });
+  assert.deepStrictEqual(anyVehicle.auto.areasNow(), [], 'a cat is not a vehicle');
+  const moving = areaSetup({ object: 'cat', activity: 'Cat passing' });
+  moving.db.automations[0].motion = 'move';
+  await moving.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [cat] });
+  assert.strictEqual(moving.eps.length, 0);
+  await moving.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [[...cat.slice(0, 6), 1]] });
+  assert.strictEqual(moving.eps.length, 1);
+});
+
 test('area: moves counts at once, only something moving', async () => {
   const s = areaSetup({ object: 'car', activity: 'Car at the gate' });
   Object.assign(s.db.automations[0], { motion: 'move', stayAfterSec: 0 });

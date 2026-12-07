@@ -404,7 +404,8 @@ An automation can watch an area of the picture instead of the whole camera. In
   **Whole picture** for "anywhere on the camera".
 
 1. Choose **A person**, **Any vehicle** (car, motorcycle, bus, truck), **A car**
-   (car, bus, truck) or **A motorcycle**.
+   (car, bus, truck), **A motorcycle** or **A cat**. A cat counts moving or
+   resting (it need not move, like a parked vehicle).
 2. Mark the area on the camera's live picture, in any shape, with dotted lines:
    tap to add a corner, drag a corner to move it, double-tap or hold a corner to
    remove it. **Clear** starts again; **Whole picture** marks everything.
@@ -663,6 +664,10 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.4.1 (2026-12-07)
+- Area rules can watch **A cat**: a cat that stays in an area (moving or
+  resting), or a cat that moves in an area. Cats show pink on the pictures.
 
 ### Portal 1.4.0 (2026-12-07)
 - Areas of any shape: mark corners on the picture, with dotted lines. Drag a

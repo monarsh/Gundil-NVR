@@ -257,7 +257,8 @@ errors (warnings for the trust code are known).
       older `{x, y, w, h}` zones still work (`zonePoints` in `server/automations.js` and
       `public/app.js`, `zone_points` in the detector). `overlap` is exact (`clipToBox`,
       Sutherland-Hodgman, + `polyArea`). `object`: person | vehicle | car (COCO 2, 5, 7) |
-      motorcycle (3) (`OBJECTS`, `VEHICLE_CLASSES`). `motion`: `stay` (default) or `move`
+      motorcycle (3) | cat (15, portal 1.4.1; the detector's `OTHERS` adds it to the "vehicles"
+      list, so "any vehicle" lists its classes explicitly) (`OBJECTS`, `VEHICLE_CLASSES`). `motion`: `stay` (default) or `move`
       (counts at once, only moving boxes, `stayAfterSec` 0). Vehicles from the detector are
       `[x1, y1, x2, y2, score, class, moving]`; inside the portal `watched()` turns them into
       `[..., score, moving]` like persons. `areaEditor`: SVG dotted polygon, handles, Clear,

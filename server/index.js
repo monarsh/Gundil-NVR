@@ -1711,7 +1711,7 @@ function automationFields(body) {
     if (points.length < 3 || points.length > 20 || !points.every(([x, y]) => x >= 0 && x <= 1 && y >= 0 && y <= 1) || makeAutomations.polyArea(points) < 0.0004) {
       throw new HttpError(400, 'Mark the area on the camera picture: at least 3 points');
     }
-    if (!Object.keys(makeAutomations.OBJECTS).includes(body.object)) throw new HttpError(400, 'Choose a person, a vehicle, a car or a motorcycle');
+    if (!Object.keys(makeAutomations.OBJECTS).includes(body.object)) throw new HttpError(400, 'Choose a person, a vehicle, a car, a motorcycle or a cat');
     const motion = body.motion === 'move' ? 'move' : 'stay';
     const activity = text(body.activity, 'Activity name', { max: 30 });
     const stayAfterSec = motion === 'move' ? 0 : Number(body.stayAfterSec);
@@ -1810,7 +1810,7 @@ route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
       if (a.trigger === 'area' && a.zone) {
         cur.zones.push(makeAutomations.zonePoints(a.zone)); // drawn on the pictures
         cur.areas = true; // report often, still persons too
-        if (a.object && a.object !== 'person') cur.vehicles = true; // look for vehicles, parked ones too
+        if (a.object && a.object !== 'person') cur.vehicles = true; // look for vehicles and cats, still ones too
       }
     }
   }

@@ -17,8 +17,9 @@ Per camera, a few frames per second:
   5. Cameras with an area (the portal sends "areas": true) report every
      AREA_EVERY seconds, without motion too, and also report still persons: a
      person who stands at the stove still counts, and the time in the area is
-     measured closely. Cameras with a vehicle area ("vehicles": true) also look
-     for cars, motorcycles, buses and trucks, moving or parked.
+     measured closely. Cameras with a vehicle or cat area ("vehicles": true) also
+     look for cars, motorcycles, buses, trucks and cats, moving or still. They
+     come in the "vehicles" list, with their COCO class.
 
 Environment:
   PORTAL_URL      http://app:3000
@@ -52,6 +53,8 @@ EVENT_EVERY = 5.0  # seconds between events for one camera while a person stays
 AREA_EVERY = 2.0  # seconds between model runs and events for cameras with an area
 PERSON = 0  # COCO class ids
 VEHICLES = (2, 3, 5, 7)  # car, motorcycle, bus, truck
+CAT = 15
+OTHERS = VEHICLES + (CAT,)  # what area rules watch besides persons
 
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 
@@ -212,7 +215,7 @@ class PersonModel:
         persons = pick(out[:, 4] * out[:, 5 + PERSON])
         if not vehicles:
             return persons, []
-        ids = np.array(VEHICLES)
+        ids = np.array(OTHERS)
         sub = out[:, 5 + ids]
         best = sub.argmax(1)  # a car and a truck on one spot are one vehicle
         return persons, pick(out[:, 4] * sub[np.arange(len(sub)), best], ids[best])
@@ -296,7 +299,8 @@ def snapshot_jpeg(frame, box, persons=(), zones=(), vehicles=()):
     for z in zones:
         dashed_polygon(img, [(px * w, py * h) for px, py in zone_points(z)], (0, 140, 255))
     for v in vehicles:
-        cv2.rectangle(img, (int(v[0]), int(v[1])), (int(v[2]), int(v[3])), (255, 140, 40), 2 if len(v) > 6 and v[6] else 1)
+        color = (200, 90, 255) if len(v) > 5 and v[5] == CAT else (255, 140, 40)  # cats pink, vehicles blue
+        cv2.rectangle(img, (int(v[0]), int(v[1])), (int(v[2]), int(v[3])), color, 2 if len(v) > 6 and v[6] else 1)
     for p in persons:
         cv2.rectangle(img, (int(p[0]), int(p[1])), (int(p[2]), int(p[3])), (10, 227, 255) if p[5] else (160, 160, 160), 2)
     x1, y1, x2, y2 = (int(v) for v in box)

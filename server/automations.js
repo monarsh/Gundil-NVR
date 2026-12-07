@@ -20,8 +20,9 @@ const AREA_GAP_MS = 2 * 60 * 1000; // nothing in the area for this long ends the
 const IN_AREA = 0.25; // part of a box that must lie in the area
 
 // What an area rule watches: the kind (object) and the COCO classes of vehicles.
-const OBJECTS = { person: 'person', vehicle: 'vehicle', car: 'car', motorcycle: 'motorcycle' };
-const VEHICLE_CLASSES = { vehicle: [2, 3, 5, 7], car: [2, 5, 7], motorcycle: [3] }; // car, motorcycle, bus, truck
+const OBJECTS = { person: 'person', vehicle: 'vehicle', car: 'car', motorcycle: 'motorcycle', cat: 'cat' };
+// COCO classes: car 2, motorcycle 3, bus 5, truck 7, cat 15 (the detector sends them in "vehicles").
+const VEHICLE_CLASSES = { vehicle: [2, 3, 5, 7], car: [2, 5, 7], motorcycle: [3], cat: [15] };
 
 // An area: { points: [[x, y], ...] } (any shape), or a rectangle { x, y, w, h }.
 function zonePoints(zone) {

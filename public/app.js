@@ -2559,7 +2559,7 @@ function areaCheckText(a) {
   const low = c.low ? `, ${c.low} below the min. confidence` : '';
   if (!c.seen) return `Last check ${at}: no ${what} seen${low}.`;
   if (!c.inside) return `Last check ${at}: ${c.seen} ${what}(s) seen, not in the area (best overlap ${c.best}%, needs 25%)${low}.`;
-  return `Last check ${at}: ${c.inside} ${what}(s) in the area${c.moving ? ', moving' : what === 'person' ? ', not moving' : ', parked'}.`;
+  return `Last check ${at}: ${c.inside} ${what}(s) in the area${c.moving ? ', moving' : what === 'person' || what === 'cat' ? ', not moving' : ', parked'}.`;
 }
 
 async function loadAutomationSection() {
@@ -2682,9 +2682,9 @@ function watchPicker(cams, w) {
     h('option', { value: 'stay', selected: when === 'stay' }, 'Something stays in an area'),
     h('option', { value: 'move', selected: when === 'move' }, 'Something moves in an area'));
   const object = h('select', { 'aria-label': 'Who or what' },
-    [['person', 'A person (cooking, laundry, at the gate)'], ['vehicle', 'Any vehicle (car, motorcycle, bus, truck)'], ['car', 'A car (car, bus, truck)'], ['motorcycle', 'A motorcycle']]
+    [['person', 'A person (cooking, laundry, at the gate)'], ['vehicle', 'Any vehicle (car, motorcycle, bus, truck)'], ['car', 'A car (car, bus, truck)'], ['motorcycle', 'A motorcycle'], ['cat', 'A cat']]
       .map(([v, l]) => h('option', { value: v, selected: (w.object || 'person') === v }, l)));
-  const examples = { stay: { person: 'Cooking', vehicle: 'Parked', car: 'Car parked', motorcycle: 'Motorcycle parked' }, move: { person: 'Someone passing', vehicle: 'Vehicle passing', car: 'Car passing', motorcycle: 'Motorcycle passing' } };
+  const examples = { stay: { person: 'Cooking', vehicle: 'Parked', car: 'Car parked', motorcycle: 'Motorcycle parked', cat: 'Cat resting' }, move: { person: 'Someone passing', vehicle: 'Vehicle passing', car: 'Car passing', motorcycle: 'Motorcycle passing', cat: 'Cat passing' } };
   const allExamples = [...Object.values(examples.stay), ...Object.values(examples.move)];
   const activity = h('input', { type: 'text', maxlength: 30, value: w.activity || examples[when === 'move' ? 'move' : 'stay'][w.object || 'person'], 'aria-label': 'Activity name', spellcheck: false });
   const stayAfter = h('input', { type: 'number', min: 10, max: 3600, value: w.stayAfterSec || 120, 'aria-label': 'Stays for (seconds)' });
@@ -2692,7 +2692,7 @@ function watchPicker(cams, w) {
   const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
   const stayField = field('Stays for (seconds in the area)', stayAfter, '10-3600. 120 = 2 minutes. A person (moving to start), or a vehicle (moving or parked), must stay in the area this long; then it counts, with the number in the area. It ends 2 minutes after the area is empty.');
   const moveNote = h('small', { class: 'muted' }, 'Counts at once when one moves in the area, for example a car or a motorcycle passing the gate. One detection per passage; it ends 2 minutes after nothing moves there. Mark the whole picture for "anywhere on the camera".');
-  const motoNote = h('small', { class: 'muted' }, 'Motorcycles are small: for far ones choose Video for AI: Main stream, or AI model: Large.');
+  const motoNote = h('small', { class: 'muted' }, 'Small things: for far ones choose Video for AI: Main stream, or AI model: Large.');
   const areaPart = h('div', { class: 'area-part' },
     object,
     motoNote,
@@ -2704,7 +2704,7 @@ function watchPicker(cams, w) {
     areaPart.hidden = trigger.value === 'person';
     stayField.hidden = trigger.value !== 'stay';
     moveNote.hidden = trigger.value !== 'move';
-    motoNote.hidden = object.value !== 'motorcycle';
+    motoNote.hidden = !['motorcycle', 'cat'].includes(object.value);
     if (allExamples.includes(activity.value)) activity.value = examples[trigger.value === 'move' ? 'move' : 'stay'][object.value];
     // A wide window while an area is marked: a bigger picture is easier to mark.
     const dlg = el.closest('dialog');
