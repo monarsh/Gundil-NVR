@@ -1804,9 +1804,10 @@ route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
       if (!a.enabled || !c || !c.enabled) continue;
       let cur = cams.get(c.id);
       if (cur) cur.minConfidence = Math.min(cur.minConfidence, a.minConfidence);
-      else cams.set(c.id, (cur = { cameraId: c.id, name: c.name, path: mtx.pathName(c.id, c.subUrl && db.detection.stream !== 'main' ? 'sub' : 'main'), minConfidence: a.minConfidence, zones: [], vehicles: false }));
+      else cams.set(c.id, (cur = { cameraId: c.id, name: c.name, path: mtx.pathName(c.id, c.subUrl && db.detection.stream !== 'main' ? 'sub' : 'main'), minConfidence: a.minConfidence, zones: [], areas: false, vehicles: false }));
       if (a.trigger === 'area' && a.zone) {
         cur.zones.push([a.zone.x, a.zone.y, a.zone.w, a.zone.h]); // drawn on the pictures
+        cur.areas = true; // report often, still persons too
         if (a.object === 'vehicle') cur.vehicles = true; // look for vehicles, parked ones too
       }
     }

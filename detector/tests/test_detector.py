@@ -96,7 +96,7 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual((0.0, car[:4], [], [car]), a.analyse(frame(30)))  # no motion at all
         self.t = 1.0
         self.assertIsNone(a.analyse(frame(30)))
-        self.t = d.VEHICLE_EVERY + 0.5
+        self.t = d.AREA_EVERY + 0.5
         self.assertIsNotNone(a.analyse(frame(30)))
         self.assertEqual([[0.4688, 0.5, 0.9375, 0.9167, 0.8, 2]], d.persons_json([car], frame(30).shape))
         # Without vehicle areas, a still scene runs no model.
@@ -120,6 +120,18 @@ class AnalyzerTests(unittest.TestCase):
         finally:
             d.portal = orig
         self.assertEqual({"cameraId": "c1", "confidence": 0.9, "persons": [[0.125, 0.4167, 0.3125, 0.8333, 0.9, 1]], "vehicles": [[0.4688, 0.5, 0.9375, 0.9167, 0.8, 2]]}, json.loads(sent[0]))
+
+    def test_area_camera_reports_still_persons_often(self):
+        a = d.Analyzer(FakeModel([(40, 100, 100, 200, 0.9)]), 0.6, clock=lambda: self.t, areas=True)
+        conf, box, persons, vehicles = a.analyse(frame(30))  # no motion at all
+        self.assertEqual((0.0, (40, 100, 100, 200), False), (conf, box, persons[0][5]))
+        self.t = 1.0
+        self.assertIsNone(a.analyse(frame(30)))
+        self.t = d.AREA_EVERY
+        self.assertIsNotNone(a.analyse(frame(30)))
+        # Nobody there: no event.
+        b = d.Analyzer(FakeModel([]), 0.6, clock=lambda: self.t, areas=True)
+        self.assertIsNone(b.analyse(frame(30)))
 
     def test_still_person_gives_no_event(self):
         self.a.analyse(frame(30))

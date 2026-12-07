@@ -14,10 +14,11 @@ Per camera, a few frames per second:
      ("human movement"): a poster or a parked person-shaped thing does not.
   4. The event lists every person box (0-1 of the frame, with "moving"), so
      the portal can count people and see who stays in an area.
-  5. Cameras with a vehicle area (the portal sends "vehicles": true) also look
-     for cars, motorcycles, buses and trucks. A parked vehicle does not move, so
-     these cameras run the model every VEHICLE_EVERY seconds without motion too,
-     and report vehicles moving or not.
+  5. Cameras with an area (the portal sends "areas": true) report every
+     AREA_EVERY seconds, without motion too, and also report still persons: a
+     person who stands at the stove still counts, and the time in the area is
+     measured closely. Cameras with a vehicle area ("vehicles": true) also look
+     for cars, motorcycles, buses and trucks, moving or parked.
 
 Environment:
   PORTAL_URL      http://app:3000
@@ -48,7 +49,7 @@ MODEL_DIR = os.environ.get("MODEL_DIR", "/app/model")
 MODELS = {"standard": "yolox_nano.onnx", "large": "yolox_s.onnx"}  # setting -> file
 POLL_SECONDS = 5
 EVENT_EVERY = 5.0  # seconds between events for one camera while a person stays
-VEHICLE_EVERY = 5.0  # seconds between model runs without motion, for vehicle areas
+AREA_EVERY = 2.0  # seconds between model runs and events for cameras with an area
 PERSON = 0  # COCO class ids
 VEHICLES = (2, 3, 5, 7)  # car, motorcycle, bus, truck
 
@@ -221,10 +222,11 @@ class PersonModel:
 class Analyzer:
     """Motion gate + person model + movement check + event throttle, per camera."""
 
-    def __init__(self, model, min_confidence, clock=time.monotonic, vehicles=False):
+    def __init__(self, model, min_confidence, clock=time.monotonic, vehicles=False, areas=False):
         self.model = model
         self.min_confidence = min_confidence
         self.vehicles = vehicles
+        self.areas = areas or vehicles
         self.gate = MotionGate()
         self.clock = clock
         self.last_event = -1e9
@@ -234,13 +236,14 @@ class Analyzer:
         """Returns (confidence, box, persons, vehicles) when an event should be sent, else None.
         persons: every person found, (x1, y1, x2, y2, score, moving); vehicles:
         (x1, y1, x2, y2, score, class), in frame pixels. confidence: the best
-        moving person, 0 when the event has only vehicles."""
+        moving person, 0 when the event has no moving person."""
         mask = self.gate.update(frame)
         now = self.clock()
-        scan = self.vehicles and now - self.last_scan >= VEHICLE_EVERY
+        every = AREA_EVERY if self.areas else EVENT_EVERY
+        scan = self.areas and now - self.last_scan >= every
         if mask is None and not scan:
             return None
-        if now - self.last_event < EVENT_EVERY:
+        if now - self.last_event < every:
             return None  # nothing to send yet: save the model run
         self.last_scan = now
         if self.vehicles:
@@ -249,10 +252,10 @@ class Analyzer:
             persons, vehicles = self.model.detect(frame, min_score=self.min_confidence), []
         found = [(*p[:5], moving_in_box(mask, p[:4], frame.shape)) for p in persons]
         moving = [p for p in found if p[5]]
-        if not moving and not vehicles:
+        if not moving and not vehicles and not (self.areas and found):
             return None
         self.last_event = now
-        best = max(moving or vehicles, key=lambda p: p[4])
+        best = max(moving or vehicles or found, key=lambda p: p[4])
         return (best[4] if moving else 0.0), best[:4], found, vehicles
 
 
@@ -310,7 +313,7 @@ class CameraWorker(threading.Thread):
                 continue
             backoff = 2
             self.state = "running"
-            analyzer = Analyzer(self.app.model, self.cam["minConfidence"], vehicles=bool(self.cam.get("vehicles")))
+            analyzer = Analyzer(self.app.model, self.cam["minConfidence"], vehicles=bool(self.cam.get("vehicles")), areas=bool(self.cam.get("areas")))
             next_at, done, since = 0.0, 0, time.monotonic()
             while not self.stop_event.is_set():
                 if not cap.grab():

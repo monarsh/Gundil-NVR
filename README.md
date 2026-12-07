@@ -422,8 +422,10 @@ An automation can watch an area of the picture instead of the whole camera. In
   many were seen, how many in the area, moving or not, and the best overlap.
   Use it to see why a rule does not count.
 - **A vehicle** counts when a vehicle stays in the area for that time, moving
-  or parked. For a camera with a vehicle area, the AI also runs every 5 seconds
-  without motion, so a parked vehicle is seen. This adds a little CPU.
+  or parked.
+- For a camera with an area, the AI runs every 2 seconds, also without motion,
+  and reports people who stand still. So the count starts at most about
+  2 seconds after **Stays for**. This adds some CPU for that camera.
 - The detection shows the activity name, the automation's name and the most
   people or vehicles in the area at once (for example "2 persons"). The status
   line in Settings shows the activities now.

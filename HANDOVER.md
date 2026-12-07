@@ -222,9 +222,12 @@ errors (warnings for the trust code are known).
       [[..., score, COCO class]]` (0-1; car 2, motorcycle 3, bus 5, truck 7; one NMS for
       all vehicle classes). `confidence` is the best moving person, 0 for a vehicle-only
       event (the portal accepts 0; person rules need > 0). Per camera it gets `zones`
-      (drawn: orange; vehicles blue; persons yellow moving, grey still) and `vehicles`
-      (true when a vehicle area exists): then the model also runs every 5 s
-      (`VEHICLE_EVERY`) without motion, and vehicles are reported moving or not.
+      (drawn: orange; vehicles blue; persons yellow moving, grey still), `areas` (true
+      when an area rule exists) and `vehicles` (true when a vehicle area exists). With
+      `areas`, the model runs every 2 s (`AREA_EVERY`) without motion too, and events
+      (every 2 s, not 5) carry still persons (confidence 0 when no one moves). Before
+      this, a still person sent no event, so an area counted only when someone moved
+      again: "Stays for 10 s" took much longer.
       Checked on a street photo (bus + people) with both models.
     - `server/automations.js`: a box is in the area when 25% of it is in it, or it
       covers 25% of the area (`inArea`, `overlap`: small areas such as a stove top).
