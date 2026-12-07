@@ -571,6 +571,9 @@ scripts/deploy.sh user@server
 
 Everything requested is done and pushed to `main`.
 
+**Portal releases:** `portal-v1.3.2` is published (2026-12-07): scenes, detector fix,
+grouped log filter, area fix. 1.3.0 and 1.3.1 were never released.
+
 **Recorder releases:**
 - `recorder-v1.0.0` is published on GitHub (2026-12-04): Linux, OpenWrt and Windows packages
   and `SHA256SUMS`, built by the self-hosted runner. The checksums match, the packages hold no
