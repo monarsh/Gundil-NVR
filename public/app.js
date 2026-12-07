@@ -2682,7 +2682,7 @@ function watchPicker(cams, w) {
     h('option', { value: 'stay', selected: when === 'stay' }, 'Something stays in an area'),
     h('option', { value: 'move', selected: when === 'move' }, 'Something moves in an area'));
   const object = h('select', { 'aria-label': 'Who or what' },
-    [['person', 'A person (cooking, laundry, at the gate)'], ['vehicle', 'Any vehicle (car, motorcycle, bus, truck)'], ['car', 'A car (car, bus, truck)'], ['motorcycle', 'A motorcycle'], ['cat', 'A cat']]
+    [['person', 'A Person'], ['vehicle', 'Any vehicle (car, motorcycle, bus, truck)'], ['car', 'A car (car, bus, truck)'], ['motorcycle', 'A motorcycle'], ['cat', 'A cat']]
       .map(([v, l]) => h('option', { value: v, selected: (w.object || 'person') === v }, l)));
   const examples = { stay: { person: 'Cooking', vehicle: 'Parked', car: 'Car parked', motorcycle: 'Motorcycle parked', cat: 'Cat resting' }, move: { person: 'Someone passing', vehicle: 'Vehicle passing', car: 'Car passing', motorcycle: 'Motorcycle passing', cat: 'Cat passing' } };
   const allExamples = [...Object.values(examples.stay), ...Object.values(examples.move)];
