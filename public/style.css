@@ -69,8 +69,6 @@ a { color: inherit; text-decoration: none; }
 }
 .nav a:hover { background: var(--bg-3); }
 .nav a.active { background: rgba(255, 227, 10, 0.14); color: var(--accent); }
-.nav a.sub { padding: 6px 14px 6px 30px; font-size: 13px; font-weight: 500; }
-.nav a.parent { color: var(--accent); }
 .tabs { margin: 0 0 16px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .tabs .btn { flex: none; }
 

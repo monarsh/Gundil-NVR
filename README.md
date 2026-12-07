@@ -332,7 +332,7 @@ When a camera sees a person move, or a person or a vehicle stays in an area
 switches smart devices (Tuya,
 Smart Life or Tuya Smart app) on or off: one rule can switch several devices.
 Devices it switched on go off again after a set number of seconds without a
-person; devices it switched off stay off. Admins set this up on the **Automations** page (sidebar); its sub page **Detections**
+person; devices it switched off stay off. Admins set this up on the **Automations** page (sidebar); its **Detections** tab
 shows each detection with a picture and what the devices did. A device is a
 light, a smart plug, a fan, a siren or another electrical appliance with an
 on/off switch in the app.
@@ -654,6 +654,10 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.3.7 (2026-12-07)
+- The sidebar shows only **Automations**. Open **Detections** and **Smart
+  Devices** with the tabs at the top of the Automations page.
 
 ### Portal 1.3.6 (2026-12-07)
 - **Automations** is a main page in the sidebar, with the sub pages

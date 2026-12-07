@@ -499,7 +499,8 @@ function render() {
   root.replaceChildren(
     h('aside', { class: 'sidebar' },
       brand('brand'),
-      h('nav', { class: 'nav' }, pages.map((p) => h('a', { href: p.hash, class: [p.sub ? 'sub' : '', p === page ? 'active' : '', !p.sub && page.sub && page.hash.startsWith(p.hash + '/') ? 'parent' : ''].filter(Boolean).join(' ') }, p.label))),
+      // Sub pages (sub: true) are reached by the tabs of their page; their page stays active.
+      h('nav', { class: 'nav' }, pages.filter((p) => !p.sub).map((p) => h('a', { href: p.hash, class: p === page || (page.sub && page.hash.startsWith(p.hash + '/')) ? 'active' : '' }, p.label))),
       h('div', { class: 'sidebar-foot' },
         h('div', { class: 'user-chip' },
           h('span', { class: 'user-name', title: state.user.username }, state.user.username), roleChip(state.user.role)),

@@ -203,8 +203,9 @@ errors (warnings for the trust code are known).
   - Sidebar page **Automations** (`#/automations`, card "Person detection" + Rules) with sub
     pages **Detections** (`#/automations/detections`) and **Smart Devices**
     (`#/automations/devices`, card "Device service", field **Service**; one choice today,
-    Tuya / Smart Life). Sub links are indented in the sidebar (`PAGES` `sub: true`) and the
-    three pages share a tab bar (`automationTabs()`). Owner's request, 2026-12-07: these
+    Tuya / Smart Life). The sidebar shows only **Automations** (`PAGES` `sub: true` pages
+    are hidden there and keep their parent active); the three pages share a tab bar
+    (`automationTabs()`: Rules, Detections, Smart Devices). Owner's request, 2026-12-07: these
     were Settings cards and a separate Detections page before (portal 1.3.6).
   - Defaults: detection off, AI processing CPU (GPU off), 2 frames per second, Video for AI
     sub-stream, AI model Standard (`DEFAULT_DETECTION` in `server/store.js`). A restored backup without these keys gets the
