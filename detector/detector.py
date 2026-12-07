@@ -251,6 +251,8 @@ class Analyzer:
         else:
             persons, vehicles = self.model.detect(frame, min_score=self.min_confidence), []
         found = [(*p[:5], moving_in_box(mask, p[:4], frame.shape)) for p in persons]
+        # Vehicles: (x1, y1, x2, y2, score, class, moving).
+        vehicles = [(*v[:6], moving_in_box(mask, v[:4], frame.shape)) for v in vehicles]
         moving = [p for p in found if p[5]]
         if not moving and not vehicles and not (self.areas and found):
             return None
@@ -260,22 +262,41 @@ class Analyzer:
 
 
 def persons_json(persons, frame_shape):
-    """Boxes as 0-1 of the frame, for the portal: [x1, y1, x2, y2, score, n],
-    n = 1/0 moving for persons, the COCO class for vehicles."""
+    """Boxes as 0-1 of the frame, for the portal: [x1, y1, x2, y2, score, n, ...],
+    persons: n = 1/0 moving; vehicles: n = the COCO class, then 1/0 moving."""
     h, w = frame_shape[:2]
-    return [[round(float(p[0]) / w, 4), round(float(p[1]) / h, 4), round(float(p[2]) / w, 4), round(float(p[3]) / h, 4), round(float(p[4]), 3), int(p[5])] for p in persons]
+    return [[round(float(p[0]) / w, 4), round(float(p[1]) / h, 4), round(float(p[2]) / w, 4), round(float(p[3]) / h, 4), round(float(p[4]), 3)] + [int(x) for x in p[5:]] for p in persons]
+
+
+def zone_points(z):
+    """An area: a list of [x, y] points (0-1), or an older rectangle [x, y, w, h]."""
+    if len(z) == 4 and all(isinstance(v, (int, float)) for v in z):
+        x, y, zw, zh = z
+        return [[x, y], [x + zw, y], [x + zw, y + zh], [x, y + zh]]
+    return [list(p) for p in z]
+
+
+def dashed_polygon(img, pts, color, thickness=2, dash=10):
+    """The area outline as dotted (dashed) lines."""
+    for i in range(len(pts)):
+        (x1, y1), (x2, y2) = pts[i], pts[(i + 1) % len(pts)]
+        length = max(1.0, ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5)
+        n = int(length // dash)
+        for k in range(0, n + 1, 2):
+            a, b = k / max(n, 1), min(1.0, (k + 1) / max(n, 1))
+            cv2.line(img, (int(x1 + (x2 - x1) * a), int(y1 + (y2 - y1) * a)), (int(x1 + (x2 - x1) * b), int(y1 + (y2 - y1) * b)), color, thickness)
 
 
 def snapshot_jpeg(frame, box, persons=(), zones=(), vehicles=()):
-    """The frame with the areas (orange), the vehicles (blue) and the person
-    boxes (yellow: moving, grey: still); the event's box is drawn thick."""
+    """The frame with the areas (orange, dotted), the vehicles (blue: thick
+    moving, thin parked) and the person boxes (yellow: moving, grey: still);
+    the event's box is drawn thick."""
     img = frame.copy()
     h, w = img.shape[:2]
     for z in zones:
-        zx, zy, zw, zh = z
-        cv2.rectangle(img, (int(zx * w), int(zy * h)), (int((zx + zw) * w), int((zy + zh) * h)), (0, 140, 255), 2)
+        dashed_polygon(img, [(px * w, py * h) for px, py in zone_points(z)], (0, 140, 255))
     for v in vehicles:
-        cv2.rectangle(img, (int(v[0]), int(v[1])), (int(v[2]), int(v[3])), (255, 140, 40), 2)
+        cv2.rectangle(img, (int(v[0]), int(v[1])), (int(v[2]), int(v[3])), (255, 140, 40), 2 if len(v) > 6 and v[6] else 1)
     for p in persons:
         cv2.rectangle(img, (int(p[0]), int(p[1])), (int(p[2]), int(p[3])), (10, 227, 255) if p[5] else (160, 160, 160), 2)
     x1, y1, x2, y2 = (int(v) for v in box)

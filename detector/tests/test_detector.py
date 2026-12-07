@@ -93,12 +93,12 @@ class AnalyzerTests(unittest.TestCase):
     def test_parked_vehicle_is_reported_without_motion(self):
         car = (150, 120, 300, 220, 0.8, 2)
         a = d.Analyzer(FakeModel([], [car]), 0.6, clock=lambda: self.t, vehicles=True)
-        self.assertEqual((0.0, car[:4], [], [car]), a.analyse(frame(30)))  # no motion at all
+        self.assertEqual((0.0, car[:4], [], [car + (False,)]), a.analyse(frame(30)))  # no motion at all: parked
         self.t = 1.0
         self.assertIsNone(a.analyse(frame(30)))
         self.t = d.AREA_EVERY + 0.5
         self.assertIsNotNone(a.analyse(frame(30)))
-        self.assertEqual([[0.4688, 0.5, 0.9375, 0.9167, 0.8, 2]], d.persons_json([car], frame(30).shape))
+        self.assertEqual([[0.4688, 0.5, 0.9375, 0.9167, 0.8, 2, 0]], d.persons_json([car + (False,)], frame(30).shape))
         # Without vehicle areas, a still scene runs no model.
         m = FakeModel([], [car])
         b = d.Analyzer(m, 0.6, clock=lambda: self.t)
@@ -132,6 +132,22 @@ class AnalyzerTests(unittest.TestCase):
         # Nobody there: no event.
         b = d.Analyzer(FakeModel([]), 0.6, clock=lambda: self.t, areas=True)
         self.assertIsNone(b.analyse(frame(30)))
+
+    def test_moving_vehicle_has_the_moving_flag(self):
+        car = (150, 120, 300, 220, 0.8, 3)
+        a = d.Analyzer(FakeModel([], [car]), 0.6, clock=lambda: self.t, vehicles=True)
+        still = frame(30)
+        moved = frame(30)
+        moved[120:220, 150:300] = 220
+        a.analyse(still)
+        self.t = d.AREA_EVERY + 1
+        conf, box, persons, vehicles = a.analyse(moved)
+        self.assertEqual(car + (True,), vehicles[0])
+
+    def test_area_polygon_is_drawn_dotted(self):
+        self.assertEqual([[0.1, 0.2], [0.4, 0.2], [0.4, 0.5], [0.1, 0.5]], [[round(x, 4) for x in p] for p in d.zone_points([0.1, 0.2, 0.3, 0.3])])
+        img = d.snapshot_jpeg(frame(30), (10, 10, 20, 20), (), [[[0.1, 0.1], [0.9, 0.2], [0.5, 0.9]]])
+        self.assertEqual(b"\xff\xd8", img[:2])
 
     def test_still_person_gives_no_event(self):
         self.a.analyse(frame(30))

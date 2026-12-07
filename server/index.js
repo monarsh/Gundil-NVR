@@ -1704,17 +1704,19 @@ function automationFields(body) {
   if (!(minConfidence >= 0.3 && minConfidence <= 0.95)) throw new HttpError(400, 'Minimum confidence must be 30-95%');
   const out = { name, cameraId: cam.id, trigger, actions, from: body.from, to: body.to, offAfterSec, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
   if (trigger === 'area') {
-    const z = body.zone || {};
+    // The area: 3-20 points (0-1) of any shape.
     const n = (v) => Math.round(Number(v) * 10000) / 10000;
-    const zone = { x: n(z.x), y: n(z.y), w: n(z.w), h: n(z.h) };
-    if (![zone.x, zone.y, zone.w, zone.h].every(Number.isFinite) || zone.x < 0 || zone.y < 0 || zone.w < 0.02 || zone.h < 0.02 || zone.x + zone.w > 1.0001 || zone.y + zone.h > 1.0001) {
-      throw new HttpError(400, 'Draw the area on the camera picture');
+    const raw = body.zone && Array.isArray(body.zone.points) ? body.zone.points : [];
+    const points = raw.map((p) => (Array.isArray(p) ? [n(p[0]), n(p[1])] : [NaN, NaN]));
+    if (points.length < 3 || points.length > 20 || !points.every(([x, y]) => x >= 0 && x <= 1 && y >= 0 && y <= 1) || makeAutomations.polyArea(points) < 0.0004) {
+      throw new HttpError(400, 'Mark the area on the camera picture: at least 3 points');
     }
-    if (!['person', 'vehicle'].includes(body.object)) throw new HttpError(400, 'Choose a person or a vehicle');
+    if (!Object.keys(makeAutomations.OBJECTS).includes(body.object)) throw new HttpError(400, 'Choose a person, a vehicle, a car or a motorcycle');
+    const motion = body.motion === 'move' ? 'move' : 'stay';
     const activity = text(body.activity, 'Activity name', { max: 30 });
-    const stayAfterSec = Number(body.stayAfterSec);
-    if (!Number.isInteger(stayAfterSec) || stayAfterSec < 10 || stayAfterSec > 3600) throw new HttpError(400, 'Stays for must be 10-3600 seconds');
-    Object.assign(out, { object: body.object, activity, zone, stayAfterSec });
+    const stayAfterSec = motion === 'move' ? 0 : Number(body.stayAfterSec);
+    if (motion === 'stay' && (!Number.isInteger(stayAfterSec) || stayAfterSec < 10 || stayAfterSec > 3600)) throw new HttpError(400, 'Stays for must be 10-3600 seconds');
+    Object.assign(out, { object: body.object, motion, activity, zone: { points }, stayAfterSec });
   }
   return out;
 }
@@ -1723,7 +1725,7 @@ const automationPublic = (a) => {
   return { ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)', ...(check ? { check: { ...check, at: new Date(check.at).toISOString() } } : {}) };
 };
 const actionsText = (a) => (Array.isArray(a.actions) ? a.actions : []).map((x) => (x.type === 'scene' ? `scene ${x.sceneName}` : `${x.deviceName} ${x.action}`)).join(', ') || 'no device';
-const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} in the area for ${makeAutomations.duration(a.stayAfterSec)}` : ''} -> ${actionsText(a)}, ${a.from}-${a.to}, ${a.offAfterSec === 0 ? 'never off' : `off after ${makeAutomations.duration(a.offAfterSec)}`}${a.enabled ? '' : ' (off)'}`;
+const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} ${a.motion === 'move' ? 'moving in the area' : `in the area for ${makeAutomations.duration(a.stayAfterSec)}`}` : ''} -> ${actionsText(a)}, ${a.from}-${a.to}, ${a.offAfterSec === 0 ? 'never off' : `off after ${makeAutomations.duration(a.offAfterSec)}`}${a.enabled ? '' : ' (off)'}`;
 route('GET', '/api/automations', 'admin', async (req, res) => send(res, 200, db.automations.map(automationPublic)));
 route('POST', '/api/automations', 'admin', async (req, res, { user }) => {
   if (db.automations.length >= 100) throw new HttpError(409, 'At most 100 automations');
@@ -1806,9 +1808,9 @@ route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
       if (cur) cur.minConfidence = Math.min(cur.minConfidence, a.minConfidence);
       else cams.set(c.id, (cur = { cameraId: c.id, name: c.name, path: mtx.pathName(c.id, c.subUrl && db.detection.stream !== 'main' ? 'sub' : 'main'), minConfidence: a.minConfidence, zones: [], areas: false, vehicles: false }));
       if (a.trigger === 'area' && a.zone) {
-        cur.zones.push([a.zone.x, a.zone.y, a.zone.w, a.zone.h]); // drawn on the pictures
+        cur.zones.push(makeAutomations.zonePoints(a.zone)); // drawn on the pictures
         cur.areas = true; // report often, still persons too
-        if (a.object === 'vehicle') cur.vehicles = true; // look for vehicles, parked ones too
+        if (a.object && a.object !== 'person') cur.vehicles = true; // look for vehicles, parked ones too
       }
     }
   }
@@ -1826,10 +1828,11 @@ route('POST', '/api/internal/detector/events', 'public', async (req, res) => {
   // Every person and vehicle in the picture: [x1, y1, x2, y2, score, n], 0-1
   // (n: 1/0 moving for persons, the COCO class for vehicles).
   const boxes = (list) => (Array.isArray(list) ? list.slice(0, 50) : [])
-    .filter((p) => Array.isArray(p) && p.length >= 6 && p.slice(0, 6).every((v) => typeof v === 'number' && Number.isFinite(v)))
-    .map((p) => p.slice(0, 6));
+    .filter((p) => Array.isArray(p) && p.length >= 6 && p.slice(0, 6).every((v) => typeof v === 'number' && Number.isFinite(v)));
   const persons = boxes(body.persons).map((p) => [...p.slice(0, 5), p[5] ? 1 : 0]);
-  send(res, 200, await automations.handleEvent({ cameraId: body.cameraId, confidence, jpeg, persons, vehicles: boxes(body.vehicles) }));
+  // Vehicles: [x1, y1, x2, y2, score, class, moving] (moving: 0 from a detector before 1.4).
+  const vehicles = boxes(body.vehicles).map((p) => [...p.slice(0, 6), p[6] ? 1 : 0]);
+  send(res, 200, await automations.handleEvent({ cameraId: body.cameraId, confidence, jpeg, persons, vehicles }));
 });
 detections.load();
 setInterval(() => automations.tick().catch((e) => console.error('[automations]', e.message)), 2000).unref();

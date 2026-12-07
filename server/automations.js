@@ -19,14 +19,51 @@ const OFF_RETRY_MS = 30 * 1000; // wait after a failed switch-off
 const AREA_GAP_MS = 2 * 60 * 1000; // nothing in the area for this long ends the activity
 const IN_AREA = 0.25; // part of a box that must lie in the area
 
+// What an area rule watches: the kind (object) and the COCO classes of vehicles.
+const OBJECTS = { person: 'person', vehicle: 'vehicle', car: 'car', motorcycle: 'motorcycle' };
+const VEHICLE_CLASSES = { vehicle: [2, 3, 5, 7], car: [2, 5, 7], motorcycle: [3] }; // car, motorcycle, bus, truck
+
+// An area: { points: [[x, y], ...] } (any shape), or a rectangle { x, y, w, h }.
+function zonePoints(zone) {
+  if (zone && Array.isArray(zone.points)) return zone.points;
+  if (!zone) return [];
+  return [[zone.x, zone.y], [zone.x + zone.w, zone.y], [zone.x + zone.w, zone.y + zone.h], [zone.x, zone.y + zone.h]];
+}
+function polyArea(pts) {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i]; const [x2, y2] = pts[(i + 1) % pts.length];
+    s += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(s) / 2;
+}
+// The part of a polygon inside a rectangle (Sutherland-Hodgman, one edge at a time).
+function clipToBox(pts, x1, y1, x2, y2) {
+  const edges = [[(p) => p[0] >= x1, (a, b) => [x1, a[1] + ((b[1] - a[1]) * (x1 - a[0])) / (b[0] - a[0])]],
+    [(p) => p[0] <= x2, (a, b) => [x2, a[1] + ((b[1] - a[1]) * (x2 - a[0])) / (b[0] - a[0])]],
+    [(p) => p[1] >= y1, (a, b) => [a[0] + ((b[0] - a[0]) * (y1 - a[1])) / (b[1] - a[1]), y1]],
+    [(p) => p[1] <= y2, (a, b) => [a[0] + ((b[0] - a[0]) * (y2 - a[1])) / (b[1] - a[1]), y2]]];
+  let out = pts;
+  for (const [inside, cut] of edges) {
+    const src = out; out = [];
+    for (let i = 0; i < src.length; i++) {
+      const a = src[(i + src.length - 1) % src.length]; const b = src[i];
+      if (inside(b)) { if (!inside(a)) out.push(cut(a, b)); out.push(b); } else if (inside(a)) out.push(cut(a, b));
+    }
+    if (!out.length) break;
+  }
+  return out;
+}
+
 // How much a box and the area overlap: the part of the box in the area, and
 // the part of the area the box covers (0-1 each).
 function overlap(p, zone) {
   const [x1, y1, x2, y2] = p;
-  if (!(x2 > x1) || !(y2 > y1) || !(zone.w > 0) || !(zone.h > 0)) return { box: 0, area: 0 };
-  const ix = Math.max(0, Math.min(x2, zone.x + zone.w) - Math.max(x1, zone.x));
-  const iy = Math.max(0, Math.min(y2, zone.y + zone.h) - Math.max(y1, zone.y));
-  return { box: (ix * iy) / ((x2 - x1) * (y2 - y1)), area: (ix * iy) / (zone.w * zone.h) };
+  const pts = zonePoints(zone);
+  const zoneArea = pts.length >= 3 ? polyArea(pts) : 0;
+  if (!(x2 > x1) || !(y2 > y1) || !(zoneArea > 0)) return { box: 0, area: 0 };
+  const shared = polyArea(clipToBox(pts, x1, y1, x2, y2));
+  return { box: shared / ((x2 - x1) * (y2 - y1)), area: shared / zoneArea };
 }
 
 // boxes: [[x1, y1, x2, y2, score, n], ...], 0-1 of the picture (n: moving for
@@ -40,7 +77,7 @@ function inArea(boxes, zone, minScore) {
     return o.box >= IN_AREA || o.area >= IN_AREA;
   });
 }
-const counted = (n, object = 'person') => `${n} ${object}${n === 1 ? '' : 's'}`;
+const counted = (n, object = 'person') => `${n} ${OBJECTS[object] || object}${n === 1 ? '' : 's'}`;
 
 // 300 -> "5 min", 90 -> "1 min 30 s", 45 -> "45 s"
 function duration(sec) {
@@ -179,19 +216,33 @@ function create({ db, store, activity, detections, tuya }) {
   }
 
   // An area automation: a moving person, or a vehicle, in the area for stayAfterSec.
+  // The boxes an area rule watches, as [x1, y1, x2, y2, score, moving]:
+  // persons, or the vehicles of its kind (vehicles: [..., class, moving]).
+  function watched(a, persons, vehicles) {
+    const list = (x) => (Array.isArray(x) ? x : []);
+    const object = OBJECTS[a.object] || 'person';
+    if (object === 'person') return list(persons);
+    const classes = VEHICLE_CLASSES[object];
+    return list(vehicles).filter((v) => classes.includes(v[5])).map((v) => [...v.slice(0, 5), v[6] ? 1 : 0]);
+  }
+
+  // An area automation. motion 'stay': something in the area for stayAfterSec
+  // (a person must move to start it; a still one keeps it going; a vehicle may
+  // be parked). motion 'move': something moving in the area counts at once
+  // (a car or motorcycle passing the gate).
   async function areaEvent(a, cam, persons, vehicles, jpeg, now) {
-    const object = a.object === 'vehicle' ? 'vehicle' : 'person';
-    const boxes = (Array.isArray(object === 'vehicle' ? vehicles : persons) ? (object === 'vehicle' ? vehicles : persons) : []);
-    const inside = inArea(boxes, a.zone, a.minConfidence);
+    const object = OBJECTS[a.object] || 'person';
+    const moveRule = a.motion === 'move';
+    const boxes = watched(a, persons, vehicles);
+    const all = inArea(boxes, a.zone, a.minConfidence);
+    const inside = moveRule ? all.filter((p) => p[5]) : all;
     let c = areas.get(a.id);
     const running = c && now - c.lastIn <= AREA_GAP_MS;
-    // What this report showed, for Settings ("Last check").
+    // What this report showed, for the rules table ("Last check").
     const best = boxes.reduce((m, p) => { const o = overlap(p, a.zone); return Math.max(m, o.box, o.area); }, 0);
-    const check = { at: now, seen: boxes.length, inside: inside.length, moving: inside.some((p) => p[5]), best: Math.round(best * 100), low: boxes.filter((p) => !(p[4] >= a.minConfidence)).length };
+    const check = { at: now, seen: boxes.length, inside: all.length, moving: all.some((p) => p[5]), best: Math.round(best * 100), low: boxes.filter((p) => !(p[4] >= a.minConfidence)).length };
     checks.set(a.id, check);
-    // A person must move in the area to start it (a poster does not); then a
-    // person who stands still keeps it going. A vehicle may be parked.
-    if (!inside.length || (object === 'person' && !running && !check.moving)) return;
+    if (!inside.length || (object === 'person' && !moveRule && !running && !check.moving)) return;
     const confidence = Math.max(...inside.map((p) => p[4]));
     if (!c || now - c.lastIn > AREA_GAP_MS) {
       if (c) endArea(a.id, c);
@@ -201,13 +252,13 @@ function create({ db, store, activity, detections, tuya }) {
     c.lastIn = now;
     c.count = Math.max(c.count, inside.length);
     if (!c.id) {
-      if (now - c.since < (a.stayAfterSec || 120) * 1000) return;
+      if (!moveRule && now - c.since < (a.stayAfterSec || 120) * 1000) return;
       const activity = a.activity || 'Activity';
       const entry = detections.add({ cameraId: cam.id, camera: cam.name, confidence, jpeg, kind: 'area', activity, object, rule: a.name, count: inside.length });
       c.id = entry.id;
       c.activity = activity;
       c.object = object;
-      log(`${activity} detected`, `${cam.name}, ${a.name}: ${counted(inside.length, object)} in the area for ${duration(Math.round((now - c.since) / 1000))}`);
+      log(`${activity} detected`, `${cam.name}, ${a.name}: ${counted(inside.length, object)} ${moveRule ? 'moving in the area' : `in the area for ${duration(Math.round((now - c.since) / 1000))}`}`);
     } else {
       detections.touch(c.id, confidence, inside.length);
     }
@@ -216,7 +267,7 @@ function create({ db, store, activity, detections, tuya }) {
 
   function endArea(id, c) {
     areas.delete(id);
-    if (c.id) detections.addAction(c.id, `${c.activity} ended: no ${c.object === 'vehicle' ? 'vehicle' : 'one'} in the area for ${duration(AREA_GAP_MS / 1000)}`);
+    if (c.id) detections.addAction(c.id, `${c.activity} ended: no ${c.object === 'person' || !c.object ? 'one' : c.object} in the area for ${duration(AREA_GAP_MS / 1000)}`);
   }
 
   // confidence: the best moving person (0 when the event has only vehicles).
@@ -293,4 +344,4 @@ function create({ db, store, activity, detections, tuya }) {
   return { handleEvent, tick, allOff, areasNow, areaCheck, devicesOn: () => Object.values(devicesOn()) };
 }
 
-module.exports = { create, inHours, minutes, duration, inArea, overlap, AREA_GAP_MS };
+module.exports = { create, inHours, minutes, duration, inArea, overlap, zonePoints, polyArea, OBJECTS, AREA_GAP_MS };

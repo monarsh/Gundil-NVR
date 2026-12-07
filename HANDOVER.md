@@ -252,7 +252,17 @@ errors (warnings for the trust code are known).
       A moving person starts it; once it runs (gap < 2 min), a still person keeps it
       going. Vehicles need not move. `areaCheck(id)` keeps the last report per rule
       (seen, inside, moving, best overlap %, low = below the min. confidence);
-      GET /api/automations returns it as `check`, shown as "Last check" in the rules table. After `stayAfterSec` it is one detection
+      GET /api/automations returns it as `check`, shown as "Last check" in the rules table.
+    - Portal 1.4.0: zones are `{ points: [[x, y], ...] }` (3-20 points, any shape);
+      older `{x, y, w, h}` zones still work (`zonePoints` in `server/automations.js` and
+      `public/app.js`, `zone_points` in the detector). `overlap` is exact (`clipToBox`,
+      Sutherland-Hodgman, + `polyArea`). `object`: person | vehicle | car (COCO 2, 5, 7) |
+      motorcycle (3) (`OBJECTS`, `VEHICLE_CLASSES`). `motion`: `stay` (default) or `move`
+      (counts at once, only moving boxes, `stayAfterSec` 0). Vehicles from the detector are
+      `[x1, y1, x2, y2, score, class, moving]`; inside the portal `watched()` turns them into
+      `[..., score, moving]` like persons. `areaEditor`: SVG dotted polygon, handles, Clear,
+      Whole picture, Full screen (`.area-full`, keeps the video's aspect via `--ar`; Esc leaves
+      it); the dialog gets `.area-wide` while an area is shown. After `stayAfterSec` it is one detection
       (`kind: 'area'`, `activity`, `object`, `rule`, `count` = most in the area). The area
       empty for 2 min (`AREA_GAP_MS`) ends it ("<activity> ended"). Devices: same On/Off
       and hours as person rules; the detection is recorded outside the hours too. State

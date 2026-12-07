@@ -2555,11 +2555,11 @@ let automationTimer = null;
 function areaCheckText(a) {
   const c = a.check;
   const at = new Date(c.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const what = a.object === 'vehicle' ? 'vehicle' : 'person';
+  const what = a.object || 'person';
   const low = c.low ? `, ${c.low} below the min. confidence` : '';
   if (!c.seen) return `Last check ${at}: no ${what} seen${low}.`;
   if (!c.inside) return `Last check ${at}: ${c.seen} ${what}(s) seen, not in the area (best overlap ${c.best}%, needs 25%)${low}.`;
-  return `Last check ${at}: ${c.inside} ${what}(s) in the area${what === 'vehicle' ? '' : c.moving ? ', moving' : ', not moving'}.`;
+  return `Last check ${at}: ${c.inside} ${what}(s) in the area${c.moving ? ', moving' : what === 'person' ? ', not moving' : ', parked'}.`;
 }
 
 async function loadAutomationSection() {
@@ -2605,7 +2605,7 @@ async function loadAutomationSection() {
     }
     const v = a ? { ...a, minConfidence: Math.round(a.minConfidence * 100), actions: Array.isArray(a.actions) ? a.actions : [] }
       : { name: '', cameraId: cams[0].id, trigger: 'person', actions: choices.length ? [{ ...choices[0].act, action: 'on' }] : [], from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
-    v.watch = { cameraId: v.cameraId, trigger: v.trigger || 'person', object: v.object || 'person', activity: v.activity || '', zone: v.zone, stayAfterSec: v.stayAfterSec || 120 };
+    v.watch = { cameraId: v.cameraId, trigger: v.trigger || 'person', motion: v.motion || 'stay', object: v.object || 'person', activity: v.activity || '', zone: v.zone, stayAfterSec: v.stayAfterSec || 120 };
     formDialog(a ? 'Edit automation' : 'Add automation', [
       { name: 'name', label: 'Name', required: true, placeholder: 'Gate light at night, or Kitchen stove' },
       { name: 'watch', label: 'When', type: 'custom', render: (w) => watchPicker(cams, w) },
@@ -2617,7 +2617,7 @@ async function loadAutomationSection() {
       { name: 'enabled', label: 'Enabled', type: 'checkbox' },
     ], v, async (out) => {
       const w = out.watch;
-      const body = { name: out.name, cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'area' ? { object: w.object, activity: w.activity, zone: w.zone, stayAfterSec: Number(w.stayAfterSec) } : {}), actions: out.actions, from: out.from, to: out.to, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
+      const body = { name: out.name, cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'area' ? { object: w.object, motion: w.motion, activity: w.activity, zone: w.zone, stayAfterSec: w.motion === 'move' ? 0 : Number(w.stayAfterSec) } : {}), actions: out.actions, from: out.from, to: out.to, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
       if (a) await api('PUT', `/api/automations/${a.id}`, body); else await api('POST', '/api/automations', body);
       toast('Automation saved.', 'ok');
       loadAutomationSection();
@@ -2653,7 +2653,7 @@ async function loadAutomationSection() {
         h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Devices and scenes', 'Hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
         h('tbody', {}, autos.map((a) => h('tr', {},
           h('td', {}, a.name),
-          h('td', {}, a.camera, a.trigger === 'area' && h('div', { title: `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object === 'vehicle' ? 'vehicle' : 'person'}, ${duration(a.stayAfterSec)}`), a.check && h('div', { class: 'muted', title: 'What the detector sent at the last check' }, h('small', {}, areaCheckText(a))))),
+          h('td', {}, a.camera, a.trigger === 'area' && h('div', { title: a.motion === 'move' ? `A ${a.object} moves in the area` : `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object || 'person'}, ${a.motion === 'move' ? 'moving' : duration(a.stayAfterSec)}`), a.check && h('div', { class: 'muted', title: 'What the detector sent at the last check' }, h('small', {}, areaCheckText(a))))),
           h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: Run` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : 'On'}`)) : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
           h('td', {}, a.from === a.to ? 'All day' : `${a.from}-${a.to}`),
           h('td', {}, a.offAfterSec === 0 ? 'Never' : duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
@@ -2676,70 +2676,158 @@ async function loadAutomationSection() {
 // seconds, with an activity name). The area is drawn on the live picture.
 function watchPicker(cams, w) {
   const camera = h('select', { 'aria-label': 'Camera' }, cams.map((c) => h('option', { value: c.id, selected: c.id === w.cameraId }, c.name + (c.enabled ? '' : ' (disabled)'))));
+  const when = w.trigger !== 'area' ? 'person' : w.motion === 'move' ? 'move' : 'stay';
   const trigger = h('select', { 'aria-label': 'What' },
-    h('option', { value: 'person', selected: w.trigger !== 'area' }, 'A person moves on the camera'),
-    h('option', { value: 'area', selected: w.trigger === 'area' }, 'Something stays in an area'));
+    h('option', { value: 'person', selected: when === 'person' }, 'A person moves on the camera'),
+    h('option', { value: 'stay', selected: when === 'stay' }, 'Something stays in an area'),
+    h('option', { value: 'move', selected: when === 'move' }, 'Something moves in an area'));
   const object = h('select', { 'aria-label': 'Who or what' },
-    h('option', { value: 'person', selected: w.object !== 'vehicle' }, 'A person (moving: cooking, laundry, at the gate)'),
-    h('option', { value: 'vehicle', selected: w.object === 'vehicle' }, 'A vehicle (car, motorcycle, bus, truck; parked too)'));
-  const examples = { person: 'Cooking', vehicle: 'Parked' };
-  const activity = h('input', { type: 'text', maxlength: 30, value: w.activity || examples[w.object === 'vehicle' ? 'vehicle' : 'person'], 'aria-label': 'Activity name', spellcheck: false });
-  object.addEventListener('change', () => { if (Object.values(examples).includes(activity.value)) activity.value = examples[object.value]; });
-  const stayAfter = h('input', { type: 'number', min: 10, max: 3600, value: w.stayAfterSec, 'aria-label': 'Stays for (seconds)' });
+    [['person', 'A person (cooking, laundry, at the gate)'], ['vehicle', 'Any vehicle (car, motorcycle, bus, truck)'], ['car', 'A car (car, bus, truck)'], ['motorcycle', 'A motorcycle']]
+      .map(([v, l]) => h('option', { value: v, selected: (w.object || 'person') === v }, l)));
+  const examples = { stay: { person: 'Cooking', vehicle: 'Parked', car: 'Car parked', motorcycle: 'Motorcycle parked' }, move: { person: 'Someone passing', vehicle: 'Vehicle passing', car: 'Car passing', motorcycle: 'Motorcycle passing' } };
+  const allExamples = [...Object.values(examples.stay), ...Object.values(examples.move)];
+  const activity = h('input', { type: 'text', maxlength: 30, value: w.activity || examples[when === 'move' ? 'move' : 'stay'][w.object || 'person'], 'aria-label': 'Activity name', spellcheck: false });
+  const stayAfter = h('input', { type: 'number', min: 10, max: 3600, value: w.stayAfterSec || 120, 'aria-label': 'Stays for (seconds)' });
   const area = areaEditor(w.zone);
   const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
+  const stayField = field('Stays for (seconds in the area)', stayAfter, '10-3600. 120 = 2 minutes. A person (moving to start), or a vehicle (moving or parked), must stay in the area this long; then it counts, with the number in the area. It ends 2 minutes after the area is empty.');
+  const moveNote = h('small', { class: 'muted' }, 'Counts at once when one moves in the area, for example a car or a motorcycle passing the gate. One detection per passage; it ends 2 minutes after nothing moves there. Mark the whole picture for "anywhere on the camera".');
+  const motoNote = h('small', { class: 'muted' }, 'Motorcycles are small: for far ones choose Video for AI: Main stream, or AI model: Large.');
   const areaPart = h('div', { class: 'area-part' },
     object,
+    motoNote,
     area.el,
-    field('Activity name', activity, 'Shown on the Detections page and in the activity log, for example Cooking, Laundry, At the gate or Parked.'),
-    field('Stays for (seconds in the area)', stayAfter, '10-3600. 120 = 2 minutes. A moving person, or a vehicle, must stay in the area this long; then it counts, with the number in the area. It ends 2 minutes after the area is empty.'));
+    field('Activity name', activity, 'Shown on the Detections tab and in the activity log, for example Cooking, Laundry, Parked or Car passing.'),
+    stayField,
+    moveNote);
   const sync = () => {
-    areaPart.hidden = trigger.value !== 'area';
+    areaPart.hidden = trigger.value === 'person';
+    stayField.hidden = trigger.value !== 'stay';
+    moveNote.hidden = trigger.value !== 'move';
+    motoNote.hidden = object.value !== 'motorcycle';
+    if (allExamples.includes(activity.value)) activity.value = examples[trigger.value === 'move' ? 'move' : 'stay'][object.value];
+    // A wide window while an area is marked: a bigger picture is easier to mark.
+    const dlg = el.closest('dialog');
+    if (dlg) dlg.classList.toggle('area-wide', !areaPart.hidden);
+    if (dlg && !dlg.areaEsc) { // Esc in full screen leaves full screen, not the form
+      dlg.areaEsc = true;
+      dlg.addEventListener('cancel', (e) => { if (area.exitFull()) e.preventDefault(); });
+    }
     if (areaPart.hidden) area.stop(); else area.show(cams.find((c) => c.id === camera.value));
   };
   camera.addEventListener('change', sync);
   trigger.addEventListener('change', sync);
+  object.addEventListener('change', sync);
   const el = h('div', { class: 'watch' }, camera, trigger, areaPart);
   setTimeout(sync, 0); // after the dialog is open
-  return { el, get: () => ({ cameraId: camera.value, trigger: trigger.value, object: object.value, activity: activity.value.trim(), zone: area.get(), stayAfterSec: stayAfter.value }) };
+  return {
+    el,
+    get: () => ({ cameraId: camera.value, trigger: trigger.value === 'person' ? 'person' : 'area', motion: trigger.value === 'move' ? 'move' : 'stay', object: object.value, activity: activity.value.trim(), zone: area.get(), stayAfterSec: stayAfter.value }),
+  };
 }
 
-// The camera's live picture with a rectangle: drag to draw the area. Values 0-1.
+// The area points of a rule: { points } or an older rectangle { x, y, w, h }.
+const zonePoints = (z) => (!z ? null : Array.isArray(z.points) ? z.points.map((p) => [...p])
+  : [[z.x, z.y], [z.x + z.w, z.y], [z.x + z.w, z.y + z.h], [z.x, z.y + z.h]]);
+
+// The camera's live picture with the area: a free shape with dotted lines.
+// Tap to add a corner, drag a corner to move it, double-tap (or hold) a corner
+// to remove it. Values 0-1.
 function areaEditor(zone) {
-  let cur = zone ? { ...zone } : { x: 0.3, y: 0.3, w: 0.4, h: 0.4 };
+  let pts = zonePoints(zone) || [[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7]];
   let player = null; let shown = null;
-  const rect = h('div', { class: 'area-rect' });
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'area-svg');
+  svg.setAttribute('viewBox', '0 0 1000 1000');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  const shape = document.createElementNS(NS, 'polygon');
+  shape.setAttribute('class', 'area-shape');
+  svg.append(shape);
+  const handles = h('div', { class: 'area-handles' });
   const note = h('small', { class: 'muted' }, 'Connecting…');
-  const stage = h('div', { class: 'area-stage', title: 'Drag to mark the area' }, rect);
-  const draw = () => Object.assign(rect.style, { left: `${cur.x * 100}%`, top: `${cur.y * 100}%`, width: `${cur.w * 100}%`, height: `${cur.h * 100}%` });
+  const stage = h('div', { class: 'area-stage', title: 'Tap to add a corner; drag a corner to move it' }, svg, handles);
+  const r4 = (n) => Math.round(n * 10000) / 10000;
+  const draw = () => {
+    shape.setAttribute('points', pts.map(([x, y]) => `${x * 1000},${y * 1000}`).join(' '));
+    shape.classList.toggle('open', pts.length < 3);
+    handles.replaceChildren(...pts.map(([x, y], i) => h('div', { class: 'area-handle', 'data-i': i, style: `left:${x * 100}%;top:${y * 100}%`, title: 'Drag to move; double-tap to remove' })));
+  };
   draw();
   const at = (e) => {
     const r = stage.getBoundingClientRect();
-    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+    return [r4(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))), r4(Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)))];
   };
-  let start = null; let before = null;
-  stage.addEventListener('pointerdown', (e) => { e.preventDefault(); stage.setPointerCapture(e.pointerId); start = at(e); before = cur; });
+  // Where a new corner goes: on the nearest edge.
+  const insertAt = ([px, py]) => {
+    if (pts.length < 3) return pts.length;
+    let best = 0; let bestD = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const [ax, ay] = pts[i]; const [bx, by] = pts[(i + 1) % pts.length];
+      const dx = bx - ax; const dy = by - ay;
+      const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+      const d = (ax + t * dx - px) ** 2 + (ay + t * dy - py) ** 2;
+      if (d < bestD) { bestD = d; best = i + 1; }
+    }
+    return best;
+  };
+  const remove = (i) => { if (pts.length > 3) { pts.splice(i, 1); draw(); } };
+  let drag = null; let hold = null; let lastTap = { i: -1, t: 0 };
+  stage.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const handle = e.target.closest('.area-handle');
+    let i;
+    if (handle) {
+      i = Number(handle.dataset.i);
+      const now = Date.now();
+      if (lastTap.i === i && now - lastTap.t < 400) { lastTap = { i: -1, t: 0 }; remove(i); return; }
+      lastTap = { i, t: now };
+      hold = setTimeout(() => { hold = null; drag = null; remove(i); }, 700);
+    } else {
+      if (pts.length >= 20) return;
+      i = insertAt(at(e));
+      pts.splice(i, 0, at(e));
+      draw();
+    }
+    stage.setPointerCapture(e.pointerId);
+    drag = { i, from: [e.clientX, e.clientY] };
+  });
   stage.addEventListener('pointermove', (e) => {
-    if (!start) return;
-    const p = at(e);
-    const r4 = (n) => Math.round(n * 10000) / 10000;
-    cur = { x: r4(Math.min(start.x, p.x)), y: r4(Math.min(start.y, p.y)), w: r4(Math.abs(p.x - start.x)), h: r4(Math.abs(p.y - start.y)) };
+    if (!drag) return;
+    if (hold && Math.hypot(e.clientX - drag.from[0], e.clientY - drag.from[1]) > 6) { clearTimeout(hold); hold = null; }
+    pts[drag.i] = at(e);
     draw();
   });
-  const end = () => { if (start && (cur.w < 0.02 || cur.h < 0.02)) { cur = before; draw(); } start = null; };
+  const end = () => { clearTimeout(hold); hold = null; drag = null; };
   stage.addEventListener('pointerup', end);
   stage.addEventListener('pointercancel', end);
+  // Full screen: the picture as big as the screen allows, for fine marking.
+  let editor = null;
+  const fullBtn = h('button', { class: 'btn small primary', type: 'button', onclick: () => {
+    const on = editor.classList.toggle('area-full');
+    fullBtn.textContent = on ? 'Done' : 'Full screen';
+  } }, 'Full screen');
+  const tools = h('div', { class: 'area-tools' },
+    fullBtn,
+    h('button', { class: 'btn small', type: 'button', onclick: () => { pts = []; draw(); } }, 'Clear'),
+    h('button', { class: 'btn small', type: 'button', onclick: () => { pts = [[0, 0], [1, 0], [1, 1], [0, 1]]; draw(); } }, 'Whole picture'));
   const stop = () => { if (player) player.stop(); player = null; shown = null; };
   const show = (cam) => {
     if (!cam || shown === cam.id) return;
     stop();
     shown = cam.id;
     note.textContent = 'Connecting…';
-    player = new Player(cam, cam.hasSub ? 'sub' : 'main', (st, msg) => { note.textContent = st === 'live' ? 'Drag on the picture to mark the area, for example the stove and where the cook stands, or the parking place.' : msg; });
+    player = new Player(cam, cam.hasSub ? 'sub' : 'main', (st, msg) => { note.textContent = st === 'live' ? 'Tap the picture to add corners around the area (any shape). Drag a corner to move it; double-tap or hold a corner to remove it.' : msg; });
     stage.prepend(player.video);
+    // The picture's shape, so the full-screen picture keeps it (and the marks stay in place).
+    player.video.addEventListener('loadedmetadata', () => {
+      if (player && player.video.videoWidth) stage.style.setProperty('--ar', String(player.video.videoWidth / player.video.videoHeight));
+    });
     const watch = setInterval(() => { if (!stage.isConnected) { stop(); clearInterval(watch); } }, 1000);
   };
-  return { el: h('div', { class: 'area-editor' }, stage, note), get: () => cur, show, stop };
+  editor = h('div', { class: 'area-editor' }, stage, tools, note);
+  const exitFull = () => { if (!editor.classList.contains('area-full')) return false; editor.classList.remove('area-full'); fullBtn.textContent = 'Full screen'; return true; };
+  return { el: editor, exitFull, get: () => (pts.length >= 3 ? { points: pts.map(([x, y]) => [r4(x), r4(y)]) } : null), show, stop };
 }
 
 // Device list of an automation: one row per device (On or Off) or scene (Run), Remove; Add.
@@ -2826,7 +2914,7 @@ async function detectionsView(main) {
             h('div', { class: 'det-head' }, h('b', {}, e.camera),
               h('span', { class: 'det-chips' },
                 e.kind === 'area' && h('span', { class: 'chip warn', title: e.rule || '' }, e.activity),
-                ((e.count || 1) > 1 || e.object === 'vehicle') && h('span', { class: 'chip dim' }, `${e.count || 1} ${e.object || 'person'}${(e.count || 1) === 1 ? '' : 's'}`),
+                ((e.count || 1) > 1 || (e.object && e.object !== 'person')) && h('span', { class: 'chip dim' }, `${e.count || 1} ${e.object || 'person'}${(e.count || 1) === 1 ? '' : 's'}`),
                 h('span', { class: 'chip info' }, `${Math.round(e.confidence * 100)}%`))),
             e.kind === 'area' && e.rule && h('small', {}, e.rule),
             h('small', { class: 'muted' }, e.last && e.last.slice(0, 16) !== e.t.slice(0, 16) ? `${when(e.t)} – ${when(e.last)}` : when(e.t)),

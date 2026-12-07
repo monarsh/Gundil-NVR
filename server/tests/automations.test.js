@@ -249,6 +249,60 @@ test('area: a parked vehicle counts without moving; people do not count for it',
   assert.match(s.eps[0].actions.at(-1), /Parked ended: no vehicle in the area/);
 });
 
+test('area of any shape: the overlap is exact for a polygon and a rectangle', () => {
+  const { overlap, inArea, polyArea } = require('../automations');
+  // An L-shape: the bottom-left square is missing.
+  const L = { points: [[0, 0], [1, 0], [1, 1], [0.5, 1], [0.5, 0.5], [0, 0.5]] };
+  assert.strictEqual(polyArea(L.points), 0.75);
+  const o = overlap([0, 0.5, 0.5, 1, 0.9, 1], L); // the missing square
+  assert.deepStrictEqual([o.box, o.area], [0, 0]);
+  const o2 = overlap([0.25, 0.25, 0.75, 0.75, 0.9, 1], L); // three quarters inside
+  assert.ok(Math.abs(o2.box - 0.75) < 1e-9 && Math.abs(o2.area - 0.25) < 1e-9);
+  const tri = { points: [[0.5, 0.1], [0.9, 0.9], [0.1, 0.9]] };
+  assert.strictEqual(inArea([[0.45, 0.5, 0.55, 0.8, 0.9, 1], [0.0, 0.0, 0.1, 0.1, 0.9, 1]], tri, 0.5).length, 1);
+  // A rectangle zone gives the same as its 4 points.
+  const r = overlap(atStove, { x: 0.5, y: 0.2, w: 0.4, h: 0.6 });
+  const p = overlap(atStove, { points: [[0.5, 0.2], [0.9, 0.2], [0.9, 0.8], [0.5, 0.8]] });
+  assert.ok(Math.abs(r.box - p.box) < 1e-9 && Math.abs(r.area - p.area) < 1e-9);
+});
+
+test('area: a car rule ignores motorcycles, a motorcycle rule ignores cars', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const moto = [0.6, 0.5, 0.7, 0.75, 0.8, 3, 0];
+  const s = areaSetup({ object: 'motorcycle', activity: 'Motorcycle parked' });
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [car] });
+  assert.deepStrictEqual(s.auto.areasNow(), [], 'a car is not a motorcycle');
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [moto] });
+  t.mock.timers.tick(60_000);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [moto] });
+  t.mock.timers.tick(61_000);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [moto, car] });
+  assert.deepStrictEqual([s.eps[0].object, s.eps[0].count], ['motorcycle', 1]);
+  assert.match(s.logs.find((x) => x.action === 'Motorcycle parked detected').detail, /1 motorcycle in the area/);
+  const c = areaSetup({ object: 'car', activity: 'Parked' });
+  await c.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [moto] });
+  assert.deepStrictEqual(c.auto.areasNow(), []);
+});
+
+test('area: moves counts at once, only something moving', async () => {
+  const s = areaSetup({ object: 'car', activity: 'Car at the gate' });
+  Object.assign(s.db.automations[0], { motion: 'move', stayAfterSec: 0 });
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [[...car, 0]] });
+  assert.strictEqual(s.eps.length, 0, 'a parked car does not count');
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [[...car, 1]] });
+  assert.deepStrictEqual([s.eps.length, s.eps[0].activity, s.eps[0].object], [1, 'Car at the gate', 'car']);
+  assert.match(s.logs.find((x) => x.action === 'Car at the gate detected').detail, /1 car moving in the area/);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [[...car, 1]] });
+  assert.strictEqual(s.eps.length, 1, 'one detection per passage');
+  // A still person does not count for a person "moves" rule.
+  const p = areaSetup();
+  p.db.automations[0].motion = 'move';
+  await p.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [stillAtStove] });
+  assert.strictEqual(p.eps.length, 0);
+  await p.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
+  assert.strictEqual(p.eps.length, 1);
+});
+
 test('a vehicle-only event (confidence 0) starts no person rule', async () => {
   const s = setup();
   const r = await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [car] });

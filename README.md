@@ -393,18 +393,26 @@ on/off switch in the app.
    **Save**. The status line shows whether the detector runs, on CPU or GPU,
    with which model, and which devices are on.
 
-### Area detection (cooking, laundry, parking)
+### Area detection (cooking, laundry, parking, passing)
 
 An automation can watch an area of the picture instead of the whole camera. In
-**Add automation**, under **When**, choose **Something stays in an area**.
+**Add automation**, under **When**, choose:
+- **Something stays in an area**: it counts after **Stays for** seconds in the
+  area (cooking, laundry, a parked car or motorcycle).
+- **Something moves in an area**: it counts at once when one moves in the area
+  (a car or a motorcycle passing the gate). One detection per passage. Mark the
+  **Whole picture** for "anywhere on the camera".
 
-1. Choose **A person** or **A vehicle** (car, motorcycle, bus or truck).
-2. Drag on the camera's live picture to mark the area: for example the stove and
-   the place where the cook stands, the washing machine, the gate, or a parking
-   place.
-3. Type the **Activity name**: for example Cooking, Laundry, At the gate or
-   Parked. **Automations → Detections** and the activity log show this name.
-4. Set **Stays for** (seconds in the area, default 120).
+1. Choose **A person**, **Any vehicle** (car, motorcycle, bus, truck), **A car**
+   (car, bus, truck) or **A motorcycle**.
+2. Mark the area on the camera's live picture, in any shape, with dotted lines:
+   tap to add a corner, drag a corner to move it, double-tap or hold a corner to
+   remove it. **Clear** starts again; **Whole picture** marks everything.
+   **Full screen** shows the picture as big as the screen for fine marking
+   (**Done** or Esc goes back). The form is wide while an area is marked.
+3. Type the **Activity name**: for example Cooking, Laundry, Parked or Car
+   passing. **Automations → Detections** and the activity log show this name.
+4. For **stays**: set **Stays for** (seconds in the area, default 120).
 
 - **A person** counts when a person stays in the area for that time. A moving
   person starts it; then a person who stands still keeps it going. A person is
@@ -413,8 +421,9 @@ An automation can watch an area of the picture instead of the whole camera. In
 - The rules table on the Automations page shows the **last check** of each area rule: how
   many were seen, how many in the area, moving or not, and the best overlap.
   Use it to see why a rule does not count.
-- **A vehicle** counts when a vehicle stays in the area for that time, moving
-  or parked.
+- **A vehicle** counts when a vehicle of the chosen kind stays in the area for
+  that time, moving or parked. Motorcycles are small: for far ones choose
+  **Video for AI: Main stream** or **AI model: Large**.
 - For a camera with an area, the AI runs every 2 seconds, also without motion,
   and reports people who stand still. So the count starts at most about
   2 seconds after **Stays for**. This adds some CPU for that camera.
@@ -424,8 +433,8 @@ An automation can watch an area of the picture instead of the whole camera. In
 - The activity ends 2 minutes after the area is empty. Devices set to **On** go
   off after the seconds set with nothing in the area. A vehicle parked all
   night keeps an On device on all night.
-- The pictures show the areas in orange, vehicles in blue and every person:
-  yellow when moving, grey when still.
+- The pictures show the areas as dotted orange lines, vehicles in blue (thick
+  when moving) and every person: yellow when moving, grey when still.
 - An automation without devices only records its detections. This also works
   without smart devices.
 - Limits: the AI sees a person in the area, not what they do. Someone who only
@@ -654,6 +663,16 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.4.0 (2026-12-07)
+- Areas of any shape: mark corners on the picture, with dotted lines. Drag a
+  corner to move it; double-tap or hold to remove it.
+- A wider form while marking, and **Full screen** for fine marking.
+- New **When: Something moves in an area**: counts at once, for a car or a
+  motorcycle passing (or anywhere, with **Whole picture**).
+- Area rules can watch **A car** (car, bus, truck) or **A motorcycle**, next to
+  a person or any vehicle. Parked motorcycles count too.
+- The detector reports whether each vehicle moves.
 
 ### Portal 1.3.7 (2026-12-07)
 - The sidebar shows only **Automations**. Open **Detections** and **Smart
