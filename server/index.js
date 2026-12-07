@@ -1558,7 +1558,9 @@ function tuyaApi() {
   if (!tuyaClient) tuyaClient = tuya.createClient(t);
   return tuyaClient;
 }
-const automations = makeAutomations.create({ db, store, activity, detections, tuya: tuyaApi });
+// Is the detector watching this camera now (online, stream running)? "When empty" waits otherwise.
+const detectorWatching = (cameraId) => { const st = detectorPublic(); return st.online && !!st.cameras[cameraId] && st.cameras[cameraId].state === 'running'; };
+const automations = makeAutomations.create({ db, store, activity, detections, tuya: tuyaApi, watching: (id) => detectorWatching(id) });
 let deviceCache = null; // { at, list }
 let sceneCache = null; // { at, list }
 async function tuyaDevices(fresh) {
@@ -1686,13 +1688,13 @@ function automationFields(body) {
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(sceneId) || !/^[A-Za-z0-9_-]{1,64}$/.test(homeId) || !['v1', 'v2'].includes(x.api)) throw new HttpError(400, 'Choose the scene');
       if (seen.has(`scene|${sceneId}`)) throw new HttpError(400, 'A scene is in the list twice');
       seen.add(`scene|${sceneId}`);
-      return { type: 'scene', sceneId, homeId, api: x.api, sceneName: text(x.sceneName, 'Scene name', { max: 120, required: false }) || sceneId };
+      return { type: 'scene', sceneId, homeId, api: x.api, sceneName: text(x.sceneName, 'Scene name', { max: 120, required: false }) || sceneId, ...(x.when === 'empty' ? { when: 'empty' } : {}) };
     }
     const deviceId = text(x && x.deviceId, 'Device', { max: 64 });
     if (!/^[A-Za-z0-9_-]+$/.test(deviceId)) throw new HttpError(400, 'Choose a device');
     const switchCode = String(x.switchCode || '');
     if (!/^[a-z0-9_]{1,40}$/.test(switchCode)) throw new HttpError(400, 'Choose the device\'s switch');
-    if (!['on', 'off'].includes(x.action)) throw new HttpError(400, 'Each device must be set to On or Off');
+    if (!['on', 'off', 'offEmpty'].includes(x.action)) throw new HttpError(400, 'Each device must be set to On, Off or Off when empty');
     if (seen.has(`${deviceId}|${switchCode}`)) throw new HttpError(400, 'A device is in the list twice');
     seen.add(`${deviceId}|${switchCode}`);
     return { deviceId, deviceName: text(x.deviceName, 'Device name', { max: 120, required: false }) || deviceId, switchCode, action: x.action };
@@ -1703,6 +1705,9 @@ function automationFields(body) {
   const minConfidence = Number(body.minConfidence);
   if (!(minConfidence >= 0.3 && minConfidence <= 0.95)) throw new HttpError(400, 'Minimum confidence must be 30-95%');
   const out = { name, cameraId: cam.id, trigger, actions, from: body.from, to: body.to, offAfterSec, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
+  if (trigger !== 'area' && actions.some((x) => x.action === 'offEmpty' || x.when === 'empty')) {
+    throw new HttpError(400, '"When empty" needs an area rule: choose When: Something stays in an area');
+  }
   if (trigger === 'area') {
     // The area: 3-20 points (0-1) of any shape.
     const n = (v) => Math.round(Number(v) * 10000) / 10000;
@@ -1722,9 +1727,9 @@ function automationFields(body) {
 }
 const automationPublic = (a) => {
   const check = a.trigger === 'area' ? automations.areaCheck(a.id) : null;
-  return { ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)', ...(check ? { check: { ...check, at: new Date(check.at).toISOString() } } : {}) };
+  return { ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)', ...(check ? { check: { ...check, at: new Date(check.at).toISOString(), ...(check.emptySince ? { emptySince: new Date(check.emptySince).toISOString() } : {}) } } : {}) };
 };
-const actionsText = (a) => (Array.isArray(a.actions) ? a.actions : []).map((x) => (x.type === 'scene' ? `scene ${x.sceneName}` : `${x.deviceName} ${x.action}`)).join(', ') || 'no device';
+const actionsText = (a) => (Array.isArray(a.actions) ? a.actions : []).map((x) => (x.type === 'scene' ? `scene ${x.sceneName}${x.when === 'empty' ? ' when empty' : ''}` : `${x.deviceName} ${x.action === 'offEmpty' ? 'off when empty' : x.action}`)).join(', ') || 'no device';
 const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} ${a.motion === 'move' ? 'moving in the area' : `in the area for ${makeAutomations.duration(a.stayAfterSec)}`}` : ''} -> ${actionsText(a)}, ${a.from}-${a.to}, ${a.offAfterSec === 0 ? 'never off' : `off after ${makeAutomations.duration(a.offAfterSec)}`}${a.enabled ? '' : ' (off)'}`;
 route('GET', '/api/automations', 'admin', async (req, res) => send(res, 200, db.automations.map(automationPublic)));
 route('POST', '/api/automations', 'admin', async (req, res, { user }) => {

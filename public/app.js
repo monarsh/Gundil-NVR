@@ -2557,8 +2557,9 @@ function areaCheckText(a) {
   const at = new Date(c.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const what = a.object || 'person';
   const low = c.low ? `, ${c.low} below the min. confidence` : '';
-  if (!c.seen) return `Last check ${at}: no ${what} seen${low}.`;
-  if (!c.inside) return `Last check ${at}: ${c.seen} ${what}(s) seen, not in the area (best overlap ${c.best}%, needs 25%)${low}.`;
+  const empty = c.emptySince && Date.now() - new Date(c.emptySince).getTime() > 10000 ? ` Empty for ${duration(Math.max(0, Math.round((Date.now() - new Date(c.emptySince).getTime()) / 1000)))}${c.switchedOff ? ' (switched off)' : ''}.` : '';
+  if (!c.seen) return `Last check ${at}: no ${what} seen${low}.${empty}`;
+  if (!c.inside) return `Last check ${at}: ${c.seen} ${what}(s) seen, not in the area (best overlap ${c.best}%, needs 25%)${low}.${empty}`;
   return `Last check ${at}: ${c.inside} ${what}(s) in the area${c.moving ? ', moving' : what === 'person' || what === 'cat' ? ', not moving' : ', parked'}.`;
 }
 
@@ -2609,7 +2610,7 @@ async function loadAutomationSection() {
     formDialog(a ? 'Edit automation' : 'Add automation', [
       { name: 'name', label: 'Name', required: true, placeholder: 'Gate light at night, or Kitchen stove' },
       { name: 'watch', label: 'When', type: 'custom', render: (w) => watchPicker(cams, w) },
-      { name: 'actions', label: 'Devices and scenes', type: 'custom', render: (acts) => deviceActionList(choices, acts, devError), hint: 'On: switched off again after the time below without a person (area: with nothing in the area). Off: switched off and stays off. Scene: a Tap-to-Run scene of the app, run once per detection. No device: the automation only records its detections.' },
+      { name: 'actions', label: 'Devices and scenes', type: 'custom', render: (acts) => deviceActionList(choices, acts, devError), hint: 'On: switched off again after the time below without a person (area: with nothing in the area). Off: switched off and stays off. Off when empty / Run when empty (area rules): when no one is in the area for the Switch off after time, for example the air conditioner of an empty room. Scene: a Tap-to-Run scene of the app, run once per detection. No device: the automation only records its detections.' },
       { name: 'from', label: 'From', type: 'time', required: true, hint: `Server time (${det.timeZone}). From 19:00 to 07:00 crosses midnight. Same From and To: all day. Outside these hours nothing is switched.` },
       { name: 'to', label: 'To', type: 'time', required: true },
       { name: 'offAfterSec', label: 'Switch off after (seconds without a person)', type: 'number', required: true, hint: '0 = never: devices set to On stay on. 10-14400: 60 = 1 minute, 300 = 5 minutes. For the devices set to On. A person who stands still is not seen as moving: very short times can switch off while someone is there.' },
@@ -2654,7 +2655,7 @@ async function loadAutomationSection() {
         h('tbody', {}, autos.map((a) => h('tr', {},
           h('td', {}, a.name),
           h('td', {}, a.camera, a.trigger === 'area' && h('div', { title: a.motion === 'move' ? `A ${a.object} moves in the area` : `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object || 'person'}, ${a.motion === 'move' ? 'moving' : duration(a.stayAfterSec)}`), a.check && h('div', { class: 'muted', title: 'What the detector sent at the last check' }, h('small', {}, areaCheckText(a))))),
-          h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: Run` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : 'On'}`)) : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
+          h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: ${x.when === 'empty' ? 'Run when empty' : 'Run'}` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : x.action === 'offEmpty' ? 'Off when empty' : 'On'}`)) : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
           h('td', {}, a.from === a.to ? 'All day' : `${a.from}-${a.to}`),
           h('td', {}, a.offAfterSec === 0 ? 'Never' : duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
           h('td', {}, h('span', { class: 'chip ' + (a.enabled ? 'ok' : 'dim') }, a.enabled ? 'On' : 'Off')),
@@ -2842,15 +2843,20 @@ function deviceActionList(choices, acts, devError) {
     const dev = h('select', { 'aria-label': 'Device or scene' },
       h('optgroup', { label: 'Devices' }, choices.filter((c) => !isScene(c.value)).map((c) => h('option', { value: c.value, selected: x && c.value === valueOf(x) }, c.label))),
       choices.some((c) => isScene(c.value)) && h('optgroup', { label: 'Scenes (Tap-to-Run)' }, choices.filter((c) => isScene(c.value)).map((c) => h('option', { value: c.value, selected: x && c.value === valueOf(x) }, c.label))));
-    const act = h('select', { 'aria-label': 'On or off' }, h('option', { value: 'on', selected: !x || x.action !== 'off' }, 'On'), h('option', { value: 'off', selected: x && x.action === 'off' }, 'Off'));
-    const run = h('span', { class: 'muted act-run' }, 'Run');
+    const act = h('select', { 'aria-label': 'On or off' },
+      h('option', { value: 'on', selected: !x || x.action === 'on' || !x.action }, 'On'),
+      h('option', { value: 'off', selected: x && x.action === 'off' }, 'Off'),
+      h('option', { value: 'offEmpty', selected: x && x.action === 'offEmpty' }, 'Off when empty'));
+    const run = h('select', { 'aria-label': 'When the scene runs' },
+      h('option', { value: 'detection', selected: !x || x.when !== 'empty' }, 'Run'),
+      h('option', { value: 'empty', selected: x && x.when === 'empty' }, 'Run when empty'));
     const sync = () => { act.hidden = isScene(dev.value); run.hidden = !act.hidden; };
     dev.addEventListener('change', sync);
     const row = h('div', { class: 'act-row' }, dev, h('span', {}, act, run), h('button', { class: 'btn small', type: 'button', onclick: () => row.remove() }, 'Remove'));
     sync();
     row.get = () => {
       const c = choices.find((y) => y.value === dev.value);
-      return isScene(dev.value) ? { ...c.act } : { ...c.act, action: act.value };
+      return isScene(dev.value) ? { ...c.act, ...(run.value === 'empty' ? { when: 'empty' } : {}) } : { ...c.act, action: act.value };
     };
     rows.append(row);
   };

@@ -101,10 +101,18 @@ function inHours(from, to, date = new Date()) {
   return f < t ? cur >= f && cur < t : cur >= f || cur < t;
 }
 
-function create({ db, store, activity, detections, tuya }) {
+// "When empty" actions: a device set to Off when empty (action 'offEmpty') or a
+// scene with when 'empty' runs once when the rule's area has had nothing in it
+// for offAfterSec (an air conditioner when no one is in the room).
+const isEmptyAction = (act) => (act.type === 'scene' ? act.when === 'empty' : act.action === 'offEmpty');
+
+// watching(cameraId): is the detector watching this camera now? While it is
+// not, a room cannot be called empty.
+function create({ db, store, activity, detections, tuya, watching = () => true }) {
   const episodes = new Map(); // cameraId -> { id, lastAt, noted:Set }
   const areas = new Map(); // automation id -> { since, lastIn, count, id (detection, once it counts), noted:Set }
   const checks = new Map(); // automation id -> what the last report showed (for Settings)
+  const empties = new Map(); // automation id -> { lastIn, fired, retryAt } for "when empty" actions
   const busy = new Set(); // device keys with a command in flight
   const devicesOn = () => (db.meta.devicesOn = db.meta.devicesOn && typeof db.meta.devicesOn === 'object' ? db.meta.devicesOn : {});
   const log = (action, detail) => activity.add({ user: 'portal', role: '', action, detail });
@@ -209,6 +217,7 @@ function create({ db, store, activity, detections, tuya }) {
     // 0: never switch off.
     const offAfterSec = Number.isInteger(a.offAfterSec) && a.offAfterSec >= 0 ? a.offAfterSec : 300;
     for (const act of acts) {
+      if (isEmptyAction(act)) continue; // runs when the area is empty (emptyTick)
       if (act.type === 'scene') await runSceneOnce(a, act, ep, cam);
       else if (act.action === 'off') await switchOffNow(a, act, ep, cam);
       else if (offAfterSec === 0) await switchOnStay(a, act, ep, cam);
@@ -243,6 +252,7 @@ function create({ db, store, activity, detections, tuya }) {
     const best = boxes.reduce((m, p) => { const o = overlap(p, a.zone); return Math.max(m, o.box, o.area); }, 0);
     const check = { at: now, seen: boxes.length, inside: all.length, moving: all.some((p) => p[5]), best: Math.round(best * 100), low: boxes.filter((p) => !(p[4] >= a.minConfidence)).length };
     checks.set(a.id, check);
+    if (all.length && (a.actions || []).some(isEmptyAction)) empties.set(a.id, { lastIn: now, fired: false }); // not empty: (re)arm "when empty"
     if (!inside.length || (object === 'person' && !moveRule && !running && !check.moving)) return;
     const confidence = Math.max(...inside.map((p) => p[4]));
     if (!c || now - c.lastIn > AREA_GAP_MS) {
@@ -322,8 +332,42 @@ function create({ db, store, activity, detections, tuya }) {
   }
 
   // Every 2 s: end the activities with nothing in their area; switch off the devices whose time is up.
+  // "When empty" actions: once per empty period, inside the hours.
+  async function emptyTick(now) {
+    for (const a of db.automations) {
+      const acts = (Array.isArray(a.actions) ? a.actions : []).filter(isEmptyAction);
+      if (!acts.length || !a.enabled || a.trigger !== 'area') { empties.delete(a.id); continue; }
+      let e = empties.get(a.id);
+      // Not watched (detection off, detector down, camera offline): not known to be empty.
+      if (!e || !db.detection.enabled || !watching(a.cameraId)) { if (!e || !e.fired) empties.set(a.id, (e = { lastIn: now, fired: !!(e && e.fired) })); continue; }
+      const waitSec = Number.isInteger(a.offAfterSec) && a.offAfterSec > 0 ? a.offAfterSec : 300;
+      if (e.fired || now - e.lastIn < waitSec * 1000 || (e.retryAt && now < e.retryAt) || !inHours(a.from, a.to)) continue;
+      const cam = db.cameras.find((c) => c.id === a.cameraId) || { name: '?' };
+      const why = `no one in ${a.name} (${cam.name}) for ${duration(Math.round((now - e.lastIn) / 1000))}`;
+      let failed = false;
+      for (const act of acts) {
+        try {
+          if (act.type === 'scene') {
+            await tuya().runScene(act);
+            log('Scene run', `${act.sceneName}: ${why}`);
+          } else {
+            await tuya().setSwitch(act.deviceId, act.switchCode, false);
+            if (devicesOn()[keyOf(act)]) { delete devicesOn()[keyOf(act)]; store.save(); }
+            log('Device switched off', `${deviceName(act)}: ${why}`);
+          }
+        } catch (err) {
+          failed = true;
+          log(act.type === 'scene' ? 'Scene failed' : 'Device switch failed', `${act.type === 'scene' ? act.sceneName : deviceName(act)}: ${err.message}`);
+        }
+      }
+      // One try per empty period; after a failure, the whole set again in 30 s.
+      if (failed) e.retryAt = now + OFF_RETRY_MS; else { e.fired = true; e.retryAt = 0; }
+    }
+  }
+
   async function tick() {
     const now = Date.now();
+    await emptyTick(now);
     for (const [id, c] of areas) if (now - c.lastIn > AREA_GAP_MS) endArea(id, c);
     for (const [key, st] of Object.entries(devicesOn())) {
       // A missing or broken time switches off now rather than never.
@@ -340,7 +384,11 @@ function create({ db, store, activity, detections, tuya }) {
 
   // Area activities now, for Settings: [{ automationId, since, count, counted }].
   const areasNow = () => [...areas].map(([id, c]) => ({ automationId: id, since: c.since, count: c.count, counted: !!c.id }));
-  const areaCheck = (id) => checks.get(id) || null;
+  const areaCheck = (id) => {
+    const c = checks.get(id); const e = empties.get(id);
+    if (!c && !e) return null;
+    return { ...(c || { at: Date.now(), seen: 0, inside: 0, moving: false, best: 0, low: 0 }), ...(e ? { emptySince: e.lastIn, switchedOff: e.fired } : {}) };
+  };
 
   return { handleEvent, tick, allOff, areasNow, areaCheck, devicesOn: () => Object.values(devicesOn()) };
 }

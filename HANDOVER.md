@@ -263,7 +263,17 @@ errors (warnings for the trust code are known).
       `[x1, y1, x2, y2, score, class, moving]`; inside the portal `watched()` turns them into
       `[..., score, moving]` like persons. `areaEditor`: SVG dotted polygon, handles, Clear,
       Whole picture, Full screen (`.area-full`, keeps the video's aspect via `--ar`; Esc leaves
-      it); the dialog gets `.area-wide` while an area is shown. After `stayAfterSec` it is one detection
+      it); the dialog gets `.area-wide` while an area is shown.
+    - Portal 1.5.0, "when empty" (owner: switch the air conditioner off when no one is in
+      the room): device `action: 'offEmpty'`, scene `when: 'empty'`, area rules only
+      (`automationFields` refuses them on person rules). `empties` Map per rule
+      `{ lastIn, fired, retryAt }`: `areaEvent` re-arms it when anything of the rule's kind is
+      in the area (moving or still); `emptyTick` (in `tick`, every 2 s) fires once when empty
+      for `offAfterSec` (0 → 300) inside the hours; failures retry every 30 s. Not watched
+      (`watching(cameraId)` from index.js: detector online and the camera `running`, or
+      detection off) holds the timer. `runActions` skips these actions. `areaCheck` adds
+      `emptySince`, `switchedOff` ("Empty for …" in the rules table). State in memory: a
+      restart starts the time again. After `stayAfterSec` it is one detection
       (`kind: 'area'`, `activity`, `object`, `rule`, `count` = most in the area). The area
       empty for 2 min (`AREA_GAP_MS`) ends it ("<activity> ended"). Devices: same On/Off
       and hours as person rules; the detection is recorded outside the hours too. State

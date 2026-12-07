@@ -446,6 +446,32 @@ An automation can watch an area of the picture instead of the whole camera. In
 
 Person detections also show how many people the AI saw at once.
 
+### Switch off when the room is empty (air conditioner)
+
+A rule can switch a device off, or run a scene, when no one is in a room. The
+portal does not switch it on: you do that.
+
+1. **Automations → Add automation**. **When: Something stays in an area**,
+   **Who or what: A Person**.
+2. Mark the room (or **Whole picture**). **Stays for** only matters for the
+   detection.
+3. **Add device or scene**: the air conditioner → **Off when empty**. For an
+   air conditioner on an IR remote, make a Tap-to-Run scene "AC off" in the
+   Smart Life app and choose it → **Run when empty**.
+4. **Switch off after**: how long the room must be empty, for example 600
+   (10 minutes).
+
+- People who sit or sleep keep the room "not empty": area cameras also report
+  people who do not move.
+- It switches off once per empty period. When someone is back, it is ready again.
+- Only inside the rule's hours. While the detector does not watch the camera
+  (detection off, detector stopped, camera offline), the room is not called
+  empty, and the time starts again when watching starts.
+- The rules table shows "Empty for 5 min" and "(switched off)".
+- Limits: the camera must see the whole room. A person the camera cannot see
+  (under a blanket, behind furniture, in the dark without infrared) counts as
+  not there.
+
 ### Tap-to-Run scenes
 
 An automation can also run a **Tap-to-Run scene** of the Smart Life app, next to
@@ -664,6 +690,11 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.5.0 (2026-12-07)
+- New **Off when empty** for a device, and **Run when empty** for a scene, in
+  area rules: switch the air conditioner off when no one is in the room for the
+  **Switch off after** time. People who sit still keep the room "not empty".
 
 ### Portal 1.4.2 (2026-12-07)
 - Automation form: the first **Who or what** choice is now **A Person**.

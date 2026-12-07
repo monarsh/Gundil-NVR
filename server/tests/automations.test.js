@@ -308,6 +308,50 @@ test('area: a cat counts moving or resting; vehicles and people do not', async (
   assert.strictEqual(moving.eps.length, 1);
 });
 
+test('off when empty: the air conditioner goes off once when no one is in the room', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const s = areaSetup({ actions: [{ deviceId: 'ac', deviceName: 'Aircond', switchCode: 'switch', action: 'offEmpty' }] });
+  s.db.automations[0].offAfterSec = 600;
+  const scenes = [];
+  s.db.automations[0].actions.push({ type: 'scene', sceneId: 'acoff', homeId: '1', api: 'v2', sceneName: 'AC off', when: 'empty' });
+  const auto = create({ db: s.db, store: { save() {} }, activity: { add: (e) => s.logs.push(e) }, detections: { add: (e) => { const x = { id: 'e0', ...e, actions: [] }; s.eps.push(x); return x; }, touch() {}, addAction() {} },
+    tuya: () => ({ setSwitch: async (...c) => s.calls.push(c), runScene: async (x) => scenes.push(x.sceneId) }) });
+  await auto.tick(); // the timer starts now
+  // A person who sits still keeps the room "not empty", and it does not switch anything on.
+  for (let i = 0; i < 4; i++) { t.mock.timers.tick(200_000); await auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [stillAtStove] }); await auto.tick(); }
+  assert.deepStrictEqual(s.calls, []);
+  t.mock.timers.tick(599_000); await auto.tick();
+  assert.deepStrictEqual(s.calls, [], 'not yet');
+  t.mock.timers.tick(2_000); await auto.tick();
+  assert.deepStrictEqual(s.calls, [['ac', 'switch', false]]);
+  assert.deepStrictEqual(scenes, ['acoff']);
+  assert.match(s.logs.find((l) => l.action === 'Device switched off').detail, /Aircond: no one in Stove \(Gate\) for 10 min/);
+  t.mock.timers.tick(3_600_000); await auto.tick();
+  assert.strictEqual(s.calls.length, 1, 'once per empty period');
+  assert.strictEqual(auto.areaCheck('k1').switchedOff, true);
+  // Someone comes back: armed again.
+  await auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
+  t.mock.timers.tick(601_000); await auto.tick();
+  assert.strictEqual(s.calls.length, 2);
+});
+
+test('off when empty: not while the camera is not watched, nor outside the hours', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  let watched = false;
+  const s = areaSetup();
+  s.db.automations[0].actions = [{ deviceId: 'ac', deviceName: 'Aircond', switchCode: 'switch', action: 'offEmpty' }];
+  const auto = create({ db: s.db, store: { save() {} }, activity: { add: (e) => s.logs.push(e) }, detections: { add() {}, touch() {}, addAction() {} }, tuya: () => ({ setSwitch: async (...c) => s.calls.push(c) }), watching: () => watched });
+  await auto.tick();
+  t.mock.timers.tick(3_600_000); await auto.tick();
+  assert.deepStrictEqual(s.calls, [], 'detector down: the room is not known to be empty');
+  watched = true;
+  t.mock.timers.tick(299_000); await auto.tick();
+  assert.deepStrictEqual(s.calls, [], 'the time starts when watching starts');
+  s.db.automations[0].from = '00:00'; s.db.automations[0].to = '00:01';
+  t.mock.timers.tick(2_000); await auto.tick();
+  assert.deepStrictEqual(s.calls, [], 'outside the hours');
+});
+
 test('area: moves counts at once, only something moving', async () => {
   const s = areaSetup({ object: 'car', activity: 'Car at the gate' });
   Object.assign(s.db.automations[0], { motion: 'move', stayAfterSec: 0 });
