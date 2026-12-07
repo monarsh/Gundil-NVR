@@ -98,6 +98,28 @@ function create({ db, store, activity, detections, tuya }) {
     }
   }
 
+  // "On" device of a rule that never switches off (offAfterSec 0): switch on
+  // once per episode; nothing switches it off later.
+  async function switchOnStay(a, act, ep, cam) {
+    const key = keyOf(act);
+    const note = `${a.id}|stay|${key}`;
+    if (ep.noted.has(note) || busy.has(key)) return;
+    ep.noted.add(note);
+    busy.add(key);
+    try {
+      await tuya().setSwitch(act.deviceId, act.switchCode, true);
+      if (devicesOn()[key]) { delete devicesOn()[key]; store.save(); } // on by another rule: now it stays on
+      detections.addAction(ep.id, `${deviceName(act)} switched on (stays on)`);
+      log('Device switched on', `${deviceName(act)}: person on ${cam.name}, stays on`);
+    } catch (e) {
+      ep.noted.delete(note); // try again at the next event
+      detections.addAction(ep.id, `${deviceName(act)}: could not switch on (${e.message})`);
+      log('Device switch failed', `${deviceName(act)}: ${e.message}`);
+    } finally {
+      busy.delete(key);
+    }
+  }
+
   // "Off" device: switch off once per episode; it stays off.
   async function switchOffNow(a, act, ep, cam) {
     const key = keyOf(act);
@@ -146,10 +168,12 @@ function create({ db, store, activity, detections, tuya }) {
       }
       return;
     }
-    const offAfterSec = Number.isInteger(a.offAfterSec) && a.offAfterSec > 0 ? a.offAfterSec : 300;
+    // 0: never switch off.
+    const offAfterSec = Number.isInteger(a.offAfterSec) && a.offAfterSec >= 0 ? a.offAfterSec : 300;
     for (const act of acts) {
       if (act.type === 'scene') await runSceneOnce(a, act, ep, cam);
       else if (act.action === 'off') await switchOffNow(a, act, ep, cam);
+      else if (offAfterSec === 0) await switchOnStay(a, act, ep, cam);
       else await switchOnFor(act, offAfterSec, ep, cam, now);
     }
   }

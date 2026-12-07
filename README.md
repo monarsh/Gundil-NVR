@@ -394,7 +394,7 @@ on/off switch in the app.
    and stay off),
    the hours (from 19:00 to 07:00 crosses midnight; the same time twice means
    all day), the seconds without a person before it switches off
-   (10-14400, default 300 = 5 minutes; the detector reports a moving person
+   (0 = never: On devices stay on; 10-14400, default 300 = 5 minutes; the detector reports a moving person
    at most every 5 seconds, and a person who stands still is not reported, so
    very short times can switch off while someone is there), and the
    minimum confidence (default 60%). Then tick **Person detection** and

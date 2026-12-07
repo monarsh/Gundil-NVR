@@ -1699,7 +1699,7 @@ function automationFields(body) {
   });
   if (!HHMM.test(body.from || '') || !HHMM.test(body.to || '')) throw new HttpError(400, 'Hours must be like 19:00');
   const offAfterSec = Number(body.offAfterSec);
-  if (!Number.isInteger(offAfterSec) || offAfterSec < 10 || offAfterSec > 14400) throw new HttpError(400, 'Switch off after must be 10-14400 seconds');
+  if (!Number.isInteger(offAfterSec) || (offAfterSec !== 0 && (offAfterSec < 10 || offAfterSec > 14400))) throw new HttpError(400, 'Switch off after must be 0 (never) or 10-14400 seconds');
   const minConfidence = Number(body.minConfidence);
   if (!(minConfidence >= 0.3 && minConfidence <= 0.95)) throw new HttpError(400, 'Minimum confidence must be 30-95%');
   const out = { name, cameraId: cam.id, trigger, actions, from: body.from, to: body.to, offAfterSec, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
@@ -1723,7 +1723,7 @@ const automationPublic = (a) => {
   return { ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)', ...(check ? { check: { ...check, at: new Date(check.at).toISOString() } } : {}) };
 };
 const actionsText = (a) => (Array.isArray(a.actions) ? a.actions : []).map((x) => (x.type === 'scene' ? `scene ${x.sceneName}` : `${x.deviceName} ${x.action}`)).join(', ') || 'no device';
-const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} in the area for ${makeAutomations.duration(a.stayAfterSec)}` : ''} -> ${actionsText(a)}, ${a.from}-${a.to}, off after ${makeAutomations.duration(a.offAfterSec)}${a.enabled ? '' : ' (off)'}`;
+const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} in the area for ${makeAutomations.duration(a.stayAfterSec)}` : ''} -> ${actionsText(a)}, ${a.from}-${a.to}, ${a.offAfterSec === 0 ? 'never off' : `off after ${makeAutomations.duration(a.offAfterSec)}`}${a.enabled ? '' : ' (off)'}`;
 route('GET', '/api/automations', 'admin', async (req, res) => send(res, 200, db.automations.map(automationPublic)));
 route('POST', '/api/automations', 'admin', async (req, res, { user }) => {
   if (db.automations.length >= 100) throw new HttpError(409, 'At most 100 automations');

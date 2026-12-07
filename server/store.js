@@ -36,9 +36,9 @@ function withDefaults(raw) {
     // Custom logo and icons (PNG, base64); empty = the Gundil images.
     branding: raw.branding && typeof raw.branding === 'object' ? raw.branding : {},
     detection: { ...DEFAULT_DETECTION, ...(raw.detection && typeof raw.detection === 'object' ? raw.detection : {}) },
-    // An automation without a valid switch-off time gets the default (300 s).
+    // An automation without a valid switch-off time gets the default (300 s); 0 = never.
     automations: (Array.isArray(raw.automations) ? raw.automations : []).filter((a) => a && typeof a === 'object')
-      .map((a) => (Number.isInteger(a.offAfterSec) && a.offAfterSec >= 10 && a.offAfterSec <= 14400 ? a : { ...a, offAfterSec: 300 })),
+      .map((a) => (Number.isInteger(a.offAfterSec) && (a.offAfterSec === 0 || (a.offAfterSec >= 10 && a.offAfterSec <= 14400)) ? a : { ...a, offAfterSec: 300 })),
   };
 }
 

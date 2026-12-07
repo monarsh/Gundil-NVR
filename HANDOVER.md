@@ -157,7 +157,7 @@ errors (warnings for the trust code are known).
 | `server/recorders.js`, `recorder-sync.js` | Calls the recorder APIs; pushes the camera list to recorders |
 | `server/recorder-install.js`, `recorder-package.js` | Installs recorders over SSH (`recorder/deploy.sh`); builds the update tarball |
 | `server/tuya.js` | Tuya Cloud API client (token, HMAC-SHA256 signing, devices, switch commands) |
-| `server/automations.js` | Rules: person on camera, or a person/vehicle in an area for N seconds (cooking, parked, ...) → devices on/off within the hours; off after N seconds without a person (`offAfterSec`, 10-14400; checked every 2 s) |
+| `server/automations.js` | Rules: person on camera, or a person/vehicle in an area for N seconds (cooking, parked, ...) → devices on/off within the hours; off after N seconds without a person (`offAfterSec`, 10-14400, or 0 = never: `switchOnStay` switches on once per episode and does not keep it in `devicesOn`, so no tick or `allOff` switches it off; checked every 2 s) |
 | `server/detections.js` | Detections with snapshots, `DATA_DIR/detections.json` + `DATA_DIR/snapshots/` (newest 500) |
 | `detector/detector.py` | The detector container: reads cameras over RTSP from MediaMTX, motion check, person model, events |
 | `public/app.js`, `style.css`, `index.html` | Single-page web interface, plain JavaScript |

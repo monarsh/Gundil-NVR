@@ -112,10 +112,23 @@ test('automation without a switch-off time: default 300 s, nothing breaks', asyn
   assert.deepStrictEqual(s.db.meta.devicesOn, {});
 });
 
+test('switch off after 0: the device goes on once and stays on', async () => {
+  const s = setup();
+  s.db.automations[0].offAfterSec = 0;
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
+  assert.deepStrictEqual(s.calls, [['dev1', 'switch_led', true]]);
+  assert.deepStrictEqual(s.eps[0].actions, ['Gate lamp switched on (stays on)']);
+  assert.deepStrictEqual(s.db.meta.devicesOn || {}, {});
+  await s.auto.tick();
+  await s.auto.allOff('detection off');
+  assert.strictEqual(s.calls.length, 1, 'never switched off');
+});
+
 test('store defaults: invalid switch-off time becomes 300 s', () => {
   const { withDefaults } = require('../store');
-  const d = withDefaults({ automations: [{ id: 'a', offAfterMin: 5 }, { id: 'b', offAfterSec: 45 }] });
-  assert.deepStrictEqual(d.automations.map((a) => a.offAfterSec), [300, 45]);
+  const d = withDefaults({ automations: [{ id: 'a', offAfterMin: 5 }, { id: 'b', offAfterSec: 45 }, { id: 'c', offAfterSec: 0 }, { id: 'd', offAfterSec: 5 }] });
+  assert.deepStrictEqual(d.automations.map((a) => a.offAfterSec), [300, 45, 0, 300]);
 });
 
 test('one rule switches several devices: on ones go off later, off ones stay off', async () => {
