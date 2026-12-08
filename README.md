@@ -696,6 +696,12 @@ Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
 
+### Portal 1.7.4 (2026-12-08)
+
+- Detector: a parked car no longer counts as a moving car when a person walks
+  past it, or a shadow or headlights fall on it. A car now moves only when its
+  box moves too. A car that just came into view still counts as moving.
+
 ### Portal 1.7.3 (2026-12-08)
 
 - Automation rules: the **On** column is now named **Enabled**.

@@ -51,6 +51,10 @@ MODELS = {"standard": "yolox_nano.onnx", "large": "yolox_s.onnx"}  # setting -> 
 POLL_SECONDS = 5
 EVENT_EVERY = 5.0  # seconds between events for one camera while a person stays
 AREA_EVERY = 2.0  # seconds between model runs and events for cameras with an area
+# A vehicle moves only when its box moves too, not only pixels in it (a person
+# walking past, a shadow or headlights on a parked car change pixels only).
+VEHICLE_MEMORY = 10.0  # seconds a vehicle box is kept to compare with
+VEHICLE_SHIFT = 0.1  # box centre shift, as a part of the box size, that counts as moving
 PERSON = 0  # COCO class ids
 VEHICLES = (2, 3, 5, 7)  # car, motorcycle, bus, truck
 CAT = 15
@@ -81,6 +85,34 @@ class MotionGate:
         if np.count_nonzero(mask) < self.min_fraction * mask.size:
             return None
         return mask
+
+
+def iou(a, b):
+    """Intersection over union of two boxes (x1, y1, x2, y2)."""
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    inter = w * h
+    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
+
+
+def box_shift(a, b):
+    """How far the centre of box b is from the centre of box a, as a part of a's size."""
+    w, h = max(1e-6, a[2] - a[0]), max(1e-6, a[3] - a[1])
+    return max(abs((b[0] + b[2]) - (a[0] + a[2])) / 2 / w, abs((b[1] + b[3]) - (a[1] + a[3])) / 2 / h)
+
+
+def vehicle_moves(box, seen, pixels_moved):
+    """A vehicle moves when pixels in its box change AND its box moved since an
+    earlier scan. seen: the vehicle boxes of the last VEHICLE_MEMORY seconds.
+    A vehicle with no earlier box (it just came in) moves on pixel change alone."""
+    if not pixels_moved:
+        return False
+    old = [b for b in seen if iou(box, b) >= 0.3]
+    if not old:
+        return True
+    return min(box_shift(b, box) for b in old) > VEHICLE_SHIFT
 
 
 def moving_in_box(mask, box, frame_shape, min_fraction=0.02):
@@ -234,6 +266,7 @@ class Analyzer:
         self.clock = clock
         self.last_event = -1e9
         self.last_scan = -1e9
+        self.seen_vehicles = []  # (time, box): vehicle boxes of the last VEHICLE_MEMORY seconds
 
     def analyse(self, frame):
         """Returns (confidence, box, persons, vehicles) when an event should be sent, else None.
@@ -255,7 +288,10 @@ class Analyzer:
             persons, vehicles = self.model.detect(frame, min_score=self.min_confidence), []
         found = [(*p[:5], moving_in_box(mask, p[:4], frame.shape)) for p in persons]
         # Vehicles: (x1, y1, x2, y2, score, class, moving).
-        vehicles = [(*v[:6], moving_in_box(mask, v[:4], frame.shape)) for v in vehicles]
+        self.seen_vehicles = [(t, b) for t, b in self.seen_vehicles if now - t <= VEHICLE_MEMORY]
+        seen = [b for _, b in self.seen_vehicles]
+        vehicles = [(*v[:6], vehicle_moves(v[:4], seen, moving_in_box(mask, v[:4], frame.shape))) for v in vehicles]
+        self.seen_vehicles += [(now, tuple(v[:4])) for v in vehicles]
         moving = [p for p in found if p[5]]
         if not moving and not vehicles and not (self.areas and found):
             return None

@@ -135,14 +135,37 @@ class AnalyzerTests(unittest.TestCase):
 
     def test_moving_vehicle_has_the_moving_flag(self):
         car = (150, 120, 300, 220, 0.8, 3)
-        a = d.Analyzer(FakeModel([], [car]), 0.6, clock=lambda: self.t, vehicles=True)
+        m = FakeModel([], [])
+        a = d.Analyzer(m, 0.6, clock=lambda: self.t, vehicles=True)
         still = frame(30)
         moved = frame(30)
         moved[120:220, 150:300] = 220
         a.analyse(still)
+        m.vehicles = [car]  # it comes in
         self.t = d.AREA_EVERY + 1
         conf, box, persons, vehicles = a.analyse(moved)
-        self.assertEqual(car + (True,), vehicles[0])
+        self.assertEqual(car + (True,), vehicles[0])  # first seen: pixel change is enough
+
+    def test_parked_vehicle_with_pixel_change_does_not_move(self):
+        # A person walks past a parked car: pixels change, the car box stays.
+        car = (150, 120, 300, 220, 0.8, 2)
+        m = FakeModel([], [car])
+        a = d.Analyzer(m, 0.6, clock=lambda: self.t, vehicles=True)
+        a.analyse(frame(30))
+        changed = frame(30)
+        changed[120:220, 150:300] = 220
+        self.t = d.AREA_EVERY + 1
+        self.assertFalse(a.analyse(changed)[3][0][6])
+        # The detector box shakes a little: still parked.
+        m.vehicles = [(153, 122, 303, 221, 0.8, 2)]
+        self.t += d.AREA_EVERY + 1
+        self.assertFalse(a.analyse(frame(30))[3][0][6])  # pixels change back, box shakes
+        # The car drives off: its box moves and pixels change.
+        m.vehicles = [(190, 120, 340, 220, 0.8, 2)]
+        moved = frame(30)
+        moved[120:220, 150:340] = 220
+        self.t += d.AREA_EVERY + 1
+        self.assertTrue(a.analyse(moved)[3][0][6])
 
     def test_area_polygon_is_drawn_dotted(self):
         self.assertEqual([[0.1, 0.2], [0.4, 0.2], [0.4, 0.5], [0.1, 0.5]], [[round(x, 4) for x in p] for p in d.zone_points([0.1, 0.2, 0.3, 0.3])])
