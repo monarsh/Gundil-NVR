@@ -500,6 +500,6 @@ dialog.area-wide { width: min(1280px, calc(100vw - 24px)); max-height: calc(100v
 .drag-handle:hover, .drag-handle:focus-visible { color: var(--text); background: var(--bg-3); outline: none; }
 .rule-rows tr.dragging { background: var(--bg-3); outline: 1px dashed var(--accent); }
 .rule-rows tr.dragging .drag-handle { cursor: grabbing; color: var(--accent); }
-.enable-cell { width: 34px; padding-left: 4px !important; padding-right: 0 !important; }
+.enable-cell { width: 34px; text-align: center; }
 .enable-cell input { width: 18px; height: 18px; cursor: pointer; accent-color: var(--accent); }
 .rule-rows tr.rule-off td:not(.drag-cell):not(.enable-cell):not(.actions) { opacity: 0.45; }

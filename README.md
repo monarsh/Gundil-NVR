@@ -696,6 +696,10 @@ Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
 
+### Portal 1.7.3 (2026-12-08)
+
+- Automation rules: the **On** column is now named **Enabled**.
+
 ### Portal 1.7.2 (2026-12-08)
 
 - Automation rules: an **On** tick after the ⠿ handle switches a rule on or off.

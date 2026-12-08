@@ -2705,7 +2705,7 @@ async function loadAutomationSection() {
     h('div', { class: 'section-head' }, h('h3', {}, 'Rules'), h('button', { class: 'btn primary', type: 'button', onclick: () => automationDialog(null) }, 'Add automation')),
     autos.length
       ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
-        h('thead', {}, h('tr', {}, ['', 'On', 'Camera', 'Devices and scenes', 'Days and hours', 'Switch off after', 'Min. confidence', ''].map((x) => h('th', {}, x)))),
+        h('thead', {}, h('tr', {}, ['', 'Enabled', 'Camera', 'Devices and scenes', 'Days and hours', 'Switch off after', 'Min. confidence', ''].map((x) => h('th', {}, x)))),
         h('tbody', { class: 'rule-rows' }, autos.map((a, i) => h('tr', { 'data-id': a.id, class: a.enabled ? '' : 'rule-off' },
           h('td', { class: 'drag-cell' }, h('button', { type: 'button', class: 'drag-handle', title: 'Drag up or down to move this rule (or use the arrow keys)', 'aria-label': `Move rule ${i + 1}: drag, or press the up and down arrow keys` }, '⠿')),
           h('td', { class: 'enable-cell' }, h('input', { type: 'checkbox', checked: a.enabled, title: 'Enabled: untick to stop this rule', 'aria-label': `Rule ${i + 1} enabled`, onchange: async (e) => {
