@@ -1758,6 +1758,15 @@ route('POST', '/api/automations/order', 'admin', async (req, res, { user }) => {
   logActivity(req, user, 'Reordered automations', db.automations.map((a) => a.name).join(', '));
   send(res, 200, db.automations.map(automationPublic));
 });
+// The Enabled tick in the rules table.
+route('POST', '/api/automations/:id/enabled', 'admin', async (req, res, { user, params }) => {
+  const a = db.automations.find((x) => x.id === params.id);
+  if (!a) throw new HttpError(404, 'Automation not found');
+  a.enabled = (await readJson(req)).enabled === true;
+  store.save();
+  logActivity(req, user, a.enabled ? 'Enabled automation' : 'Disabled automation', a.name);
+  send(res, 200, automationPublic(a));
+});
 route('PUT', '/api/automations/:id', 'admin', async (req, res, { user, params }) => {
   const i = db.automations.findIndex((x) => x.id === params.id);
   if (i < 0) throw new HttpError(404, 'Automation not found');

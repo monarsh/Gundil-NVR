@@ -2705,14 +2705,17 @@ async function loadAutomationSection() {
     h('div', { class: 'section-head' }, h('h3', {}, 'Rules'), h('button', { class: 'btn primary', type: 'button', onclick: () => automationDialog(null) }, 'Add automation')),
     autos.length
       ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
-        h('thead', {}, h('tr', {}, ['', 'Camera', 'Devices and scenes', 'Days and hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
-        h('tbody', { class: 'rule-rows' }, autos.map((a, i) => h('tr', { 'data-id': a.id },
+        h('thead', {}, h('tr', {}, ['', 'On', 'Camera', 'Devices and scenes', 'Days and hours', 'Switch off after', 'Min. confidence', ''].map((x) => h('th', {}, x)))),
+        h('tbody', { class: 'rule-rows' }, autos.map((a, i) => h('tr', { 'data-id': a.id, class: a.enabled ? '' : 'rule-off' },
           h('td', { class: 'drag-cell' }, h('button', { type: 'button', class: 'drag-handle', title: 'Drag up or down to move this rule (or use the arrow keys)', 'aria-label': `Move rule ${i + 1}: drag, or press the up and down arrow keys` }, '⠿')),
+          h('td', { class: 'enable-cell' }, h('input', { type: 'checkbox', checked: a.enabled, title: 'Enabled: untick to stop this rule', 'aria-label': `Rule ${i + 1} enabled`, onchange: async (e) => {
+            const box = e.target; box.disabled = true;
+            try { await api('POST', `/api/automations/${a.id}/enabled`, { enabled: box.checked }); a.enabled = box.checked; box.closest('tr').classList.toggle('rule-off', !box.checked); toast(box.checked ? 'Rule enabled.' : 'Rule disabled.', 'ok'); } catch (err) { box.checked = !box.checked; toast(err.message, 'err'); } finally { box.disabled = false; }
+          } })),
           h('td', {}, h('div', {}, a.trigger === 'area' ? a.camera : `${a.camera}: person moves`), a.trigger === 'area' && h('div', { title: a.motion === 'move' ? `A ${a.object} moves in the area` : `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object || 'person'}, ${a.motion === 'move' ? 'moving' : duration(a.stayAfterSec)}`), a.check && h('div', { class: 'muted', title: 'What the detector sent at the last check' }, h('small', {}, areaCheckText(a))))),
           h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: ${x.when === 'empty' ? 'Run when empty' : 'Run'}` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : x.action === 'offEmpty' ? 'Off when empty' : 'On'}`)) : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
           h('td', {}, h('div', {}, daysText(a.days)), h('div', { class: 'muted' }, hoursText(a))),
           h('td', {}, a.offAfterSec === 0 ? 'Never' : duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
-          h('td', {}, h('span', { class: 'chip ' + (a.enabled ? 'ok' : 'dim') }, a.enabled ? 'On' : 'Off')),
           h('td', { class: 'actions' },
             h('button', { class: 'btn small', type: 'button', onclick: () => automationDialog(a) }, 'Edit'),
             h('button', { class: 'btn small', type: 'button', title: 'A new rule with the same settings, below this one', onclick: () => automationDialog(a, true) }, 'Copy'),

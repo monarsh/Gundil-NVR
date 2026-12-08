@@ -696,6 +696,12 @@ Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
 
+### Portal 1.7.2 (2026-12-08)
+
+- Automation rules: an **On** tick after the ⠿ handle switches a rule on or off.
+  You do not need to open the rule. A rule that is off shows dimmed.
+- The State column is removed from the rules table.
+
 ### Portal 1.7.1 (2026-12-08)
 - **Copy** button on each automation rule: opens a new rule with the same
   settings (camera, area, devices, days and hours). Change what you need and
