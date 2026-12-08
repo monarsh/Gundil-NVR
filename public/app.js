@@ -2563,6 +2563,57 @@ function areaCheckText(a) {
   return `Last check ${at}: ${c.inside} ${what}(s) in the area${c.moving ? ', moving' : what === 'person' || what === 'cat' ? ', not moving' : ', parked'}.`;
 }
 
+// Move rules up or down with the ⠿ handle: drag (mouse or finger) or the
+// arrow keys. The new order is saved when the row is let go.
+function ruleDrag(tbody) {
+  const save = async () => {
+    const ids = [...tbody.children].map((tr) => tr.dataset.id);
+    try { await api('POST', '/api/automations/order', { ids }); toast('Order saved.', 'ok'); } catch (e) { toast(e.message, 'err'); loadAutomationSection(); }
+  };
+  tbody.addEventListener('pointerdown', (e) => {
+    const handle = e.target.closest('.drag-handle');
+    if (!handle) return;
+    e.preventDefault();
+    const row = handle.closest('tr');
+    const start = [...tbody.children].indexOf(row);
+    row.classList.add('dragging');
+    // Listen on the window: moving the row in the page ends a pointer capture.
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      for (const other of [...tbody.children]) {
+        if (other === row) continue;
+        const r = other.getBoundingClientRect();
+        if (ev.clientY > r.top && ev.clientY < r.bottom) {
+          tbody.insertBefore(row, ev.clientY < r.top + r.height / 2 ? other : other.nextSibling);
+          break;
+        }
+      }
+    };
+    const up = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      row.classList.remove('dragging');
+      if ([...tbody.children].indexOf(row) !== start) save();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  });
+  tbody.addEventListener('keydown', (e) => {
+    const handle = e.target.closest('.drag-handle');
+    if (!handle || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault();
+    const row = handle.closest('tr');
+    const to = e.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling;
+    if (!to) return;
+    tbody.insertBefore(row, e.key === 'ArrowUp' ? to : to.nextSibling);
+    handle.focus();
+    save();
+  });
+}
+
 async function loadAutomationSection() {
   const sec = automationSection;
   clearTimeout(automationTimer);
@@ -2605,11 +2656,10 @@ async function loadAutomationSection() {
       if (!choices.some((c) => c.value === value)) choices.unshift({ value, label: `${x.type === 'scene' ? `Scene: ${x.sceneName}` : x.deviceName} (not found)`, act: x.type === 'scene' ? { type: 'scene', sceneId: x.sceneId, homeId: x.homeId, api: x.api, sceneName: x.sceneName } : { deviceId: x.deviceId, switchCode: x.switchCode, deviceName: x.deviceName } });
     }
     const v = a ? { ...a, minConfidence: Math.round(a.minConfidence * 100), actions: Array.isArray(a.actions) ? a.actions : [] }
-      : { name: '', cameraId: cams[0].id, trigger: 'person', actions: choices.length ? [{ ...choices[0].act, action: 'on' }] : [], from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
+      : { cameraId: cams[0].id, trigger: 'person', actions: choices.length ? [{ ...choices[0].act, action: 'on' }] : [], from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
     v.schedule = { days: Array.isArray(v.days) && v.days.length ? v.days : [0, 1, 2, 3, 4, 5, 6], from: v.from, to: v.to };
     v.watch = { cameraId: v.cameraId, trigger: v.trigger || 'person', motion: v.motion || 'stay', object: v.object || 'person', activity: v.activity || '', zone: v.zone, stayAfterSec: v.stayAfterSec || 120 };
     formDialog(a ? 'Edit automation' : 'Add automation', [
-      { name: 'name', label: 'Name', required: true, placeholder: 'Gate light at night, or Kitchen stove' },
       { name: 'watch', label: 'When', type: 'custom', render: (w) => watchPicker(cams, w) },
       { name: 'actions', label: 'Devices and scenes', type: 'custom', render: (acts) => deviceActionList(choices, acts, devError), hint: 'On: switched off again after the time below without a person (area: with nothing in the area). Off: switched off and stays off. Off when empty / Run when empty (area rules): when no one is in the area for the Switch off after time, for example the air conditioner of an empty room. Scene: a Tap-to-Run scene of the app, run once per detection. No device: the automation only records its detections.' },
       { name: 'schedule', label: 'Days and hours', type: 'custom', render: schedulePicker, hint: `Server time (${det.timeZone}). Outside these days and hours nothing is switched. Hours that cross midnight (Fri 19:00-07:00) count for the day they start: Saturday 02:00 belongs to Friday.` },
@@ -2620,7 +2670,7 @@ async function loadAutomationSection() {
       const w = out.watch;
       if (out.schedule.same) throw new Error('From and To are the same: choose All day instead');
       delete out.schedule.same;
-      const body = { name: out.name, cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'area' ? { object: w.object, motion: w.motion, activity: w.activity, zone: w.zone, stayAfterSec: w.motion === 'move' ? 0 : Number(w.stayAfterSec) } : {}), actions: out.actions, ...out.schedule, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
+      const body = { cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'area' ? { object: w.object, motion: w.motion, activity: w.activity, zone: w.zone, stayAfterSec: w.motion === 'move' ? 0 : Number(w.stayAfterSec) } : {}), actions: out.actions, ...out.schedule, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
       if (a) await api('PUT', `/api/automations/${a.id}`, body); else await api('POST', '/api/automations', body);
       toast('Automation saved.', 'ok');
       loadAutomationSection();
@@ -2653,10 +2703,10 @@ async function loadAutomationSection() {
     h('div', { class: 'section-head' }, h('h3', {}, 'Rules'), h('button', { class: 'btn primary', type: 'button', onclick: () => automationDialog(null) }, 'Add automation')),
     autos.length
       ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
-        h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Devices and scenes', 'Days and hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
-        h('tbody', {}, autos.map((a) => h('tr', {},
-          h('td', {}, a.name),
-          h('td', {}, a.camera, a.trigger === 'area' && h('div', { title: a.motion === 'move' ? `A ${a.object} moves in the area` : `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object || 'person'}, ${a.motion === 'move' ? 'moving' : duration(a.stayAfterSec)}`), a.check && h('div', { class: 'muted', title: 'What the detector sent at the last check' }, h('small', {}, areaCheckText(a))))),
+        h('thead', {}, h('tr', {}, ['', 'Camera', 'Devices and scenes', 'Days and hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
+        h('tbody', { class: 'rule-rows' }, autos.map((a, i) => h('tr', { 'data-id': a.id },
+          h('td', { class: 'drag-cell' }, h('button', { type: 'button', class: 'drag-handle', title: 'Drag up or down to move this rule (or use the arrow keys)', 'aria-label': `Move rule ${i + 1}: drag, or press the up and down arrow keys` }, '⠿')),
+          h('td', {}, h('div', {}, a.trigger === 'area' ? a.camera : `${a.camera}: person moves`), a.trigger === 'area' && h('div', { title: a.motion === 'move' ? `A ${a.object} moves in the area` : `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object || 'person'}, ${a.motion === 'move' ? 'moving' : duration(a.stayAfterSec)}`), a.check && h('div', { class: 'muted', title: 'What the detector sent at the last check' }, h('small', {}, areaCheckText(a))))),
           h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: ${x.when === 'empty' ? 'Run when empty' : 'Run'}` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : x.action === 'offEmpty' ? 'Off when empty' : 'On'}`)) : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
           h('td', {}, h('div', {}, daysText(a.days)), h('div', { class: 'muted' }, hoursText(a))),
           h('td', {}, a.offAfterSec === 0 ? 'Never' : duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
@@ -2664,7 +2714,10 @@ async function loadAutomationSection() {
           h('td', { class: 'actions' },
             h('button', { class: 'btn small', type: 'button', onclick: () => automationDialog(a) }, 'Edit'),
             h('button', { class: 'btn small danger', type: 'button', onclick: () => confirmDialog('Delete automation', `Delete "${a.name}"?`, 'Delete', async () => { await api('DELETE', `/api/automations/${a.id}`); toast('Automation deleted.'); loadAutomationSection(); }) }, 'Delete')))))))
-      : h('span', { class: 'muted' }, 'No automations yet. Set up the smart devices first, then add an automation.'));
+      : h('span', { class: 'muted' }, 'No automations yet. Set up the smart devices first, then add an automation.'),
+    autos.length > 1 && h('small', { class: 'muted' }, 'Rules run from top to bottom. Drag ⠿ up or down to move a rule.'));
+  const rows = sec.querySelector('.rule-rows');
+  if (rows) ruleDrag(rows);
   // Keep the detector status fresh while the page is open.
   const refresh = async () => {
     if (!statusBox.isConnected) return;
@@ -2674,9 +2727,6 @@ async function loadAutomationSection() {
   automationTimer = setTimeout(refresh, switching ? 2000 : 15000);
 }
 
-// What starts an automation: the camera, and "a person moves" or "stays in an
-// area" (a moving person, or a vehicle, in an area of the picture for N
-// seconds, with an activity name). The area is drawn on the live picture.
 // Days: 0 = Sunday ... 6 = Saturday (the order of Date.getDay()).
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAY_PRESETS = { every: [0, 1, 2, 3, 4, 5, 6], weekdays: [1, 2, 3, 4, 5], weekend: [0, 6] };
@@ -2744,6 +2794,9 @@ function schedulePicker(v) {
   };
 }
 
+// What starts an automation: the camera, and "a person moves" or "stays in an
+// area" (a moving person, or a vehicle, in an area of the picture for N
+// seconds, with an activity name). The area is drawn on the live picture.
 function watchPicker(cams, w) {
   const camera = h('select', { 'aria-label': 'Camera' }, cams.map((c) => h('option', { value: c.id, selected: c.id === w.cameraId }, c.name + (c.enabled ? '' : ' (disabled)'))));
   const when = w.trigger !== 'area' ? 'person' : w.motion === 'move' ? 'move' : 'stay';

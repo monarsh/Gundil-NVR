@@ -380,7 +380,8 @@ on/off switch in the app.
    **Save**. **Test connection**, then **Show devices**: **Test** switches a
    device on for 5 seconds. The app account UID is optional (**Devices → Link
    App Account**); with it, only that account's devices are listed.
-4. **Automations.** **Add automation**: the camera, the devices
+4. **Automations.** **Add automation** (a rule has no name; logs call it by its
+   activity or "Person", and the camera): the camera, the devices
    (**Add device**; up to 10, each set to **On** or **Off**: On devices go off
    again after the seconds set below, Off devices are switched off once per detection
    and stay off),
@@ -693,6 +694,13 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.7.0 (2026-12-08)
+- Automation rules have no **Name** field any more. Logs and detections call a
+  rule by its activity (area rules) or "Person", with the camera.
+- Move rules up or down: drag the **⠿** handle in the rules table (mouse or
+  finger), or focus it and press the up and down arrow keys. Rules run from top
+  to bottom for each detection.
 
 ### Portal 1.6.1 (2026-12-08)
 - Rule hours: choose **All day**, **Day** (07:00-19:00), **Night** (19:00-07:00)

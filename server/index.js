@@ -1672,7 +1672,6 @@ route('PUT', '/api/detection', 'admin', async (req, res, { user }) => {
 // --- automations (admins) ---
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 function automationFields(body) {
-  const name = text(body.name, 'Name', { max: 60 });
   const cam = db.cameras.find((c) => c.id === body.cameraId);
   if (!cam) throw new HttpError(400, 'Choose a camera');
   const trigger = body.trigger === 'area' ? 'area' : 'person';
@@ -1707,7 +1706,7 @@ function automationFields(body) {
   if (!Number.isInteger(offAfterSec) || (offAfterSec !== 0 && (offAfterSec < 10 || offAfterSec > 14400))) throw new HttpError(400, 'Switch off after must be 0 (never) or 10-14400 seconds');
   const minConfidence = Number(body.minConfidence);
   if (!(minConfidence >= 0.3 && minConfidence <= 0.95)) throw new HttpError(400, 'Minimum confidence must be 30-95%');
-  const out = { name, cameraId: cam.id, trigger, actions, days: [...new Set(days)].sort(), from: body.from, to: body.to, offAfterSec, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
+  const out = { cameraId: cam.id, trigger, actions, days: [...new Set(days)].sort(), from: body.from, to: body.to, offAfterSec, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
   if (trigger !== 'area' && actions.some((x) => x.action === 'offEmpty' || x.when === 'empty')) {
     throw new HttpError(400, '"When empty" needs an area rule: choose When: Something stays in an area');
   }
@@ -1726,6 +1725,8 @@ function automationFields(body) {
     if (motion === 'stay' && (!Number.isInteger(stayAfterSec) || stayAfterSec < 10 || stayAfterSec > 3600)) throw new HttpError(400, 'Stays for must be 10-3600 seconds');
     Object.assign(out, { object: body.object, motion, activity, zone: { points }, stayAfterSec });
   }
+  // Rules have no name field: the name in logs and detections is made from the rule.
+  out.name = `${trigger === 'area' ? out.activity : 'Person'} (${cam.name})`.slice(0, 80);
   return out;
 }
 const automationPublic = (a) => {
@@ -1742,6 +1743,17 @@ route('POST', '/api/automations', 'admin', async (req, res, { user }) => {
   store.save();
   logActivity(req, user, 'Added automation', automationText(a));
   send(res, 201, automationPublic(a));
+});
+// The order of the rules: they run top to bottom for each detection.
+route('POST', '/api/automations/order', 'admin', async (req, res, { user }) => {
+  const ids = (await readJson(req)).ids;
+  if (!Array.isArray(ids) || ids.length !== db.automations.length || new Set(ids).size !== ids.length) throw new HttpError(409, 'The rules changed: reload the page');
+  const byId = new Map(db.automations.map((a) => [a.id, a]));
+  if (!ids.every((id) => byId.has(id))) throw new HttpError(409, 'The rules changed: reload the page');
+  db.automations = ids.map((id) => byId.get(id));
+  store.save();
+  logActivity(req, user, 'Reordered automations', db.automations.map((a) => a.name).join(', '));
+  send(res, 200, db.automations.map(automationPublic));
 });
 route('PUT', '/api/automations/:id', 'admin', async (req, res, { user, params }) => {
   const i = db.automations.findIndex((x) => x.id === params.id);

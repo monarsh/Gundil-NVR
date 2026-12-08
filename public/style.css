@@ -493,3 +493,10 @@ dialog.area-wide { width: min(1280px, calc(100vw - 24px)); max-height: calc(100v
 .sched-times { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sched-times input { width: auto; }
 .sched-times[hidden] { display: none; }
+
+/* Move automation rules up or down */
+.drag-cell { width: 34px; padding-right: 0 !important; }
+.drag-handle { background: none; border: 0; color: var(--text-dim); font-size: 18px; line-height: 1; padding: 6px 8px; border-radius: 6px; cursor: grab; touch-action: none; }
+.drag-handle:hover, .drag-handle:focus-visible { color: var(--text); background: var(--bg-3); outline: none; }
+.rule-rows tr.dragging { background: var(--bg-3); outline: 1px dashed var(--accent); }
+.rule-rows tr.dragging .drag-handle { cursor: grabbing; color: var(--accent); }
