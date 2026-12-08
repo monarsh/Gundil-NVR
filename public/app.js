@@ -2640,7 +2640,8 @@ async function loadAutomationSection() {
   const statusBox = h('div', { class: 'detect-status' });
   let switching = drawDetectorStatus(statusBox, det);
   const camOptions = cams.map((c) => ({ value: c.id, label: c.name + (c.enabled ? '' : ' (disabled)') }));
-  async function automationDialog(a) {
+  // a: the rule to edit; copy: true opens a new rule filled in from a (saved below it).
+  async function automationDialog(a, copy = false) {
     if (!cams.length) return toast('Add a camera first (Cameras page).', 'err');
     // Without smart devices an automation only records its detections.
     let devs = []; let devError = ''; let scenes = [];
@@ -2659,7 +2660,7 @@ async function loadAutomationSection() {
       : { cameraId: cams[0].id, trigger: 'person', actions: choices.length ? [{ ...choices[0].act, action: 'on' }] : [], from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
     v.schedule = { days: Array.isArray(v.days) && v.days.length ? v.days : [0, 1, 2, 3, 4, 5, 6], from: v.from, to: v.to };
     v.watch = { cameraId: v.cameraId, trigger: v.trigger || 'person', motion: v.motion || 'stay', object: v.object || 'person', activity: v.activity || '', zone: v.zone, stayAfterSec: v.stayAfterSec || 120 };
-    formDialog(a ? 'Edit automation' : 'Add automation', [
+    formDialog(copy ? 'Copy automation' : a ? 'Edit automation' : 'Add automation', [
       { name: 'watch', label: 'When', type: 'custom', render: (w) => watchPicker(cams, w) },
       { name: 'actions', label: 'Devices and scenes', type: 'custom', render: (acts) => deviceActionList(choices, acts, devError), hint: 'On: switched off again after the time below without a person (area: with nothing in the area). Off: switched off and stays off. Off when empty / Run when empty (area rules): when no one is in the area for the Switch off after time, for example the air conditioner of an empty room. Scene: a Tap-to-Run scene of the app, run once per detection. No device: the automation only records its detections.' },
       { name: 'schedule', label: 'Days and hours', type: 'custom', render: schedulePicker, hint: `Server time (${det.timeZone}). Outside these days and hours nothing is switched. Hours that cross midnight (Fri 19:00-07:00) count for the day they start: Saturday 02:00 belongs to Friday.` },
@@ -2671,10 +2672,11 @@ async function loadAutomationSection() {
       if (out.schedule.same) throw new Error('From and To are the same: choose All day instead');
       delete out.schedule.same;
       const body = { cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'area' ? { object: w.object, motion: w.motion, activity: w.activity, zone: w.zone, stayAfterSec: w.motion === 'move' ? 0 : Number(w.stayAfterSec) } : {}), actions: out.actions, ...out.schedule, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
-      if (a) await api('PUT', `/api/automations/${a.id}`, body); else await api('POST', '/api/automations', body);
+      if (a && !copy) await api('PUT', `/api/automations/${a.id}`, body);
+      else await api('POST', '/api/automations', copy ? { ...body, afterId: a.id } : body);
       toast('Automation saved.', 'ok');
       loadAutomationSection();
-    }, a ? 'Save' : 'Add');
+    }, a && !copy ? 'Save' : 'Add');
   }
 
   sec.replaceChildren(
@@ -2713,6 +2715,7 @@ async function loadAutomationSection() {
           h('td', {}, h('span', { class: 'chip ' + (a.enabled ? 'ok' : 'dim') }, a.enabled ? 'On' : 'Off')),
           h('td', { class: 'actions' },
             h('button', { class: 'btn small', type: 'button', onclick: () => automationDialog(a) }, 'Edit'),
+            h('button', { class: 'btn small', type: 'button', title: 'A new rule with the same settings, below this one', onclick: () => automationDialog(a, true) }, 'Copy'),
             h('button', { class: 'btn small danger', type: 'button', onclick: () => confirmDialog('Delete automation', `Delete "${a.name}"?`, 'Delete', async () => { await api('DELETE', `/api/automations/${a.id}`); toast('Automation deleted.'); loadAutomationSection(); }) }, 'Delete')))))))
       : h('span', { class: 'muted' }, 'No automations yet. Set up the smart devices first, then add an automation.'),
     autos.length > 1 && h('small', { class: 'muted' }, 'Rules run from top to bottom. Drag ⠿ up or down to move a rule.'));

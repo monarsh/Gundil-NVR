@@ -1738,8 +1738,11 @@ const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigg
 route('GET', '/api/automations', 'admin', async (req, res) => send(res, 200, db.automations.map(automationPublic)));
 route('POST', '/api/automations', 'admin', async (req, res, { user }) => {
   if (db.automations.length >= 100) throw new HttpError(409, 'At most 100 automations');
-  const a = { id: newId(), ...automationFields(await readJson(req)) };
-  db.automations.push(a);
+  const body = await readJson(req);
+  const a = { id: newId(), ...automationFields(body) };
+  // A copy goes right below the rule it was copied from; a new rule at the end.
+  const after = body.afterId ? db.automations.findIndex((x) => x.id === body.afterId) : -1;
+  if (after >= 0) db.automations.splice(after + 1, 0, a); else db.automations.push(a);
   store.save();
   logActivity(req, user, 'Added automation', automationText(a));
   send(res, 201, automationPublic(a));
