@@ -125,7 +125,10 @@ function inSchedule(a, date = new Date()) {
   return ruleDays(a).includes(day);
 }
 
-const scheduleText = (a) => `${daysText(a.days)}, ${a.from === a.to ? 'all day' : `${a.from}-${a.to}`}`;
+const hoursText = (a) => (a.from === a.to ? 'all day'
+  : a.from === '07:00' && a.to === '19:00' ? 'day 07:00-19:00'
+    : a.from === '19:00' && a.to === '07:00' ? 'night 19:00-07:00' : `${a.from}-${a.to}`);
+const scheduleText = (a) => `${daysText(a.days)}, ${hoursText(a)}`;
 
 // "When empty" actions: a device set to Off when empty (action 'offEmpty') or a
 // scene with when 'empty' runs once when the rule's area has had nothing in it

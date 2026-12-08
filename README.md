@@ -385,9 +385,10 @@ on/off switch in the app.
    again after the seconds set below, Off devices are switched off once per detection
    and stay off),
    the **Days and hours** (**Every day**, **Weekdays** Mon-Fri, **Weekend**
-   Sat and Sun, or **Choose days** by tapping the day buttons; tick **All day**,
-   or set From and To: 19:00 to 07:00 crosses midnight and counts for the day it
-   starts, so Saturday 02:00 belongs to a Friday rule), the seconds without a person before it switches off
+   Sat and Sun, or **Choose days** by tapping the day buttons; hours **All day**,
+   **Day** 07:00-19:00, **Night** 19:00-07:00, or **Choose hours** with From and
+   To: night hours cross midnight and count for the day they start, so Saturday
+   02:00 belongs to a Friday rule), the seconds without a person before it switches off
    (0 = never: On devices stay on; 10-14400, default 300 = 5 minutes; the detector reports a moving person
    at most every 5 seconds, and a person who stands still is not reported, so
    very short times can switch off while someone is there), and the
@@ -692,6 +693,10 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.6.1 (2026-12-08)
+- Rule hours: choose **All day**, **Day** (07:00-19:00), **Night** (19:00-07:00)
+  or **Choose hours**. The All day tick is now part of this list.
 
 ### Portal 1.6.0 (2026-12-08)
 - Automation rules now have **days**: **Every day**, **Weekdays** (Mon-Fri),

@@ -421,3 +421,17 @@ test('days: weekdays, weekend, every day and overnight hours', () => {
   assert.equal(daysText([6, 0]), 'Weekend');
   assert.equal(daysText([0, 1, 3]), 'Mon, Wed, Sun');
 });
+
+test('day and night hours', () => {
+  const { inSchedule, scheduleText } = require('../automations');
+  const at = (hh) => new Date(2026, 11, 8, hh, 0); // a Tuesday
+  const day = { days: [0, 1, 2, 3, 4, 5, 6], from: '07:00', to: '19:00' };
+  const night = { days: [0, 1, 2, 3, 4, 5, 6], from: '19:00', to: '07:00' };
+  assert.equal(inSchedule(day, at(12)), true);
+  assert.equal(inSchedule(day, at(22)), false);
+  assert.equal(inSchedule(night, at(22)), true);
+  assert.equal(inSchedule(night, at(3)), true);
+  assert.equal(inSchedule(night, at(12)), false);
+  assert.equal(scheduleText(night), 'Every day, night 19:00-07:00');
+  assert.equal(scheduleText({ days: [1, 2, 3, 4, 5], from: '07:00', to: '19:00' }), 'Weekdays, day 07:00-19:00');
+});
