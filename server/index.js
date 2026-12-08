@@ -1700,11 +1700,14 @@ function automationFields(body) {
     return { deviceId, deviceName: text(x.deviceName, 'Device name', { max: 120, required: false }) || deviceId, switchCode, action: x.action };
   });
   if (!HHMM.test(body.from || '') || !HHMM.test(body.to || '')) throw new HttpError(400, 'Hours must be like 19:00');
+  // Days: 0 = Sunday ... 6 = Saturday; left out = every day.
+  const days = body.days === undefined ? makeAutomations.ALL_DAYS : body.days;
+  if (!Array.isArray(days) || !days.length || days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) throw new HttpError(400, 'Choose at least one day');
   const offAfterSec = Number(body.offAfterSec);
   if (!Number.isInteger(offAfterSec) || (offAfterSec !== 0 && (offAfterSec < 10 || offAfterSec > 14400))) throw new HttpError(400, 'Switch off after must be 0 (never) or 10-14400 seconds');
   const minConfidence = Number(body.minConfidence);
   if (!(minConfidence >= 0.3 && minConfidence <= 0.95)) throw new HttpError(400, 'Minimum confidence must be 30-95%');
-  const out = { name, cameraId: cam.id, trigger, actions, from: body.from, to: body.to, offAfterSec, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
+  const out = { name, cameraId: cam.id, trigger, actions, days: [...new Set(days)].sort(), from: body.from, to: body.to, offAfterSec, minConfidence: Math.round(minConfidence * 100) / 100, enabled: body.enabled !== false };
   if (trigger !== 'area' && actions.some((x) => x.action === 'offEmpty' || x.when === 'empty')) {
     throw new HttpError(400, '"When empty" needs an area rule: choose When: Something stays in an area');
   }
@@ -1730,7 +1733,7 @@ const automationPublic = (a) => {
   return { ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)', ...(check ? { check: { ...check, at: new Date(check.at).toISOString(), ...(check.emptySince ? { emptySince: new Date(check.emptySince).toISOString() } : {}) } } : {}) };
 };
 const actionsText = (a) => (Array.isArray(a.actions) ? a.actions : []).map((x) => (x.type === 'scene' ? `scene ${x.sceneName}${x.when === 'empty' ? ' when empty' : ''}` : `${x.deviceName} ${x.action === 'offEmpty' ? 'off when empty' : x.action}`)).join(', ') || 'no device';
-const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} ${a.motion === 'move' ? 'moving in the area' : `in the area for ${makeAutomations.duration(a.stayAfterSec)}`}` : ''} -> ${actionsText(a)}, ${a.from}-${a.to}, ${a.offAfterSec === 0 ? 'never off' : `off after ${makeAutomations.duration(a.offAfterSec)}`}${a.enabled ? '' : ' (off)'}`;
+const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} ${a.motion === 'move' ? 'moving in the area' : `in the area for ${makeAutomations.duration(a.stayAfterSec)}`}` : ''} -> ${actionsText(a)}, ${makeAutomations.scheduleText(a)}, ${a.offAfterSec === 0 ? 'never off' : `off after ${makeAutomations.duration(a.offAfterSec)}`}${a.enabled ? '' : ' (off)'}`;
 route('GET', '/api/automations', 'admin', async (req, res) => send(res, 200, db.automations.map(automationPublic)));
 route('POST', '/api/automations', 'admin', async (req, res, { user }) => {
   if (db.automations.length >= 100) throw new HttpError(409, 'At most 100 automations');

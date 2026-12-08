@@ -2606,19 +2606,21 @@ async function loadAutomationSection() {
     }
     const v = a ? { ...a, minConfidence: Math.round(a.minConfidence * 100), actions: Array.isArray(a.actions) ? a.actions : [] }
       : { name: '', cameraId: cams[0].id, trigger: 'person', actions: choices.length ? [{ ...choices[0].act, action: 'on' }] : [], from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
+    v.schedule = { days: Array.isArray(v.days) && v.days.length ? v.days : [0, 1, 2, 3, 4, 5, 6], from: v.from, to: v.to };
     v.watch = { cameraId: v.cameraId, trigger: v.trigger || 'person', motion: v.motion || 'stay', object: v.object || 'person', activity: v.activity || '', zone: v.zone, stayAfterSec: v.stayAfterSec || 120 };
     formDialog(a ? 'Edit automation' : 'Add automation', [
       { name: 'name', label: 'Name', required: true, placeholder: 'Gate light at night, or Kitchen stove' },
       { name: 'watch', label: 'When', type: 'custom', render: (w) => watchPicker(cams, w) },
       { name: 'actions', label: 'Devices and scenes', type: 'custom', render: (acts) => deviceActionList(choices, acts, devError), hint: 'On: switched off again after the time below without a person (area: with nothing in the area). Off: switched off and stays off. Off when empty / Run when empty (area rules): when no one is in the area for the Switch off after time, for example the air conditioner of an empty room. Scene: a Tap-to-Run scene of the app, run once per detection. No device: the automation only records its detections.' },
-      { name: 'from', label: 'From', type: 'time', required: true, hint: `Server time (${det.timeZone}). From 19:00 to 07:00 crosses midnight. Same From and To: all day. Outside these hours nothing is switched.` },
-      { name: 'to', label: 'To', type: 'time', required: true },
+      { name: 'schedule', label: 'Days and hours', type: 'custom', render: schedulePicker, hint: `Server time (${det.timeZone}). Outside these days and hours nothing is switched. Hours that cross midnight (Fri 19:00-07:00) count for the day they start: Saturday 02:00 belongs to Friday.` },
       { name: 'offAfterSec', label: 'Switch off after (seconds without a person)', type: 'number', required: true, hint: '0 = never: devices set to On stay on. 10-14400: 60 = 1 minute, 300 = 5 minutes. For the devices set to On. A person who stands still is not seen as moving: very short times can switch off while someone is there.' },
       { name: 'minConfidence', label: 'Minimum confidence (%)', type: 'number', required: true, hint: '30-95. Higher: fewer false alarms, but people far away can be missed.' },
       { name: 'enabled', label: 'Enabled', type: 'checkbox' },
     ], v, async (out) => {
       const w = out.watch;
-      const body = { name: out.name, cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'area' ? { object: w.object, motion: w.motion, activity: w.activity, zone: w.zone, stayAfterSec: w.motion === 'move' ? 0 : Number(w.stayAfterSec) } : {}), actions: out.actions, from: out.from, to: out.to, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
+      if (out.schedule.same) throw new Error('From and To are the same: tick All day instead');
+      delete out.schedule.same;
+      const body = { name: out.name, cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'area' ? { object: w.object, motion: w.motion, activity: w.activity, zone: w.zone, stayAfterSec: w.motion === 'move' ? 0 : Number(w.stayAfterSec) } : {}), actions: out.actions, ...out.schedule, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
       if (a) await api('PUT', `/api/automations/${a.id}`, body); else await api('POST', '/api/automations', body);
       toast('Automation saved.', 'ok');
       loadAutomationSection();
@@ -2651,12 +2653,12 @@ async function loadAutomationSection() {
     h('div', { class: 'section-head' }, h('h3', {}, 'Rules'), h('button', { class: 'btn primary', type: 'button', onclick: () => automationDialog(null) }, 'Add automation')),
     autos.length
       ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
-        h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Devices and scenes', 'Hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
+        h('thead', {}, h('tr', {}, ['Name', 'Camera', 'Devices and scenes', 'Days and hours', 'Switch off after', 'Min. confidence', 'State', ''].map((x) => h('th', {}, x)))),
         h('tbody', {}, autos.map((a) => h('tr', {},
           h('td', {}, a.name),
           h('td', {}, a.camera, a.trigger === 'area' && h('div', { title: a.motion === 'move' ? `A ${a.object} moves in the area` : `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object || 'person'}, ${a.motion === 'move' ? 'moving' : duration(a.stayAfterSec)}`), a.check && h('div', { class: 'muted', title: 'What the detector sent at the last check' }, h('small', {}, areaCheckText(a))))),
           h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: ${x.when === 'empty' ? 'Run when empty' : 'Run'}` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : x.action === 'offEmpty' ? 'Off when empty' : 'On'}`)) : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
-          h('td', {}, a.from === a.to ? 'All day' : `${a.from}-${a.to}`),
+          h('td', {}, h('div', {}, daysText(a.days)), h('div', { class: 'muted' }, a.from === a.to ? 'All day' : `${a.from}-${a.to}`)),
           h('td', {}, a.offAfterSec === 0 ? 'Never' : duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
           h('td', {}, h('span', { class: 'chip ' + (a.enabled ? 'ok' : 'dim') }, a.enabled ? 'On' : 'Off')),
           h('td', { class: 'actions' },
@@ -2675,6 +2677,55 @@ async function loadAutomationSection() {
 // What starts an automation: the camera, and "a person moves" or "stays in an
 // area" (a moving person, or a vehicle, in an area of the picture for N
 // seconds, with an activity name). The area is drawn on the live picture.
+// Days: 0 = Sunday ... 6 = Saturday (the order of Date.getDay()).
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAY_PRESETS = { every: [0, 1, 2, 3, 4, 5, 6], weekdays: [1, 2, 3, 4, 5], weekend: [0, 6] };
+function daysText(days) {
+  const d = [...new Set(Array.isArray(days) && days.length ? days : DAY_PRESETS.every)].sort();
+  const key = d.join(',');
+  if (key === DAY_PRESETS.every.join(',')) return 'Every day';
+  if (key === DAY_PRESETS.weekdays.join(',')) return 'Weekdays';
+  if (key === DAY_PRESETS.weekend.join(',')) return 'Weekend';
+  return [...d.filter((x) => x), ...d.filter((x) => !x)].map((x) => DAY_NAMES[x]).join(', ');
+}
+
+// Days (Every day, Weekdays, Weekend or chosen days) and hours (or All day).
+function schedulePicker(v) {
+  let days = new Set(v.days);
+  const preset = h('select', { 'aria-label': 'Days' },
+    h('option', { value: 'every' }, 'Every day'),
+    h('option', { value: 'weekdays' }, 'Weekdays (Mon-Fri)'),
+    h('option', { value: 'weekend' }, 'Weekend (Sat, Sun)'),
+    h('option', { value: 'custom' }, 'Choose days'));
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const dayBtns = order.map((d) => h('button', { type: 'button', class: 'btn small', 'aria-pressed': 'false', onclick: () => {
+    if (days.has(d)) { if (days.size > 1) days.delete(d); } else days.add(d);
+    draw();
+  } }, DAY_NAMES[d]));
+  const draw = () => {
+    const key = [...days].sort().join(',');
+    preset.value = Object.keys(DAY_PRESETS).find((k) => DAY_PRESETS[k].join(',') === key) || 'custom';
+    order.forEach((d, i) => { dayBtns[i].classList.toggle('on', days.has(d)); dayBtns[i].setAttribute('aria-pressed', String(days.has(d))); });
+  };
+  preset.onchange = () => { if (DAY_PRESETS[preset.value]) days = new Set(DAY_PRESETS[preset.value]); draw(); };
+  const allDay = h('input', { type: 'checkbox', checked: v.from === v.to });
+  const from = h('input', { type: 'time', required: true, 'aria-label': 'From', value: v.from === v.to ? '19:00' : v.from });
+  const to = h('input', { type: 'time', required: true, 'aria-label': 'To', value: v.from === v.to ? '07:00' : v.to });
+  const times = h('div', { class: 'sched-times' }, h('span', {}, 'From'), from, h('span', {}, 'to'), to);
+  const showTimes = () => { times.hidden = allDay.checked; from.required = to.required = !allDay.checked; };
+  allDay.onchange = showTimes;
+  draw(); showTimes();
+  const el = h('div', { class: 'sched' },
+    preset,
+    h('div', { class: 'sched-days', role: 'group', 'aria-label': 'Days' }, dayBtns),
+    h('label', { class: 'check' }, allDay, h('span', {}, 'All day')),
+    times);
+  return {
+    el,
+    get: () => ({ days: [...days].sort(), from: allDay.checked ? '00:00' : from.value, to: allDay.checked ? '00:00' : to.value, same: !allDay.checked && from.value === to.value }),
+  };
+}
+
 function watchPicker(cams, w) {
   const camera = h('select', { 'aria-label': 'Camera' }, cams.map((c) => h('option', { value: c.id, selected: c.id === w.cameraId }, c.name + (c.enabled ? '' : ' (disabled)'))));
   const when = w.trigger !== 'area' ? 'person' : w.motion === 'move' ? 'move' : 'stay';

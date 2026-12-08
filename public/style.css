@@ -485,3 +485,11 @@ dialog.area-wide { width: min(1280px, calc(100vw - 24px)); max-height: calc(100v
 .act-row > span select { width: 100%; }
 .act-run { display: inline-block; padding: 0 8px; }
 .act-run[hidden], .act-row select[hidden] { display: none; }
+
+/* Days and hours of an automation rule */
+.sched { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.sched-days { display: flex; flex-wrap: wrap; gap: 4px; }
+.sched-days .btn { min-width: 46px; }
+.sched-times { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sched-times input { width: auto; }
+.sched-times[hidden] { display: none; }

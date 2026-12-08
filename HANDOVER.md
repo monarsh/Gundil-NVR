@@ -266,6 +266,11 @@ errors (warnings for the trust code are known).
       `[..., score, moving]` like persons. `areaEditor`: SVG dotted polygon, handles, Clear,
       Whole picture, Full screen (`.area-full`, keeps the video's aspect via `--ar`; Esc leaves
       it); the dialog gets `.area-wide` while an area is shown.
+    - Portal 1.6.0, rule days (owner: day, all day, weekday, weekend): `days` = array of
+      0-6 (0 = Sunday, `Date.getDay()`), missing = every day. `inSchedule(a, date)` in
+      automations.js = `inHours` + day; an overnight range (19:00-07:00) after midnight counts
+      for the previous day. All day = From and To both 00:00 (the form's **All day** tick).
+      UI: `schedulePicker` (preset select + day buttons + All day + From/To), `daysText`.
     - Portal 1.5.0, "when empty" (owner: switch the air conditioner off when no one is in
       the room): device `action: 'offEmpty'`, scene `when: 'empty'`, area rules only
       (`automationFields` refuses them on person rules). `empties` Map per rule
@@ -616,7 +621,7 @@ scripts/deploy.sh user@server
 
 Everything requested is done and pushed to `main`.
 
-**Portal releases:** `portal-v1.5.0` is published (2026-12-07; Off when empty). `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
+**Portal releases:** `portal-v1.6.0` is published (2026-12-08; rule days: weekdays, weekend, chosen days, All day). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
 grouped log filter, area fix. 1.3.0 and 1.3.1 were never released.
 
 **Recorder releases:**

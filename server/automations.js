@@ -101,6 +101,32 @@ function inHours(from, to, date = new Date()) {
   return f < t ? cur >= f && cur < t : cur >= f || cur < t;
 }
 
+// Days: 0 = Sunday ... 6 = Saturday. No list (old rules) = every day.
+const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const ruleDays = (a) => (Array.isArray(a.days) && a.days.length ? a.days : ALL_DAYS);
+function daysText(days) {
+  const d = [...new Set(Array.isArray(days) && days.length ? days : ALL_DAYS)].sort();
+  const key = d.join('');
+  if (key === '0123456') return 'Every day';
+  if (key === '12345') return 'Weekdays';
+  if (key === '06') return 'Weekend';
+  return [...d.filter((x) => x), ...d.filter((x) => !x)].map((x) => DAY_NAMES[x]).join(', ');
+}
+
+// Is `date` within the rule's days and hours? Hours that cross midnight
+// (Fri 19:00-07:00) belong to the day they start: Saturday 02:00 is Friday's.
+function inSchedule(a, date = new Date()) {
+  if (!inHours(a.from, a.to, date)) return false;
+  const f = minutes(a.from); const t = minutes(a.to);
+  const cur = date.getHours() * 60 + date.getMinutes();
+  const overnight = f !== null && t !== null && f > t && cur < t;
+  const day = (date.getDay() + (overnight ? 6 : 0)) % 7;
+  return ruleDays(a).includes(day);
+}
+
+const scheduleText = (a) => `${daysText(a.days)}, ${a.from === a.to ? 'all day' : `${a.from}-${a.to}`}`;
+
 // "When empty" actions: a device set to Off when empty (action 'offEmpty') or a
 // scene with when 'empty' runs once when the rule's area has had nothing in it
 // for offAfterSec (an air conditioner when no one is in the room).
@@ -207,10 +233,10 @@ function create({ db, store, activity, detections, tuya, watching = () => true }
   async function runActions(a, ep, cam, now) {
     const acts = Array.isArray(a.actions) ? a.actions : [];
     if (!acts.length) return;
-    if (!inHours(a.from, a.to)) {
+    if (!inSchedule(a, new Date(now))) {
       if (!ep.noted.has(a.id)) {
         ep.noted.add(a.id);
-        detections.addAction(ep.id, `${a.name}: nothing switched (outside ${a.from}-${a.to})`);
+        detections.addAction(ep.id, `${a.name}: nothing switched (outside ${scheduleText(a)})`);
       }
       return;
     }
@@ -341,7 +367,7 @@ function create({ db, store, activity, detections, tuya, watching = () => true }
       // Not watched (detection off, detector down, camera offline): not known to be empty.
       if (!e || !db.detection.enabled || !watching(a.cameraId)) { if (!e || !e.fired) empties.set(a.id, (e = { lastIn: now, fired: !!(e && e.fired) })); continue; }
       const waitSec = Number.isInteger(a.offAfterSec) && a.offAfterSec > 0 ? a.offAfterSec : 300;
-      if (e.fired || now - e.lastIn < waitSec * 1000 || (e.retryAt && now < e.retryAt) || !inHours(a.from, a.to)) continue;
+      if (e.fired || now - e.lastIn < waitSec * 1000 || (e.retryAt && now < e.retryAt) || !inSchedule(a, new Date(now))) continue;
       const cam = db.cameras.find((c) => c.id === a.cameraId) || { name: '?' };
       const why = `no one in ${a.name} (${cam.name}) for ${duration(Math.round((now - e.lastIn) / 1000))}`;
       let failed = false;
@@ -393,4 +419,4 @@ function create({ db, store, activity, detections, tuya, watching = () => true }
   return { handleEvent, tick, allOff, areasNow, areaCheck, devicesOn: () => Object.values(devicesOn()) };
 }
 
-module.exports = { create, inHours, minutes, duration, inArea, overlap, zonePoints, polyArea, OBJECTS, AREA_GAP_MS };
+module.exports = { create, inHours, inSchedule, daysText, scheduleText, ALL_DAYS, minutes, duration, inArea, overlap, zonePoints, polyArea, OBJECTS, AREA_GAP_MS };

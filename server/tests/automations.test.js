@@ -396,3 +396,28 @@ test('a scene runs once per detection', async () => {
   assert.deepStrictEqual(s.eps[0].actions, ['Scene Kitchen mode ran']);
   assert.ok(s.logs.some((l) => l.action === 'Scene run'));
 });
+
+test('days: weekdays, weekend, every day and overnight hours', () => {
+  const { inSchedule, daysText } = require('../automations');
+  const at = (y, m, d, hh, mm = 0) => new Date(y, m - 1, d, hh, mm);
+  // 2026-12-04 is a Friday, 12-05 Saturday, 12-07 Monday.
+  const weekdays = { days: [1, 2, 3, 4, 5], from: '00:00', to: '00:00' };
+  assert.equal(inSchedule(weekdays, at(2026, 12, 4, 12)), true);
+  assert.equal(inSchedule(weekdays, at(2026, 12, 5, 12)), false);
+  const weekend = { days: [0, 6], from: '08:00', to: '18:00' };
+  assert.equal(inSchedule(weekend, at(2026, 12, 5, 9)), true);
+  assert.equal(inSchedule(weekend, at(2026, 12, 5, 19)), false);
+  assert.equal(inSchedule(weekend, at(2026, 12, 7, 9)), false);
+  // Friday night 19:00-07:00: Saturday 02:00 belongs to Friday.
+  const fridayNight = { days: [5], from: '19:00', to: '07:00' };
+  assert.equal(inSchedule(fridayNight, at(2026, 12, 4, 20)), true);
+  assert.equal(inSchedule(fridayNight, at(2026, 12, 5, 2)), true);
+  assert.equal(inSchedule(fridayNight, at(2026, 12, 5, 20)), false);
+  assert.equal(inSchedule(fridayNight, at(2026, 12, 4, 2)), false);
+  // Old rules without days: every day.
+  assert.equal(inSchedule({ from: '00:00', to: '00:00' }, at(2026, 12, 6, 3)), true);
+  assert.equal(daysText(undefined), 'Every day');
+  assert.equal(daysText([5, 1, 2, 3, 4]), 'Weekdays');
+  assert.equal(daysText([6, 0]), 'Weekend');
+  assert.equal(daysText([0, 1, 3]), 'Mon, Wed, Sun');
+});
