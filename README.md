@@ -418,7 +418,7 @@ An automation can watch an area of the picture instead of the whole camera. In
    (**Done** or Esc goes back). The form is wide while an area is marked.
 3. Type the **Activity name**: for example Cooking, Laundry, Parked or Car
    passing. **Automations → Detections** and the activity log show this name.
-4. For **stays**: set **Stays for** (seconds in the area, default 120).
+4. For **stays**: set **Stays for** (seconds in the area, default 120, 1-3600).
 
 - **A person** counts when a person stays in the area for that time. A moving
   person starts it; then a person who stands still keeps it going. A person is
@@ -696,6 +696,12 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.8.2 (2026-12-09)
+
+- Area rules: **Stays for** can now be 1-3600 seconds (before 10-3600). The AI
+  checks an area every 2 seconds, so a very short time counts at the second
+  sighting.
 
 ### Portal 1.8.1 (2026-12-09)
 

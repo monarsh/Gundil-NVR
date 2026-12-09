@@ -266,6 +266,19 @@ test('area: Ends after of the rule ends the detection sooner', async (t) => {
   assert.strictEqual(s.eps.length, 2, 'the next passage is a new detection');
 });
 
+test('area: Stays for of a few seconds counts at the next check', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const s = areaSetup({ object: 'vehicle', activity: 'Parked', stayAfterSec: 3 });
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [car] });
+  assert.strictEqual(s.eps.length, 0);
+  t.mock.timers.tick(2_000);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [car] });
+  assert.strictEqual(s.eps.length, 0, 'not yet: 2 s');
+  t.mock.timers.tick(2_000);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [car] });
+  assert.strictEqual(s.eps.length, 1);
+});
+
 test('a person detection names its enabled rules only', async () => {
   const s = setup();
   s.db.automations.push({ ...s.db.automations[0], id: 'a2', name: 'Old rule', enabled: false });

@@ -1722,7 +1722,7 @@ function automationFields(body) {
     const motion = body.motion === 'move' ? 'move' : 'stay';
     const activity = text(body.activity, 'Activity name', { max: 30 });
     const stayAfterSec = motion === 'move' ? 0 : Number(body.stayAfterSec);
-    if (motion === 'stay' && (!Number.isInteger(stayAfterSec) || stayAfterSec < 10 || stayAfterSec > 3600)) throw new HttpError(400, 'Stays for must be 10-3600 seconds');
+    if (motion === 'stay' && (!Number.isInteger(stayAfterSec) || stayAfterSec < 1 || stayAfterSec > 3600)) throw new HttpError(400, 'Stays for must be 1-3600 seconds');
     const endAfterSec = body.endAfterSec === undefined ? 120 : Number(body.endAfterSec);
     if (!Number.isInteger(endAfterSec) || endAfterSec < 10 || endAfterSec > 3600) throw new HttpError(400, 'Ends after must be 10-3600 seconds');
     Object.assign(out, { object: body.object, motion, activity, zone: { points }, stayAfterSec, endAfterSec });
