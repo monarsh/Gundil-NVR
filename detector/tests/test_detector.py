@@ -305,3 +305,70 @@ class LargeModelTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(d.shutil.which("ffmpeg") and d.shutil.which("ffprobe"), "needs ffmpeg")
+class VideoDecodingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import subprocess
+        import tempfile
+        cls.dir = tempfile.mkdtemp()
+        cls.video = os.path.join(cls.dir, "cam.mp4")
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=15",
+                        "-t", "30", "-c:v", "libx264", "-y", cls.video], check=True)
+
+    def test_ffmpeg_frames_are_whole_and_writable(self):
+        class Plain(d.GpuVideo):
+            HWACCEL = []  # the same pipe without the GPU
+        v = Plain(self.video, 2)
+        try:
+            f = v.read(2, d.threading.Event())
+            self.assertEqual((240, 320, 3), f.shape)
+            f[0, 0] = 1  # the snapshot draws on it
+            self.assertEqual("", v.failed())
+            self.assertIsNone(v.read(3, d.threading.Event()))  # a new FPS: open again
+        finally:
+            v.close()
+
+    def test_gpu_decoding_without_a_gpu_says_why(self):
+        if os.path.exists("/dev/nvidia0"):
+            self.skipTest("this machine has a GPU")
+        v = d.GpuVideo(self.video, 2)
+        try:
+            self.assertIsNone(v.read(2, d.threading.Event()))
+            self.assertTrue(v.failed())
+        finally:
+            v.close()
+
+    def test_worker_falls_back_to_cpu_decoding(self):
+        if os.path.exists("/dev/nvidia0"):
+            self.skipTest("this machine has a GPU")
+
+        class GpuModel(FakeModel):
+            on_gpu = True
+
+        class FakeApp:
+            model = GpuModel([])
+            fps = 2
+            hw_decode = True
+
+            def send_event(self, *a):
+                pass
+
+        old = d.RTSP_BASE
+        d.RTSP_BASE = self.dir
+        try:
+            w = d.CameraWorker({"cameraId": "c1", "name": "Gate", "path": "cam.mp4", "minConfidence": 0.6}, FakeApp())
+            w.start()
+            for _ in range(100):
+                if w.status()["decoder"] == "cpu":
+                    break
+                d.time.sleep(0.1)
+            st = w.status()
+            w.stop()
+            w.join(5)
+        finally:
+            d.RTSP_BASE = old
+        self.assertEqual("cpu", st["decoder"])
+        self.assertTrue(st["decodeError"])

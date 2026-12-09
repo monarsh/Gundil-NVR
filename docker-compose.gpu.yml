@@ -1,12 +1,15 @@
 # NVIDIA GPU for the person detector. scripts/remote-deploy.sh adds this file
 # (COMPOSE_FILE in .env) when .env has DETECTOR_GPU=1. The server needs the
 # NVIDIA driver and the NVIDIA Container Toolkit.
+# "video" gives the container NVDEC, for GPU video decoding.
 services:
   detector:
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
     deploy:
       resources:
         reservations:
           devices:
             - driver: nvidia
               count: all
-              capabilities: [gpu]
+              capabilities: [gpu, compute, utility, video]

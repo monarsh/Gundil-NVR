@@ -563,6 +563,12 @@ and needs more memory to build.
 6. **Choose the GPU.** **Automations → AI processing: GPU**, then
    **Save**. The status line shows **Running on GPU: <name>**. A warning means
    the detector runs on the CPU; it says why.
+7. **Video decoding.** With the AI on the GPU, the GPU also decodes the
+   video (NVDEC), which takes most CPU work off the detector. The status line
+   shows **Video decoding: N camera(s) on the GPU**. When the GPU cannot decode a
+   camera (for example an old GPU and H.265 video), that camera is decoded on
+   the CPU and a warning says why. Check the GPU decoder is busy with
+   `nvidia-smi dmon -s u` (the **dec** column).
 
 To go back to the CPU, choose **CPU** on the Automations page. To also remove the GPU
 image, set `DETECTOR_GPU=0` and deploy again.
@@ -696,6 +702,14 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.11.0 (2026-12-09)
+
+- Detector: GPU video decoding. With the AI on the GPU (`DETECTOR_GPU=1`), the
+  GPU now also decodes the camera video, so the detector uses much less CPU.
+  A camera the GPU cannot decode is decoded on the CPU, with a warning on the
+  Automations page. Deploy again on GPU servers (the detector image now has
+  ffmpeg, and the GPU gets video access).
 
 ### Portal 1.10.0 (2026-12-09)
 

@@ -21,6 +21,11 @@ Per camera, a few frames per second:
      look for cars, motorcycles, buses, trucks and cats, moving or still. They
      come in the "vehicles" list, with their COCO class.
 
+Video decoding: on the CPU with OpenCV. When the AI runs on the GPU and the
+image has ffmpeg with NVIDIA decoding (DETECTOR_GPU=1), ffmpeg decodes on the
+GPU (NVDEC) and hands over only the frames per second the AI needs. When that
+fails for a camera, it goes back to the CPU and reports why.
+
 Environment:
   PORTAL_URL      http://app:3000
   DETECTOR_TOKEN  shared secret with the portal (required)
@@ -394,6 +399,126 @@ def snapshot_jpeg(frame, box, persons=(), zones=(), vehicles=()):
     return buf.tobytes() if ok else b""
 
 
+def hw_decode_available():
+    """Does this image have ffmpeg with NVIDIA (CUDA) decoding? (The GPU itself is tried per camera.)"""
+    if not shutil.which("ffmpeg"):
+        return False
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-hwaccels"], capture_output=True, text=True, timeout=10)
+        return "cuda" in out.stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+class CpuVideo:
+    """OpenCV decodes every frame on the CPU; frames are taken at the set FPS."""
+
+    decoder = "cpu"
+
+    def __init__(self, url):
+        self.cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
+        self.next_at = 0.0
+
+    def opened(self):
+        return self.cap.isOpened()
+
+    def read(self, fps, stop):
+        """The next frame at fps, or None when the stream stopped."""
+        while not stop.is_set():
+            if not self.cap.grab():
+                return None
+            now = time.monotonic()
+            if now < self.next_at:
+                continue
+            self.next_at = now + 1.0 / max(1, fps)
+            ok, frame = self.cap.retrieve()
+            if ok and frame is not None:
+                return frame
+        return None
+
+    def close(self):
+        self.cap.release()
+
+
+class GpuVideo:
+    """ffmpeg decodes on the GPU (NVDEC) and sends fps frames per second as raw BGR."""
+
+    decoder = "gpu"
+    FIRST_FRAME_SEC = 20  # no frame in this time: GPU decoding does not work here
+    HWACCEL = ["-hwaccel", "cuda"]
+    # ffmpeg can go on decoding on the CPU after one of these: that is no GPU decoding.
+    HW_FAILED = ("hwaccel initialisation returned error", "Failed setup for format cuda", "Device creation failed", "Hardware device setup failed")
+
+    def __init__(self, url, fps):
+        self.fps = fps
+        self.proc = None
+        self.error = ""
+        self.errors = []
+        self.got_frame = False
+        self.hw_failed = ""
+        rtsp = ["-rtsp_transport", "tcp"] if url.startswith("rtsp") else []
+        try:
+            probe = subprocess.run(["ffprobe", "-v", "error", *rtsp, "-select_streams", "v:0",
+                                    "-show_entries", "stream=width,height", "-of", "csv=p=0", url],
+                                   capture_output=True, text=True, timeout=20)
+            self.w, self.h = (int(x) for x in probe.stdout.strip().splitlines()[0].split(",")[:2])
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+            self.error = "cannot open the stream (camera offline?)"
+            return
+        self.proc = subprocess.Popen(
+            ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", *self.HWACCEL, *rtsp,
+             "-i", url, "-an", "-vf", f"fps={max(1, fps)},scale={self.w}:{self.h}", "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        threading.Thread(target=self._stderr, daemon=True).start()
+        self.started = time.monotonic()
+
+    def _stderr(self):
+        for line in self.proc.stderr:  # keep the last lines for the reason of a failure
+            text = line.decode(errors="replace").strip()
+            self.errors = (self.errors + [text])[-5:]
+            if not self.hw_failed and any(k in text for k in self.HW_FAILED):
+                self.hw_failed = text
+
+    def opened(self):
+        return self.proc is not None
+
+    def read(self, fps, stop):
+        if fps != self.fps:
+            return None  # a new FPS: open again
+        size = self.w * self.h * 3
+        timer = None
+        if not self.got_frame:  # a GPU that cannot decode often just hangs: stop waiting
+            timer = threading.Timer(self.FIRST_FRAME_SEC, self.proc.kill)
+            timer.start()
+        buf = bytearray(size)  # writable: the snapshot draws on the frame
+        try:
+            n = self.proc.stdout.readinto(buf)
+        finally:
+            if timer:
+                timer.cancel()
+        if n < size or self.hw_failed:
+            return None
+        self.got_frame = True
+        return np.frombuffer(buf, np.uint8).reshape(self.h, self.w, 3)
+
+    def failed(self):
+        """Why GPU decoding does not work here, or "" (the stream itself may just have stopped)."""
+        if self.hw_failed:
+            return self.hw_failed
+        return "" if self.got_frame else self.reason()
+
+    def reason(self):
+        return next((e for e in reversed(self.errors) if e), "") or f"no picture in {self.FIRST_FRAME_SEC} s"
+
+    def close(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.kill()
+            try:
+                self.proc.wait(5)
+            except subprocess.SubprocessError:
+                pass
+
+
 class CameraWorker(threading.Thread):
     def __init__(self, cam, app):
         super().__init__(daemon=True, name=f"cam-{cam['cameraId']}")
@@ -401,42 +526,57 @@ class CameraWorker(threading.Thread):
         self.app = app
         self.stop_event = threading.Event()
         self.state, self.error, self.rate = "starting", "", 0.0
+        self.decoder, self.decode_error = "", ""  # "gpu"/"cpu"; why GPU decoding is not used
+        self.video = None
 
     def stop(self):
         self.stop_event.set()
+        v = self.video
+        if v is not None and isinstance(v, GpuVideo):
+            v.close()  # a blocked read returns at once
 
     def status(self):
-        return {"state": self.state, "error": self.error, "fps": round(self.rate, 1)}
+        return {"state": self.state, "error": self.error, "fps": round(self.rate, 1), "decoder": self.decoder, "decodeError": self.decode_error}
+
+    def want_gpu_decoding(self):
+        m = self.app.model
+        return bool(m is not None and m.on_gpu and self.app.hw_decode and not self.decode_error)
 
     def run(self):
         backoff = 2
         url = f"{RTSP_BASE}/{self.cam['path']}"
         while not self.stop_event.is_set():
             self.state, self.error = "connecting", ""
-            cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
-            if not cap.isOpened():
-                self.state, self.error = "error", "cannot open the stream (camera offline?)"
+            gpu = self.want_gpu_decoding()
+            video = self.video = GpuVideo(url, self.app.fps) if gpu else CpuVideo(url)
+            if not video.opened():
+                self.state, self.error = "error", getattr(video, "error", "") or "cannot open the stream (camera offline?)"
+                video.close()
                 self.stop_event.wait(backoff)
                 backoff = min(60, backoff * 2)
                 continue
             backoff = 2
-            self.state = "running"
+            self.state, self.decoder = "running", video.decoder
             analyzer = Analyzer(self.app.model, self.cam["minConfidence"], vehicles=bool(self.cam.get("vehicles")), areas=bool(self.cam.get("areas")))
-            next_at, done, since = 0.0, 0, time.monotonic()
+            done, since = 0, time.monotonic()
             while not self.stop_event.is_set():
-                if not cap.grab():
-                    self.state, self.error = "error", "the stream stopped"
+                frame = video.read(self.app.fps, self.stop_event)
+                if frame is None:
+                    if gpu and video.fps != self.app.fps:
+                        pass  # a new FPS: open again
+                    elif gpu and video.failed() and not self.stop_event.is_set():
+                        # GPU decoding does not work for this camera: use the CPU.
+                        self.decode_error = video.failed()[:300]
+                        log.warning("%s: GPU video decoding failed (%s); decoding on the CPU", self.cam["name"], self.decode_error)
+                    else:
+                        self.state, self.error = "error", "the stream stopped"
                     break
                 now = time.monotonic()
-                if now < next_at:
-                    continue
-                next_at = now + 1.0 / max(1, self.app.fps)
-                ok, frame = cap.retrieve()
-                if not ok or frame is None:
-                    continue
                 analyzer.model = self.app.model  # follows a CPU/GPU switch
                 if analyzer.model is None or self.stop_event.is_set():
                     break  # detection turned off while this frame was read
+                if gpu and not analyzer.model.on_gpu:
+                    break  # the AI moved to the CPU: decode on the CPU too
                 try:
                     hit = analyzer.analyse(frame)
                 except Exception as e:  # noqa: BLE001 - keep the camera running
@@ -453,7 +593,10 @@ class CameraWorker(threading.Thread):
                                             persons_json(persons, frame.shape), persons_json(vehicles, frame.shape))
                     except Exception as e:  # noqa: BLE001 - keep the camera running
                         log.warning("%s: event not sent: %s", self.cam["name"], e)
-            cap.release()
+            video.close()
+            self.video = None
+            if self.decode_error and gpu:
+                continue  # straight to the CPU
             self.stop_event.wait(2)
         self.state = "stopped"
 
@@ -480,6 +623,7 @@ class App:
         self.model_error = ""
         self.gpu = None  # (available, name), probed once
         self.cpu_meter = CpuMeter()
+        self.hw_decode = hw_decode_available()
         self.cpu_limit = cpu_limit()
 
     def send_event(self, camera_id, confidence, jpeg, persons=(), vehicles=()):

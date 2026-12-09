@@ -301,6 +301,16 @@ errors (warnings for the trust code are known).
       `gpuPercent`/`gpuMemUsed`/`gpuMemTotal` (nvidia-smi, whole card). The portal keeps
       numbers only (`detectorUsage`) in `status.usage` of GET /api/detection; the dashboard
       shows the tiles to admins when detection is on and the detector is online.
+    - Portal 1.11.0 (owner: add GPU video decoding): `GpuVideo` runs ffmpeg `-hwaccel cuda`
+      (ffprobe for the size, then `fps=N,scale=WxH`, raw BGR on a pipe); `CpuVideo` is the
+      old OpenCV path. Used when the model is on the GPU and `ffmpeg -hwaccels` has cuda
+      (GPU image only: Dockerfile installs Debian's ffmpeg when GPU=1). Falls back to the
+      CPU per camera when no frame comes in 20 s or stderr shows a hwaccel failure (ffmpeg
+      can go on in software after "Failed setup for format cuda"); `decodeError` stays until
+      the worker restarts. Camera status has `decoder`/`decodeError`; the Automations status
+      shows them. docker-compose.gpu.yml: capabilities [gpu, compute, utility, video] and
+      NVIDIA_DRIVER_CAPABILITIES (video = NVDEC). Tested without a GPU only (the fallback,
+      and the ffmpeg pipe without -hwaccel); not yet on a real NVIDIA GPU.
     - Portal 1.6.0, rule days (owner: day, all day, weekday, weekend): `days` = array of
       0-6 (0 = Sunday, `Date.getDay()`), missing = every day. `inSchedule(a, date)` in
       automations.js = `inHours` + day; an overnight range (19:00-07:00) after midnight counts
@@ -658,7 +668,7 @@ scripts/deploy.sh user@server
 
 Everything requested is done and pushed to `main`.
 
-**Portal releases:** `portal-v1.10.0` is published (2026-12-09; detector CPU and GPU on the dashboard). `portal-v1.9.0`: area AI every 1 s. `portal-v1.8.2`: Stays for from 1 s. `portal-v1.8.1`: rule name on detections, disabled rule ends its area. `portal-v1.8.0`: Ends after for area rules. `portal-v1.7.4`: parked car not moving. `portal-v1.7.3`: Enabled tick name. `portal-v1.7.2`: enable tick in the rules table. `portal-v1.7.1`: Copy a rule. `portal-v1.7.0`: no rule name, drag to reorder rules. `portal-v1.6.1`: rule hours All day / Day / Night / Choose hours. `portal-v1.6.0`: rule days (weekdays, weekend, chosen days). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
+**Portal releases:** `portal-v1.11.0` is published (2026-12-09; GPU video decoding). `portal-v1.10.0`: detector CPU and GPU on the dashboard. `portal-v1.9.0`: area AI every 1 s. `portal-v1.8.2`: Stays for from 1 s. `portal-v1.8.1`: rule name on detections, disabled rule ends its area. `portal-v1.8.0`: Ends after for area rules. `portal-v1.7.4`: parked car not moving. `portal-v1.7.3`: Enabled tick name. `portal-v1.7.2`: enable tick in the rules table. `portal-v1.7.1`: Copy a rule. `portal-v1.7.0`: no rule name, drag to reorder rules. `portal-v1.6.1`: rule hours All day / Day / Night / Choose hours. `portal-v1.6.0`: rule days (weekdays, weekend, chosen days). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
 grouped log filter, area fix. 1.3.0 and 1.3.1 were never released.
 
 **Recorder releases:**

@@ -3025,6 +3025,10 @@ function drawDetectorStatus(box, det) {
       det.enabled && st.online && h('small', { class: 'muted' }, cams.length ? `Watching ${cams.length} camera(s): ${count('running')} running${count('error') ? `, ${count('error')} with errors` : ''}` : 'No enabled automation: no camera is watched')),
     !switching && det.processor === 'gpu' && st.online && st.device && !st.device.startsWith('GPU')
       && h('div', { class: 'banner' }, `GPU chosen, but the AI runs on the CPU${st.gpuError ? `: ${st.gpuError}` : '.'}`),
+    // Video decoding per camera: on the GPU (NVDEC) when the AI runs there and it works.
+    det.enabled && st.online && cams.some((c) => c.decoder) && h('small', { class: 'muted' }, `Video decoding: ${[['gpu', 'GPU'], ['cpu', 'CPU']].map(([k, l]) => [cams.filter((c) => c.decoder === k).length, l]).filter(([n]) => n).map(([n, l]) => `${n} camera(s) on the ${l}`).join(', ')}`),
+    det.enabled && st.online && st.device.startsWith('GPU') && cams.some((c) => c.decodeError)
+      && h('div', { class: 'banner' }, `GPU video decoding failed for ${cams.filter((c) => c.decodeError).length} camera(s); they are decoded on the CPU: ${cams.find((c) => c.decodeError).decodeError}`),
     (det.areas || []).length > 0 && h('small', { class: 'muted' }, 'Now: ' + det.areas.map((c) => `${c.activity} at ${c.name} (${c.count} ${c.object}${c.count === 1 ? '' : 's'} since ${new Date(c.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${c.counted ? '' : ', not counted yet'})`).join(', ')),
     det.devicesOn.length > 0 && h('small', { class: 'muted' }, 'Switched on now: ' + det.devicesOn.map((l) => `${l.name} (off at ${new Date(l.offAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`).join(', ')),
   ].filter(Boolean));
