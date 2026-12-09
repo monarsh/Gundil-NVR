@@ -147,6 +147,52 @@ def gpu_probe():
     return bool(cuda and name), name
 
 
+def cpu_limit():
+    """The CPU cores this container may use (cgroup limit, e.g. DETECTOR_CPUS), else all cores."""
+    try:
+        with open("/sys/fs/cgroup/cpu.max") as f:  # cgroup v2: "100000 100000" or "max 100000"
+            quota, period = f.read().split()[:2]
+        if quota != "max":
+            return round(int(quota) / int(period), 2)
+    except (OSError, ValueError):
+        try:  # cgroup v1
+            with open("/sys/fs/cgroup/cpu/cpu.cfs_quota_us") as f:
+                quota = int(f.read())
+            with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us") as f:
+                period = int(f.read())
+            if quota > 0:
+                return round(quota / period, 2)
+        except (OSError, ValueError):
+            pass
+    return float(os.cpu_count() or 1)
+
+
+class CpuMeter:
+    """CPU use of this process (all its threads) since the last read, in % of one core."""
+
+    def __init__(self, clock=time.monotonic, cpu=time.process_time):
+        self.clock, self.cpu = clock, cpu
+        self.last = (clock(), cpu())
+
+    def read(self):
+        now, used = self.clock(), self.cpu()
+        (t0, c0), self.last = self.last, (now, used)
+        return round(max(0.0, (used - c0) / (now - t0) * 100), 1) if now > t0 else 0.0
+
+
+def gpu_usage():
+    """(utilization %, memory used MB, memory total MB) of the first GPU, or None.
+    For the whole card: other programs on the GPU count too."""
+    if not shutil.which("nvidia-smi"):
+        return None
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
+        util, used, total = (float(x) for x in out.stdout.strip().splitlines()[0].split(","))
+        return util, used, total
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
 def gpu_name():
     if not shutil.which("nvidia-smi"):
         return ""
@@ -433,6 +479,8 @@ class App:
         self.workers = {}
         self.model_error = ""
         self.gpu = None  # (available, name), probed once
+        self.cpu_meter = CpuMeter()
+        self.cpu_limit = cpu_limit()
 
     def send_event(self, camera_id, confidence, jpeg, persons=(), vehicles=()):
         body = {"cameraId": camera_id, "confidence": round(float(confidence), 3), "persons": list(persons), "vehicles": list(vehicles)}
@@ -455,7 +503,16 @@ class App:
             "gpuName": self.gpu[1],
             "gpuError": (m.gpu_error if m else "") or self.model_error,
             "cameras": {cid: w.status() for cid, w in self.workers.items()},
+            **self.usage(),
         }
+
+    def usage(self):
+        """CPU (% of one core, and the cores allowed) and, on the GPU, the card's use."""
+        out = {"cpuPercent": self.cpu_meter.read(), "cpuLimit": self.cpu_limit}
+        g = gpu_usage() if self.model is not None and self.model.on_gpu else None
+        if g:
+            out.update(gpuPercent=g[0], gpuMemUsed=g[1], gpuMemTotal=g[2])
+        return out
 
     def apply(self, conf):
         """Start/stop cameras and (re)load the model. True when the model changed."""

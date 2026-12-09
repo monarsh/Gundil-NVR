@@ -878,12 +878,22 @@ async function dashboardView(main) {
   let timer = null;
   cleanup = () => clearInterval(timer);
   async function load() {
-    const [groups, cams, status] = await Promise.all([api('GET', '/api/groups'), api('GET', '/api/cameras'), getStatus()]);
+    const [groups, cams, status, det] = await Promise.all([api('GET', '/api/groups'), api('GET', '/api/cameras'), getStatus(),
+      isAdmin() ? api('GET', '/api/detection').catch(() => null) : null]);
     if (!main.isConnected) return;
     const st = (c) => status.cameras[c.id] || { state: 'unknown', viewers: 0 };
     const count = (list, s) => list.filter((c) => st(c).state === s).length;
     const viewers = (list) => list.reduce((n, c) => n + st(c).viewers, 0);
-    const stat = (label, value, cls) => h('div', { class: 'stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value ' + cls }, String(value)));
+    const stat = (label, value, cls, sub, title) => h('div', { class: 'stat', title: title || '' }, h('div', { class: 'label' }, label), h('div', { class: 'value ' + cls }, String(value)), sub && h('div', { class: 'sub' }, sub));
+    // Detector CPU and GPU (admins, while person detection runs).
+    const level = (pct) => (pct >= 90 ? 'bad' : pct >= 70 ? 'warn' : 'ok');
+    const u = det && det.enabled && det.status.online ? det.status.usage || {} : null;
+    const cores = (n) => `${Math.round(n * 100) / 100} core${n === 1 ? '' : 's'}`;
+    const cpuOfLimit = u && Number.isFinite(u.cpuPercent) && u.cpuLimit ? Math.round(u.cpuPercent / u.cpuLimit) : null;
+    const detStats = u ? [
+      cpuOfLimit !== null && stat('Detector CPU', `${cpuOfLimit}%`, level(cpuOfLimit), `${Math.round(u.cpuPercent) / 100} of ${cores(u.cpuLimit)}`, 'The AI detector\'s CPU use, as a part of the CPU it may use (DETECTOR_CPUS). Near 100%: raise DETECTOR_CPUS or watch fewer cameras.'),
+      Number.isFinite(u.gpuPercent) && stat('Detector GPU', `${Math.round(u.gpuPercent)}%`, level(u.gpuPercent), Number.isFinite(u.gpuMemUsed) ? `${Math.round(u.gpuMemUsed)} / ${Math.round(u.gpuMemTotal)} MB memory` : '', 'Use of the whole graphics card: other programs on it count too.'),
+    ] : [];
     body.replaceChildren(
       pageHead('Dashboard', 'NVR overview'),
       status.gateway ? '' : h('div', { class: 'banner' }, 'The streaming gateway (MediaMTX) is not reachable. Cameras cannot be played until it is running.'),
@@ -894,7 +904,8 @@ async function dashboardView(main) {
         stat('Standby', count(cams, 'standby'), 'warn'),
         stat('Offline', count(cams, 'offline'), 'bad'),
         stat('Disabled', count(cams, 'disabled'), ''),
-        stat('Live viewers', viewers(cams), 'info')),
+        stat('Live viewers', viewers(cams), 'info'),
+        ...detStats),
       h('div', { class: 'card' },
         h('h2', {}, 'Sites'),
         h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },

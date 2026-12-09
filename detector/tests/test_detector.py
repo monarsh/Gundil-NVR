@@ -50,6 +50,26 @@ class MotionTests(unittest.TestCase):
         self.assertIsNone(g.update(b))
 
 
+class UsageTests(unittest.TestCase):
+    def test_cpu_meter_is_percent_of_one_core(self):
+        t, c = [0.0], [0.0]
+        m = d.CpuMeter(clock=lambda: t[0], cpu=lambda: c[0])
+        t[0], c[0] = 5.0, 2.5  # 2.5 s of CPU in 5 s
+        self.assertEqual(50.0, m.read())
+        t[0], c[0] = 10.0, 12.5  # two cores busy
+        self.assertEqual(200.0, m.read())
+        self.assertEqual(0.0, m.read())  # no time passed
+
+    def test_cpu_limit_is_a_number_of_cores(self):
+        self.assertGreater(d.cpu_limit(), 0)
+
+    def test_status_has_cpu_use_and_no_gpu_without_a_model(self):
+        st = d.App().usage()
+        self.assertIn("cpuPercent", st)
+        self.assertIn("cpuLimit", st)
+        self.assertNotIn("gpuPercent", st)
+
+
 class FakeModel:
     def __init__(self, persons, vehicles=()):
         self.persons = persons

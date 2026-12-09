@@ -1634,7 +1634,7 @@ let detectorStatus = null; // what the detector last reported
 const detectorPublic = () => {
   const s = detectorStatus;
   const online = !!s && Date.now() - s.at < 90000;
-  return { online, lastSeen: s ? new Date(s.at).toISOString() : null, device: online ? s.device : '', processor: online ? s.processor || '' : '', model: online ? s.model || '' : '', gpuAvailable: online && !!s.gpuAvailable, gpuName: online ? s.gpuName || '' : '', gpuError: online ? s.gpuError || '' : '', cameras: online ? s.cameras || {} : {} };
+  return { online, lastSeen: s ? new Date(s.at).toISOString() : null, device: online ? s.device : '', processor: online ? s.processor || '' : '', model: online ? s.model || '' : '', gpuAvailable: online && !!s.gpuAvailable, gpuName: online ? s.gpuName || '' : '', gpuError: online ? s.gpuError || '' : '', cameras: online ? s.cameras || {} : {}, usage: online ? s.usage || {} : {} };
 };
 route('GET', '/api/detection', 'admin', async (req, res) => {
   send(res, 200, { ...db.detection, status: detectorPublic(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, areas: automations.areasNow().map((c) => {
@@ -1816,6 +1816,12 @@ function detectorAuth(req) {
   const b = crypto.createHash('sha256').update(want).digest();
   if (!crypto.timingSafeEqual(a, b)) throw new HttpError(401, 'Wrong detector token');
 }
+// CPU and GPU use the detector reports: numbers only, else left out.
+function detectorUsage(body) {
+  const num = (v, max) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? Math.round(v * 10) / 10 : undefined);
+  const u = { cpuPercent: num(body.cpuPercent, 100000), cpuLimit: num(body.cpuLimit, 1024), gpuPercent: num(body.gpuPercent, 100), gpuMemUsed: num(body.gpuMemUsed, 1e7), gpuMemTotal: num(body.gpuMemTotal, 1e7) };
+  return Object.fromEntries(Object.entries(u).filter(([, v]) => v !== undefined));
+}
 // The detector polls this every few seconds and reports what it uses.
 route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
   detectorAuth(req);
@@ -1832,6 +1838,7 @@ route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
     gpuName: clip(body.gpuName, 120),
     gpuError: clip(body.gpuError, 600),
     cameras: body.cameras && typeof body.cameras === 'object' ? body.cameras : {},
+    usage: detectorUsage(body),
   };
   const cams = new Map();
   if (db.detection.enabled) {

@@ -697,6 +697,13 @@ Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
 
+### Portal 1.10.0 (2026-12-09)
+
+- Dashboard (admins): **Detector CPU** and **Detector GPU** tiles while person
+  detection runs. CPU is the part of the CPU the detector may use
+  (`DETECTOR_CPUS`); near 100%, raise it or watch fewer cameras. GPU shows the
+  use and memory of the whole graphics card, only when the AI runs on the GPU.
+
 ### Portal 1.9.0 (2026-12-09)
 
 - Detector: the AI checks a camera with an area every second (before every
