@@ -2647,6 +2647,15 @@ async function loadAutomationSection() {
     h('option', { value: 'standard', selected: det.model !== 'large' }, 'Standard (default)'),
     h('option', { value: 'large', selected: det.model === 'large' }, 'Large'));
   const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
+  // Detector CPU cores: the server's cron job applies a change within a minute.
+  const cp = det.cpus || {};
+  const cpuNow = cp.requested ? cp.requested.value : cp.limit;
+  const cpus = h('input', { type: 'number', min: 0.1, max: cp.count || undefined, step: 0.1, value: cpuNow ?? '', disabled: !cp.canSet, 'aria-label': 'Detector CPU cores' });
+  const cpusHint = !cp.canSet ? 'Deploy once with scripts/deploy.sh to change this here (DETECTOR_CPUS in .env until then).'
+    : [cp.limit != null ? `Now ${cp.limit} of ${cp.count} cores.` : 'The detector does not report its cores now.',
+      cp.requested ? `${cp.requested.value} asked: the server applies it within a minute.` : '',
+      !cp.requested && cp.last && cp.last.state === 'failed' ? `Last change failed: ${cp.last.message}` : '',
+      'The most CPU the detector may use; applied without a restart. Near 100% on the dashboard: raise it.'].filter(Boolean).join(' ');
 
   const statusBox = h('div', { class: 'detect-status' });
   let switching = drawDetectorStatus(statusBox, det);
@@ -2700,7 +2709,11 @@ async function loadAutomationSection() {
         msg.textContent = '';
         try {
           await api('PUT', '/api/detection', { enabled: enabled.checked, processor: processor.value, fps: Number(fps.value), stream: stream.value, model: model.value });
-          toast('Person detection saved.', 'ok');
+          const wantCpus = Number(cpus.value);
+          if (cp.canSet && cpus.value !== '' && wantCpus !== cpuNow) {
+            await api('POST', '/api/detection/cpus', { cpus: wantCpus });
+            toast(`Person detection saved. ${wantCpus} CPU cores: applied within a minute.`, 'ok');
+          } else toast('Person detection saved.', 'ok');
           loadAutomationSection();
         } catch (err) { msg.textContent = err.message; }
       },
@@ -2712,6 +2725,7 @@ async function loadAutomationSection() {
     field('Video for AI', stream, 'Sub-stream: less CPU and bandwidth. Main stream: sharper pictures for far people, but more CPU to decode. Cameras without a sub-stream always use the main stream.'),
     field('AI model', model, 'Standard: fast. Large: finds smaller and farther people, but needs about 9 times more work. Best with the GPU.'),
     field('Frames per second per camera', fps, '1-10. 2 is enough to see a person walking; more needs more CPU or a GPU.'),
+    field('Detector CPU cores', cpus, cpusHint),
     h('div', { class: 'form-actions' }, msg, h('button', { class: 'btn primary', type: 'submit' }, 'Save'))),
     h('div', { class: 'section-head' }, h('h3', {}, 'Rules'), h('button', { class: 'btn primary', type: 'button', onclick: () => automationDialog(null) }, 'Add automation')),
     autos.length

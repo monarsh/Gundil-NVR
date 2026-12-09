@@ -1636,8 +1636,32 @@ const detectorPublic = () => {
   const online = !!s && Date.now() - s.at < 90000;
   return { online, lastSeen: s ? new Date(s.at).toISOString() : null, device: online ? s.device : '', processor: online ? s.processor || '' : '', model: online ? s.model || '' : '', gpuAvailable: online && !!s.gpuAvailable, gpuName: online ? s.gpuName || '' : '', gpuError: online ? s.gpuError || '' : '', cameras: online ? s.cameras || {} : {}, usage: online ? s.usage || {} : {} };
 };
+// Detector CPU cores (Automations page): the portal leaves a request file for the
+// server's cron job (scripts/host-requests.sh), which applies it and writes the result.
+const CPUS_REQUEST = path.join(path.dirname(UPDATE_REQUEST), 'detector-cpus');
+const CPUS_RESULT = path.join(path.dirname(UPDATE_STATUS), 'detector-cpus.json');
+function detectorCpus() {
+  let requested = null;
+  try { requested = { value: Number(fs.readFileSync(CPUS_REQUEST, 'utf8').trim()), at: fs.statSync(CPUS_REQUEST).mtime.toISOString() }; } catch { /* none waiting */ }
+  let last = null;
+  try { last = JSON.parse(fs.readFileSync(CPUS_RESULT, 'utf8')); } catch { /* never set here */ }
+  const u = detectorPublic().usage;
+  return { limit: u.cpuLimit ?? null, count: u.cpuCount ?? null, requested, last, canSet: fs.existsSync(path.dirname(CPUS_REQUEST)) };
+}
+route('POST', '/api/detection/cpus', 'admin', async (req, res, { user }) => {
+  const cpus = Number((await readJson(req)).cpus);
+  const max = detectorPublic().usage.cpuCount || 256;
+  if (!Number.isFinite(cpus) || cpus < 0.1 || cpus > max || Math.round(cpus * 10) !== cpus * 10) throw new HttpError(400, `CPU cores must be 0.1-${max}, in steps of 0.1`);
+  try {
+    fs.writeFileSync(CPUS_REQUEST, `${cpus}\n`);
+  } catch {
+    throw new HttpError(409, 'This server cannot change the CPU cores from here yet: deploy once with scripts/deploy.sh.');
+  }
+  logActivity(req, user, 'Changed detector CPU cores', `${cpus} cores (applied by the server within a minute)`);
+  send(res, 200, detectorCpus());
+});
 route('GET', '/api/detection', 'admin', async (req, res) => {
-  send(res, 200, { ...db.detection, status: detectorPublic(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, areas: automations.areasNow().map((c) => {
+  send(res, 200, { ...db.detection, status: detectorPublic(), cpus: detectorCpus(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, areas: automations.areasNow().map((c) => {
     const a = db.automations.find((x) => x.id === c.automationId) || {};
     return { ...c, since: new Date(c.since).toISOString(), name: a.name || '', activity: a.activity || '', object: a.object || 'person' };
   }), devicesOn: automations.devicesOn().map((l) => ({ name: l.name, offAt: Number.isFinite(l.offAt) ? new Date(l.offAt).toISOString() : new Date().toISOString() })) });
@@ -1819,7 +1843,7 @@ function detectorAuth(req) {
 // CPU and GPU use the detector reports: numbers only, else left out.
 function detectorUsage(body) {
   const num = (v, max) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? Math.round(v * 10) / 10 : undefined);
-  const u = { cpuPercent: num(body.cpuPercent, 100000), cpuLimit: num(body.cpuLimit, 1024), gpuPercent: num(body.gpuPercent, 100), gpuMemUsed: num(body.gpuMemUsed, 1e7), gpuMemTotal: num(body.gpuMemTotal, 1e7) };
+  const u = { cpuPercent: num(body.cpuPercent, 100000), cpuLimit: num(body.cpuLimit, 1024), cpuCount: num(body.cpuCount, 1024), gpuPercent: num(body.gpuPercent, 100), gpuMemUsed: num(body.gpuMemUsed, 1e7), gpuMemTotal: num(body.gpuMemTotal, 1e7) };
   return Object.fromEntries(Object.entries(u).filter(([, v]) => v !== undefined));
 }
 // The detector polls this every few seconds and reports what it uses.

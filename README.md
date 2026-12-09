@@ -347,8 +347,8 @@ on/off switch in the app.
   the Tuya keys and the devices stay in the portal. Watched cameras stay
   connected all the time, so video flows from their site to the portal.
 - **CPU or GPU.** **AI processing** is CPU by default; one CPU core handles
-  about 4-6 cameras at 2 frames per second (`DETECTOR_CPUS` limits it, default
-  1). An NVIDIA GPU handles many more cameras and frames: see
+  about 4-6 cameras at 2 frames per second (**Detector CPU cores** on the
+  Automations page limits it, default 1). An NVIDIA GPU handles many more cameras and frames: see
   [Enable the NVIDIA GPU](#enable-the-nvidia-gpu). When the GPU cannot start,
   the detector uses the CPU and the Automations page shows why.
 - **Video for AI and AI model.** Two more settings, for CPU and GPU alike:
@@ -682,7 +682,7 @@ browser and network.
 | `TZ` | `UTC` | Time zone of the automation hours |
 | `DETECTOR_TOKEN` | made by `remote-deploy.sh` | Shared secret between the portal and the detector container |
 | `DETECTOR_GPU` | `0` | `1`: build the detector for NVIDIA GPUs (needs the NVIDIA Container Toolkit) |
-| `DETECTOR_CPUS` | `1.0` | CPU cores the detector may use |
+| `DETECTOR_CPUS` | `1.0` | CPU cores the detector may use. Admins change it on the Automations page (**Detector CPU cores**); the server applies it within a minute |
 
 ## Security notes
 
@@ -703,6 +703,14 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.13.0 (2026-12-09)
+
+- Automations page: a new **Detector CPU cores** setting (0.1 up to the
+  server's cores). The server applies it within a minute, without a restart,
+  and keeps it in `.env` (`DETECTOR_CPUS`). The line under it shows the cores
+  now, and the reason when a change failed. Needs one deploy (it adds a cron
+  job on the server); automatic updates do that by themselves.
 
 ### Portal 1.12.0 (2026-12-09)
 

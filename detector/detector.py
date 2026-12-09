@@ -655,7 +655,6 @@ class App:
         self.gpu = None  # (available, name), probed once
         self.cpu_meter = CpuMeter()
         self.hw_decode = hw_decode_available()
-        self.cpu_limit = cpu_limit()
 
     def send_event(self, camera_id, confidence, jpeg, persons=(), vehicles=()):
         body = {"cameraId": camera_id, "confidence": round(float(confidence), 3), "persons": list(persons), "vehicles": list(vehicles)}
@@ -683,7 +682,7 @@ class App:
 
     def usage(self):
         """CPU (% of one core, and the cores allowed) and, on the GPU, the card's use."""
-        out = {"cpuPercent": self.cpu_meter.read(), "cpuLimit": self.cpu_limit}
+        out = {"cpuPercent": self.cpu_meter.read(), "cpuLimit": cpu_limit(), "cpuCount": os.cpu_count() or 1}  # the limit can change live
         g = gpu_usage() if self.model is not None and self.model.on_gpu else None
         if g:
             out.update(gpuPercent=g[0], gpuMemUsed=g[1], gpuMemTotal=g[2])

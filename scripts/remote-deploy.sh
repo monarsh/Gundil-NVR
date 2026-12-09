@@ -269,6 +269,15 @@ elif [ -n "$UPDATE_REPO" ] && [ "$UPDATE_REPO" != off ]; then
   fi
 fi
 
+# 3d. Requests from the portal that need this server (Automations → Detector CPU
+# cores): scripts/host-requests.sh from cron, every minute.
+if command -v crontab >/dev/null 2>&1; then
+  LINE="* * * * * cd '$PWD' && bash scripts/host-requests.sh >> .update/requests.log 2>&1 # gundil-nvr-host-requests"
+  { crontab -l 2>/dev/null | grep -v 'gundil-nvr-host-requests' || true; echo "$LINE"; } | crontab -
+else
+  echo "WARNING: changing the detector's CPU cores from the portal needs cron: sudo apt install cron, then deploy again."
+fi
+
 # 4. The first admin account, while its first password is not changed yet.
 # The portal keeps it in /data/initial-admin-password until then (also when the
 # account was created by an earlier deploy).
