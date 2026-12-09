@@ -697,6 +697,14 @@ Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
 
+### Portal 1.8.1 (2026-12-09)
+
+- A person detection now shows the rule that made it ("Rule: Person (Gate)").
+  A disabled rule never makes one: if you see a detection, look at this line
+  for the rule that is still enabled.
+- Disabling or deleting an area rule now ends its running detection at once
+  ("ended: rule disabled"). Before, it stayed open until the area was empty.
+
 ### Portal 1.8.0 (2026-12-09)
 
 - Area rules: a new **Ends after** setting (seconds with nothing in the area).

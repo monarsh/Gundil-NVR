@@ -309,9 +309,9 @@ function create({ db, store, activity, detections, tuya, watching = () => true }
     await runActions(a, c, cam, now);
   }
 
-  function endArea(id, c) {
+  function endArea(id, c, why) {
     areas.delete(id);
-    if (c.id) detections.addAction(c.id, `${c.activity} ended: no ${c.object === 'person' || !c.object ? 'one' : c.object} in the area for ${duration((c.gap || AREA_GAP_MS) / 1000)}`);
+    if (c.id) detections.addAction(c.id, `${c.activity} ended: ${why || `no ${c.object === 'person' || !c.object ? 'one' : c.object} in the area for ${duration((c.gap || AREA_GAP_MS) / 1000)}`}`);
   }
 
   // confidence: the best moving person (0 when the event has only vehicles).
@@ -332,7 +332,9 @@ function create({ db, store, activity, detections, tuya, watching = () => true }
 
     let ep = episodes.get(cameraId);
     if (!ep || now - ep.lastAt > EPISODE_GAP_MS) {
-      const entry = detections.add({ cameraId, camera: cam.name, confidence, jpeg, count });
+      // The person rules that made it: a disabled rule is never one of them.
+      const rule = [...new Set(autos.map((a) => a.name))].join(', ');
+      const entry = detections.add({ cameraId, camera: cam.name, confidence, jpeg, count, rule });
       ep = { id: entry.id, lastAt: now, noted: new Set() };
       episodes.set(cameraId, ep);
       log('Person detected', `${cam.name} (${count > 1 ? `${counted(count)}, ` : ''}${Math.round(confidence * 100)}%)`);
@@ -401,7 +403,12 @@ function create({ db, store, activity, detections, tuya, watching = () => true }
   async function tick() {
     const now = Date.now();
     await emptyTick(now);
-    for (const [id, c] of areas) if (now - c.lastIn > (c.gap || AREA_GAP_MS)) endArea(id, c);
+    for (const [id, c] of areas) {
+      const a = db.automations.find((x) => x.id === id);
+      if (!a) endArea(id, c, 'rule deleted');
+      else if (!a.enabled) endArea(id, c, 'rule disabled');
+      else if (now - c.lastIn > (c.gap || AREA_GAP_MS)) endArea(id, c);
+    }
     for (const [key, st] of Object.entries(devicesOn())) {
       // A missing or broken time switches off now rather than never.
       if (!Number.isFinite(st.offAt) || st.offAt <= now) await switchOff(key, `no person for ${duration(st.offAfterSec)}`);

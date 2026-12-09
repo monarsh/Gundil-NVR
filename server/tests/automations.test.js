@@ -266,6 +266,27 @@ test('area: Ends after of the rule ends the detection sooner', async (t) => {
   assert.strictEqual(s.eps.length, 2, 'the next passage is a new detection');
 });
 
+test('a person detection names its enabled rules only', async () => {
+  const s = setup();
+  s.db.automations.push({ ...s.db.automations[0], id: 'a2', name: 'Old rule', enabled: false });
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9 });
+  assert.strictEqual(s.eps[0].rule, s.db.automations[0].name);
+});
+
+test('a disabled rule: its running area ends, and it makes no detection', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const s = areaSetup({ object: 'vehicle', activity: 'Car passing', motion: 'move', stayAfterSec: 0 });
+  const moving = [...car.slice(0, 6), 1];
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [moving] });
+  assert.strictEqual(s.auto.areasNow().length, 1);
+  s.db.automations[0].enabled = false;
+  await s.auto.tick();
+  assert.deepStrictEqual(s.auto.areasNow(), []);
+  assert.match(s.eps[0].actions.at(-1), /Car passing ended: rule disabled/);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [moving] });
+  assert.strictEqual(s.eps.length, 1, 'no new detection');
+});
+
 test('area of any shape: the overlap is exact for a polygon and a rectangle', () => {
   const { overlap, inArea, polyArea } = require('../automations');
   // An L-shape: the bottom-left square is missing.

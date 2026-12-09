@@ -3052,7 +3052,7 @@ async function detectionsView(main) {
                 e.kind === 'area' && h('span', { class: 'chip warn', title: e.rule || '' }, e.activity),
                 ((e.count || 1) > 1 || (e.object && e.object !== 'person')) && h('span', { class: 'chip dim' }, `${e.count || 1} ${e.object || 'person'}${(e.count || 1) === 1 ? '' : 's'}`),
                 h('span', { class: 'chip info' }, `${Math.round(e.confidence * 100)}%`))),
-            e.kind === 'area' && e.rule && h('small', {}, e.rule),
+            e.rule && h('small', {}, e.kind === 'area' ? e.rule : `${e.rule.includes(', ') ? 'Rules' : 'Rule'}: ${e.rule}`),
             h('small', { class: 'muted' }, e.last && e.last.slice(0, 16) !== e.t.slice(0, 16) ? `${when(e.t)} – ${when(e.last)}` : when(e.t)),
             e.actions.length ? h('ul', {}, e.actions.map((a) => h('li', {}, a.text))) : h('small', { class: 'muted' }, 'No device switched')))))
         : h('div', { class: 'card table-empty' }, 'No detections yet. Turn on person detection and add an automation on the Automations page.'));

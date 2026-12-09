@@ -41,7 +41,7 @@ function add({ cameraId, camera, confidence, jpeg, kind = 'person', activity, ob
     fs.writeFileSync(snapFile(id), jpeg, { mode: 0o600 });
     snapshot = true;
   }
-  const e = { id, t: new Date().toISOString(), last: new Date().toISOString(), cameraId, camera, kind, ...(kind === 'area' ? { activity, rule } : {}), object, count, confidence: Math.round(confidence * 100) / 100, snapshot, actions: [] };
+  const e = { id, t: new Date().toISOString(), last: new Date().toISOString(), cameraId, camera, kind, ...(kind === 'area' ? { activity } : {}), ...(rule ? { rule } : {}), object, count, confidence: Math.round(confidence * 100) / 100, snapshot, actions: [] };
   list.unshift(e);
   for (const old of list.splice(MAX)) if (old.snapshot) fs.rm(snapFile(old.id), { force: true }, () => {});
   save();
