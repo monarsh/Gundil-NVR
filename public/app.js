@@ -894,6 +894,26 @@ async function dashboardView(main) {
       cpuOfLimit !== null && stat('Detector CPU', `${cpuOfLimit}%`, level(cpuOfLimit), `${Math.round(u.cpuPercent) / 100} of ${cores(u.cpuLimit)}`, 'The AI detector\'s CPU use, as a part of the CPU it may use (DETECTOR_CPUS). Near 100%: raise DETECTOR_CPUS or watch fewer cameras.'),
       Number.isFinite(u.gpuPercent) && stat('Detector GPU', `${Math.round(u.gpuPercent)}%`, level(u.gpuPercent), Number.isFinite(u.gpuMemUsed) ? `${Math.round(u.gpuMemUsed)} / ${Math.round(u.gpuMemTotal)} MB memory` : '', 'Use of the whole graphics card: other programs on it count too.'),
     ] : [];
+    // Per camera the detector watches: video decoding, stream read CPU, AI checks.
+    const detCard = () => {
+      if (!u) return '';
+      const watched = Object.entries(det.status.cameras || {});
+      const name = (id) => (cams.find((c) => c.id === id) || {}).name || id;
+      const rows = watched.map(([id, c]) => h('tr', {},
+        h('td', {}, name(id)),
+        h('td', {}, c.state === 'running' ? h('span', { class: 'chip ' + (c.decoder === 'gpu' ? 'ok' : 'dim'), title: c.decodeError || '' }, c.decoder === 'gpu' ? 'GPU' : 'CPU') : h('span', { class: 'chip err', title: c.error || '' }, c.state)),
+        h('td', { class: 'mono', title: 'CPU for reading and decoding this camera\'s stream, % of one core' }, c.readCpu == null ? '–' : `${c.readCpu}%`),
+        h('td', { class: 'mono' }, String(c.fps ?? 0))));
+      return h('div', { class: 'card' },
+        h('h2', {}, 'Detector cameras'),
+        watched.length
+          ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
+            h('thead', {}, h('tr', {}, ['Camera', 'Video decoding', 'Stream read CPU', 'AI checks per second'].map((t) => h('th', {}, t)))),
+            h('tbody', {}, rows)))
+          : h('p', { class: 'muted' }, 'No camera is watched now.'),
+        watched.some(([, c]) => c.readCpu == null && c.state === 'running') && h('small', { class: 'muted' }, 'Stream read CPU – : measured only with ffmpeg in the detector image (DETECTOR_GPU=1).'),
+        (det.resting || []).length > 0 && h('small', { class: 'muted' }, ` Not watched now (rules outside their days and hours): ${det.resting.join(', ')}.`));
+    };
     body.replaceChildren(
       pageHead('Dashboard', 'NVR overview'),
       status.gateway ? '' : h('div', { class: 'banner' }, 'The streaming gateway (MediaMTX) is not reachable. Cameras cannot be played until it is running.'),
@@ -906,6 +926,7 @@ async function dashboardView(main) {
         stat('Disabled', count(cams, 'disabled'), ''),
         stat('Live viewers', viewers(cams), 'info'),
         ...detStats),
+      detCard(),
       h('div', { class: 'card' },
         h('h2', {}, 'Sites'),
         h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
@@ -3036,7 +3057,8 @@ function drawDetectorStatus(box, det) {
         : h('span', { class: 'chip ok' }, st.device ? `Running on ${st.device}, ${st.model || 'standard'} model` : 'Running on CPU (no camera to watch)');
   box.replaceChildren(...[
     h('div', { class: 'detect-line' }, chip,
-      det.enabled && st.online && h('small', { class: 'muted' }, cams.length ? `Watching ${cams.length} camera(s): ${count('running')} running${count('error') ? `, ${count('error')} with errors` : ''}` : 'No enabled automation: no camera is watched')),
+      det.enabled && st.online && h('small', { class: 'muted' }, cams.length ? `Watching ${cams.length} camera(s): ${count('running')} running${count('error') ? `, ${count('error')} with errors` : ''}` : (det.resting || []).length ? 'No camera is watched now' : 'No enabled automation: no camera is watched')),
+    det.enabled && (det.resting || []).length > 0 && h('small', { class: 'muted' }, `Not watched now (their rules are outside their days and hours): ${det.resting.join(', ')}`),
     !switching && det.processor === 'gpu' && st.online && st.device && !st.device.startsWith('GPU')
       && h('div', { class: 'banner' }, `GPU chosen, but the AI runs on the CPU${st.gpuError ? `: ${st.gpuError}` : '.'}`),
     // Video decoding per camera: on the GPU (NVDEC) when the AI runs there and it works.

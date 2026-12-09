@@ -390,7 +390,9 @@ on/off switch in the app.
    Sat and Sun, or **Choose days** by tapping the day buttons; hours **All day**,
    **Day** 07:00-19:00, **Night** 19:00-07:00, or **Choose hours** with From and
    To: night hours cross midnight and count for the day they start, so Saturday
-   02:00 belongs to a Friday rule), the seconds without a person before it switches off
+   02:00 belongs to a Friday rule; outside its days and hours a rule does not
+   watch its camera, so a camera with no rule in its hours is not watched
+   and uses no CPU), the seconds without a person before it switches off
    (0 = never: On devices stay on; 10-14400, default 300 = 5 minutes; the detector reports a moving person
    at most every 5 seconds, and a person who stands still is not reported, so
    very short times can switch off while someone is there), and the
@@ -703,6 +705,18 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.14.0 (2026-12-09)
+
+- Detector: a camera is watched only while one of its enabled rules is inside
+  its days and hours (from 1 minute before). Outside them it uses no CPU, and
+  no detection is recorded for it. The Automations page and the dashboard list
+  the cameras not watched now.
+- Dashboard (admins): a **Detector cameras** table with each watched camera's
+  video decoding (GPU or CPU), **Stream read CPU** (reading and decoding its
+  stream) and AI checks per second. Stream read CPU is measured in the GPU
+  detector image (`DETECTOR_GPU=1`), which now also decodes CPU cameras with
+  ffmpeg.
 
 ### Portal 1.13.0 (2026-12-09)
 

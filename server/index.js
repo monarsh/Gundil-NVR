@@ -1661,7 +1661,7 @@ route('POST', '/api/detection/cpus', 'admin', async (req, res, { user }) => {
   send(res, 200, detectorCpus());
 });
 route('GET', '/api/detection', 'admin', async (req, res) => {
-  send(res, 200, { ...db.detection, status: detectorPublic(), cpus: detectorCpus(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, areas: automations.areasNow().map((c) => {
+  send(res, 200, { ...db.detection, status: detectorPublic(), cpus: detectorCpus(), resting: detectorCameras(Date.now()).resting, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, areas: automations.areasNow().map((c) => {
     const a = db.automations.find((x) => x.id === c.automationId) || {};
     return { ...c, since: new Date(c.since).toISOString(), name: a.name || '', activity: a.activity || '', object: a.object || 'person' };
   }), devicesOn: automations.devicesOn().map((l) => ({ name: l.name, offAt: Number.isFinite(l.offAt) ? new Date(l.offAt).toISOString() : new Date().toISOString() })) });
@@ -1846,6 +1846,30 @@ function detectorUsage(body) {
   const u = { cpuPercent: num(body.cpuPercent, 100000), cpuLimit: num(body.cpuLimit, 1024), cpuCount: num(body.cpuCount, 1024), gpuPercent: num(body.gpuPercent, 100), gpuMemUsed: num(body.gpuMemUsed, 1e7), gpuMemTotal: num(body.gpuMemTotal, 1e7) };
   return Object.fromEntries(Object.entries(u).filter(([, v]) => v !== undefined));
 }
+// The cameras the detector watches: those with an enabled rule inside its days and
+// hours (from 1 minute before, so the stream is up when the hours start). resting:
+// cameras whose enabled rules are all outside their days and hours now.
+function detectorCameras(now) {
+  const cams = new Map();
+  const resting = new Set();
+  if (db.detection.enabled) {
+    for (const a of db.automations) {
+      const c = db.cameras.find((x) => x.id === a.cameraId);
+      if (!a.enabled || !c || !c.enabled) continue;
+      if (!makeAutomations.inSchedule(a, new Date(now)) && !makeAutomations.inSchedule(a, new Date(now + 60_000))) { resting.add(c.id); continue; }
+      let cur = cams.get(c.id);
+      if (cur) cur.minConfidence = Math.min(cur.minConfidence, a.minConfidence);
+      else cams.set(c.id, (cur = { cameraId: c.id, name: c.name, path: mtx.pathName(c.id, c.subUrl && db.detection.stream !== 'main' ? 'sub' : 'main'), minConfidence: a.minConfidence, zones: [], areas: false, vehicles: false }));
+      if (a.trigger === 'area' && a.zone) {
+        cur.zones.push(makeAutomations.zonePoints(a.zone)); // drawn on the pictures
+        cur.areas = true; // report often, still persons too
+        if (a.object && a.object !== 'person') cur.vehicles = true; // look for vehicles and cats, still ones too
+      }
+    }
+  }
+  for (const id of cams.keys()) resting.delete(id);
+  return { cams, resting: [...resting].map((id) => db.cameras.find((c) => c.id === id).name) };
+}
 // The detector polls this every few seconds and reports what it uses.
 route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
   detectorAuth(req);
@@ -1864,21 +1888,7 @@ route('POST', '/api/internal/detector/config', 'public', async (req, res) => {
     cameras: body.cameras && typeof body.cameras === 'object' ? body.cameras : {},
     usage: detectorUsage(body),
   };
-  const cams = new Map();
-  if (db.detection.enabled) {
-    for (const a of db.automations) {
-      const c = db.cameras.find((x) => x.id === a.cameraId);
-      if (!a.enabled || !c || !c.enabled) continue;
-      let cur = cams.get(c.id);
-      if (cur) cur.minConfidence = Math.min(cur.minConfidence, a.minConfidence);
-      else cams.set(c.id, (cur = { cameraId: c.id, name: c.name, path: mtx.pathName(c.id, c.subUrl && db.detection.stream !== 'main' ? 'sub' : 'main'), minConfidence: a.minConfidence, zones: [], areas: false, vehicles: false }));
-      if (a.trigger === 'area' && a.zone) {
-        cur.zones.push(makeAutomations.zonePoints(a.zone)); // drawn on the pictures
-        cur.areas = true; // report often, still persons too
-        if (a.object && a.object !== 'person') cur.vehicles = true; // look for vehicles and cats, still ones too
-      }
-    }
-  }
+  const { cams } = detectorCameras(Date.now());
   send(res, 200, { enabled: db.detection.enabled, processor: db.detection.processor, model: db.detection.model, fps: db.detection.fps, cameras: [...cams.values()] });
 });
 route('POST', '/api/internal/detector/events', 'public', async (req, res) => {

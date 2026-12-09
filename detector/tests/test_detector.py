@@ -307,9 +307,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class Plain(d.GpuVideo):
-    HWACCEL = []  # the same pipe without the GPU (and so without scale_cuda)
-    GPU_SCALE = False
+Plain = d.FfmpegCpuVideo  # the same pipe without the GPU (and so without scale_cuda)
 
 
 @unittest.skipUnless(d.shutil.which("ffmpeg") and d.shutil.which("ffprobe"), "needs ffmpeg")
@@ -371,6 +369,7 @@ class VideoDecodingTests(unittest.TestCase):
             model = GpuModel([])
             fps = 2
             hw_decode = True
+            ffmpeg = True
 
             def send_event(self, *a):
                 pass
@@ -391,3 +390,24 @@ class VideoDecodingTests(unittest.TestCase):
             d.RTSP_BASE = old
         self.assertEqual("cpu", st["decoder"])
         self.assertTrue(st["decodeError"])
+
+    def test_stream_read_cpu_is_measured_per_camera(self):
+        v = Plain(self.video, 2)
+        try:
+            v.read(2, d.threading.Event())
+            self.assertIsNotNone(v.cpu_seconds())
+            w = d.CameraWorker({"cameraId": "c1", "name": "Gate", "path": "x", "minConfidence": 0.6}, None)
+            w.video = v
+            t = [0.0]
+            w.measure_read_cpu(clock=lambda: t[0])
+            self.assertIsNone(w.read_cpu)  # first sample
+            for _ in range(5):
+                v.read(2, d.threading.Event())
+            t[0] = 1.0
+            w.measure_read_cpu(clock=lambda: t[0])
+            self.assertGreaterEqual(w.read_cpu, 0)
+            w.video = None
+            w.measure_read_cpu()
+            self.assertIsNone(w.read_cpu)  # OpenCV or no stream: not known
+        finally:
+            v.close()

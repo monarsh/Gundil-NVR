@@ -541,6 +541,15 @@ class GpuVideo:
     def reason(self):
         return next((e for e in reversed(self.errors) if e), "") or f"no picture in {self.FIRST_FRAME_SEC} s"
 
+    def cpu_seconds(self):
+        """CPU time ffmpeg used so far (reading, decoding, converting), or None."""
+        try:
+            with open(f"/proc/{self.proc.pid}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")  # utime + stime
+        except (OSError, ValueError, IndexError, AttributeError):
+            return None
+
     def close(self):
         if self.proc and self.proc.poll() is None:
             self.proc.kill()
@@ -548,6 +557,15 @@ class GpuVideo:
                 self.proc.wait(5)
             except subprocess.SubprocessError:
                 pass
+
+
+class FfmpegCpuVideo(GpuVideo):
+    """The same ffmpeg pipe, decoding and shrinking on the CPU (the GPU image has ffmpeg):
+    its CPU use can be measured per camera, unlike OpenCV's decoding threads."""
+
+    decoder = "cpu"
+    HWACCEL = []
+    GPU_SCALE = False
 
 
 class CameraWorker(threading.Thread):
@@ -559,6 +577,7 @@ class CameraWorker(threading.Thread):
         self.state, self.error, self.rate = "starting", "", 0.0
         self.decoder, self.decode_error = "", ""  # "gpu"/"cpu"; why GPU decoding is not used
         self.video = None
+        self.read_cpu, self.read_sample = None, None  # % of one core; (pid, time, cpu seconds)
 
     def stop(self):
         self.stop_event.set()
@@ -567,7 +586,21 @@ class CameraWorker(threading.Thread):
             v.close()  # a blocked read returns at once
 
     def status(self):
-        return {"state": self.state, "error": self.error, "fps": round(self.rate, 1), "decoder": self.decoder, "decodeError": self.decode_error}
+        self.measure_read_cpu()
+        return {"state": self.state, "error": self.error, "fps": round(self.rate, 1), "decoder": self.decoder, "decodeError": self.decode_error, "readCpu": self.read_cpu}
+
+    def measure_read_cpu(self, clock=time.monotonic):
+        """CPU of reading and decoding this camera's stream (ffmpeg only), % of one core,
+        between two status reports."""
+        v = self.video
+        used = v.cpu_seconds() if isinstance(v, GpuVideo) else None
+        if used is None:
+            self.read_cpu, self.read_sample = None, None
+            return
+        now = clock()
+        last, self.read_sample = self.read_sample, (v.proc.pid, now, used)
+        if last and last[0] == v.proc.pid and now > last[1]:
+            self.read_cpu = round(max(0.0, (used - last[2]) / (now - last[1]) * 100), 1)
 
     def want_gpu_decoding(self):
         m = self.app.model
@@ -579,7 +612,7 @@ class CameraWorker(threading.Thread):
         while not self.stop_event.is_set():
             self.state, self.error = "connecting", ""
             gpu = self.want_gpu_decoding()
-            video = self.video = GpuVideo(url, self.app.fps) if gpu else CpuVideo(url)
+            video = self.video = GpuVideo(url, self.app.fps) if gpu else FfmpegCpuVideo(url, self.app.fps) if self.app.ffmpeg else CpuVideo(url)
             if not video.opened():
                 self.state, self.error = "error", getattr(video, "error", "") or "cannot open the stream (camera offline?)"
                 video.close()
@@ -655,6 +688,7 @@ class App:
         self.gpu = None  # (available, name), probed once
         self.cpu_meter = CpuMeter()
         self.hw_decode = hw_decode_available()
+        self.ffmpeg = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))  # GPU image only
 
     def send_event(self, camera_id, confidence, jpeg, persons=(), vehicles=()):
         body = {"cameraId": camera_id, "confidence": round(float(confidence), 3), "persons": list(persons), "vehicles": list(vehicles)}
