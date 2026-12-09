@@ -156,9 +156,9 @@ test('an off rule switches off a device another rule switched on', async () => {
 
 // Area automations: a moving person (cooking at the stove) or a vehicle
 // (parked) in the area for stayAfterSec.
-function areaSetup({ actions = [], object = 'person', activity = 'Cooking' } = {}) {
+function areaSetup({ actions = [], object = 'person', activity = 'Cooking', ...more } = {}) {
   const s = setup();
-  s.db.automations = [{ id: 'k1', name: 'Stove', cameraId: 'cam1', trigger: 'area', object, activity, zone: { x: 0.5, y: 0.2, w: 0.4, h: 0.6 }, stayAfterSec: 120, actions, from: '00:00', to: '00:00', offAfterSec: 300, minConfidence: 0.5, enabled: true }];
+  s.db.automations = [{ id: 'k1', name: 'Stove', cameraId: 'cam1', trigger: 'area', object, activity, zone: { x: 0.5, y: 0.2, w: 0.4, h: 0.6 }, stayAfterSec: 120, actions, from: '00:00', to: '00:00', offAfterSec: 300, minConfidence: 0.5, enabled: true, ...more }];
   return s;
 }
 const atStove = [0.6, 0.3, 0.8, 0.9, 0.9, 1];
@@ -247,6 +247,23 @@ test('area: a parked vehicle counts without moving; people do not count for it',
   t.mock.timers.tick(121_000);
   await s.auto.tick();
   assert.match(s.eps[0].actions.at(-1), /Parked ended: no vehicle in the area/);
+});
+
+test('area: Ends after of the rule ends the detection sooner', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const s = areaSetup({ object: 'vehicle', activity: 'Car passing', motion: 'move', stayAfterSec: 0, endAfterSec: 20 });
+  const moving = [...car.slice(0, 6), 1];
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [moving] });
+  assert.strictEqual(s.eps.length, 1);
+  t.mock.timers.tick(15_000);
+  await s.auto.tick();
+  assert.strictEqual(s.auto.areasNow().length, 1, 'not yet: 15 s');
+  t.mock.timers.tick(6_000);
+  await s.auto.tick();
+  assert.deepStrictEqual(s.auto.areasNow(), []);
+  assert.match(s.eps[0].actions.at(-1), /Car passing ended: no vehicle in the area for 20 s/);
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0, persons: [], vehicles: [moving] });
+  assert.strictEqual(s.eps.length, 2, 'the next passage is a new detection');
 });
 
 test('area of any shape: the overlap is exact for a polygon and a rectangle', () => {

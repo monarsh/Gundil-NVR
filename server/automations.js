@@ -16,7 +16,9 @@
 const EPISODE_GAP_MS = 60 * 1000; // no person for this long ends an episode
 const OFF_RETRY_LOG_EVERY = 20; // failed switch-off attempts between log lines
 const OFF_RETRY_MS = 30 * 1000; // wait after a failed switch-off
-const AREA_GAP_MS = 2 * 60 * 1000; // nothing in the area for this long ends the activity
+const AREA_GAP_MS = 2 * 60 * 1000; // default: nothing in the area for this long ends the activity
+// A rule's own "Ends after" (endAfterSec, 10-3600), else AREA_GAP_MS.
+const areaGap = (a) => (Number.isInteger(a.endAfterSec) && a.endAfterSec > 0 ? a.endAfterSec * 1000 : AREA_GAP_MS);
 const IN_AREA = 0.25; // part of a box that must lie in the area
 
 // What an area rule watches: the kind (object) and the COCO classes of vehicles.
@@ -276,7 +278,8 @@ function create({ db, store, activity, detections, tuya, watching = () => true }
     const all = inArea(boxes, a.zone, a.minConfidence);
     const inside = moveRule ? all.filter((p) => p[5]) : all;
     let c = areas.get(a.id);
-    const running = c && now - c.lastIn <= AREA_GAP_MS;
+    const gap = areaGap(a);
+    const running = c && now - c.lastIn <= gap;
     // What this report showed, for the rules table ("Last check").
     const best = boxes.reduce((m, p) => { const o = overlap(p, a.zone); return Math.max(m, o.box, o.area); }, 0);
     const check = { at: now, seen: boxes.length, inside: all.length, moving: all.some((p) => p[5]), best: Math.round(best * 100), low: boxes.filter((p) => !(p[4] >= a.minConfidence)).length };
@@ -284,12 +287,13 @@ function create({ db, store, activity, detections, tuya, watching = () => true }
     if (all.length && (a.actions || []).some(isEmptyAction)) empties.set(a.id, { lastIn: now, fired: false }); // not empty: (re)arm "when empty"
     if (!inside.length || (object === 'person' && !moveRule && !running && !check.moving)) return;
     const confidence = Math.max(...inside.map((p) => p[4]));
-    if (!c || now - c.lastIn > AREA_GAP_MS) {
+    if (!c || now - c.lastIn > gap) {
       if (c) endArea(a.id, c);
       c = { since: now, lastIn: now, count: inside.length, id: null, noted: new Set() };
       areas.set(a.id, c);
     }
     c.lastIn = now;
+    c.gap = gap;
     c.count = Math.max(c.count, inside.length);
     if (!c.id) {
       if (!moveRule && now - c.since < (a.stayAfterSec || 120) * 1000) return;
@@ -307,7 +311,7 @@ function create({ db, store, activity, detections, tuya, watching = () => true }
 
   function endArea(id, c) {
     areas.delete(id);
-    if (c.id) detections.addAction(c.id, `${c.activity} ended: no ${c.object === 'person' || !c.object ? 'one' : c.object} in the area for ${duration(AREA_GAP_MS / 1000)}`);
+    if (c.id) detections.addAction(c.id, `${c.activity} ended: no ${c.object === 'person' || !c.object ? 'one' : c.object} in the area for ${duration((c.gap || AREA_GAP_MS) / 1000)}`);
   }
 
   // confidence: the best moving person (0 when the event has only vehicles).
@@ -397,7 +401,7 @@ function create({ db, store, activity, detections, tuya, watching = () => true }
   async function tick() {
     const now = Date.now();
     await emptyTick(now);
-    for (const [id, c] of areas) if (now - c.lastIn > AREA_GAP_MS) endArea(id, c);
+    for (const [id, c] of areas) if (now - c.lastIn > (c.gap || AREA_GAP_MS)) endArea(id, c);
     for (const [key, st] of Object.entries(devicesOn())) {
       // A missing or broken time switches off now rather than never.
       if (!Number.isFinite(st.offAt) || st.offAt <= now) await switchOff(key, `no person for ${duration(st.offAfterSec)}`);
@@ -422,4 +426,4 @@ function create({ db, store, activity, detections, tuya, watching = () => true }
   return { handleEvent, tick, allOff, areasNow, areaCheck, devicesOn: () => Object.values(devicesOn()) };
 }
 
-module.exports = { create, inHours, inSchedule, daysText, scheduleText, ALL_DAYS, minutes, duration, inArea, overlap, zonePoints, polyArea, OBJECTS, AREA_GAP_MS };
+module.exports = { create, inHours, inSchedule, daysText, scheduleText, ALL_DAYS, minutes, duration, inArea, overlap, zonePoints, polyArea, OBJECTS, AREA_GAP_MS, areaGap };

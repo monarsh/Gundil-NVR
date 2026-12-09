@@ -436,7 +436,8 @@ An automation can watch an area of the picture instead of the whole camera. In
 - The detection shows the activity name, the automation's name and the most
   people or vehicles in the area at once (for example "2 persons"). The status
   line on the Automations page shows the activities now.
-- The activity ends 2 minutes after the area is empty. Devices set to **On** go
+- The activity ends when the area is empty for the rule's **Ends after** time
+  (default 120 seconds, 10-3600). Devices set to **On** go
   off after the seconds set with nothing in the area. A vehicle parked all
   night keeps an On device on all night.
 - The pictures show the areas as dotted orange lines, vehicles in blue (thick
@@ -695,6 +696,14 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.8.0 (2026-12-09)
+
+- Area rules: a new **Ends after** setting (seconds with nothing in the area).
+  The detection ends after this time, and the next person or vehicle starts a
+  new one. Before, this was always 2 minutes; 120 seconds stays the default.
+  Use a short time for one detection per passing car. It does not switch
+  devices off: **Switch off after** does that.
 
 ### Portal 1.7.4 (2026-12-08)
 

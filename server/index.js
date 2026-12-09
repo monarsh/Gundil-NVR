@@ -1723,7 +1723,9 @@ function automationFields(body) {
     const activity = text(body.activity, 'Activity name', { max: 30 });
     const stayAfterSec = motion === 'move' ? 0 : Number(body.stayAfterSec);
     if (motion === 'stay' && (!Number.isInteger(stayAfterSec) || stayAfterSec < 10 || stayAfterSec > 3600)) throw new HttpError(400, 'Stays for must be 10-3600 seconds');
-    Object.assign(out, { object: body.object, motion, activity, zone: { points }, stayAfterSec });
+    const endAfterSec = body.endAfterSec === undefined ? 120 : Number(body.endAfterSec);
+    if (!Number.isInteger(endAfterSec) || endAfterSec < 10 || endAfterSec > 3600) throw new HttpError(400, 'Ends after must be 10-3600 seconds');
+    Object.assign(out, { object: body.object, motion, activity, zone: { points }, stayAfterSec, endAfterSec });
   }
   // Rules have no name field: the name in logs and detections is made from the rule.
   out.name = `${trigger === 'area' ? out.activity : 'Person'} (${cam.name})`.slice(0, 80);
@@ -1734,7 +1736,7 @@ const automationPublic = (a) => {
   return { ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)', ...(check ? { check: { ...check, at: new Date(check.at).toISOString(), ...(check.emptySince ? { emptySince: new Date(check.emptySince).toISOString() } : {}) } } : {}) };
 };
 const actionsText = (a) => (Array.isArray(a.actions) ? a.actions : []).map((x) => (x.type === 'scene' ? `scene ${x.sceneName}${x.when === 'empty' ? ' when empty' : ''}` : `${x.deviceName} ${x.action === 'offEmpty' ? 'off when empty' : x.action}`)).join(', ') || 'no device';
-const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} ${a.motion === 'move' ? 'moving in the area' : `in the area for ${makeAutomations.duration(a.stayAfterSec)}`}` : ''} -> ${actionsText(a)}, ${makeAutomations.scheduleText(a)}, ${a.offAfterSec === 0 ? 'never off' : `off after ${makeAutomations.duration(a.offAfterSec)}`}${a.enabled ? '' : ' (off)'}`;
+const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} ${a.motion === 'move' ? 'moving in the area' : `in the area for ${makeAutomations.duration(a.stayAfterSec)}`}, ends after ${makeAutomations.duration(a.endAfterSec || 120)}` : ''} -> ${actionsText(a)}, ${makeAutomations.scheduleText(a)}, ${a.offAfterSec === 0 ? 'never off' : `off after ${makeAutomations.duration(a.offAfterSec)}`}${a.enabled ? '' : ' (off)'}`;
 route('GET', '/api/automations', 'admin', async (req, res) => send(res, 200, db.automations.map(automationPublic)));
 route('POST', '/api/automations', 'admin', async (req, res, { user }) => {
   if (db.automations.length >= 100) throw new HttpError(409, 'At most 100 automations');

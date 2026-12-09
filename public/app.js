@@ -2659,7 +2659,7 @@ async function loadAutomationSection() {
     const v = a ? { ...a, minConfidence: Math.round(a.minConfidence * 100), actions: Array.isArray(a.actions) ? a.actions : [] }
       : { cameraId: cams[0].id, trigger: 'person', actions: choices.length ? [{ ...choices[0].act, action: 'on' }] : [], from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
     v.schedule = { days: Array.isArray(v.days) && v.days.length ? v.days : [0, 1, 2, 3, 4, 5, 6], from: v.from, to: v.to };
-    v.watch = { cameraId: v.cameraId, trigger: v.trigger || 'person', motion: v.motion || 'stay', object: v.object || 'person', activity: v.activity || '', zone: v.zone, stayAfterSec: v.stayAfterSec || 120 };
+    v.watch = { cameraId: v.cameraId, trigger: v.trigger || 'person', motion: v.motion || 'stay', object: v.object || 'person', activity: v.activity || '', zone: v.zone, stayAfterSec: v.stayAfterSec || 120, endAfterSec: v.endAfterSec || 120 };
     formDialog(copy ? 'Copy automation' : a ? 'Edit automation' : 'Add automation', [
       { name: 'watch', label: 'When', type: 'custom', render: (w) => watchPicker(cams, w) },
       { name: 'actions', label: 'Devices and scenes', type: 'custom', render: (acts) => deviceActionList(choices, acts, devError), hint: 'On: switched off again after the time below without a person (area: with nothing in the area). Off: switched off and stays off. Off when empty / Run when empty (area rules): when no one is in the area for the Switch off after time, for example the air conditioner of an empty room. Scene: a Tap-to-Run scene of the app, run once per detection. No device: the automation only records its detections.' },
@@ -2671,7 +2671,7 @@ async function loadAutomationSection() {
       const w = out.watch;
       if (out.schedule.same) throw new Error('From and To are the same: choose All day instead');
       delete out.schedule.same;
-      const body = { cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'area' ? { object: w.object, motion: w.motion, activity: w.activity, zone: w.zone, stayAfterSec: w.motion === 'move' ? 0 : Number(w.stayAfterSec) } : {}), actions: out.actions, ...out.schedule, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
+      const body = { cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'area' ? { object: w.object, motion: w.motion, activity: w.activity, zone: w.zone, stayAfterSec: w.motion === 'move' ? 0 : Number(w.stayAfterSec), endAfterSec: Number(w.endAfterSec) } : {}), actions: out.actions, ...out.schedule, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
       if (a && !copy) await api('PUT', `/api/automations/${a.id}`, body);
       else await api('POST', '/api/automations', copy ? { ...body, afterId: a.id } : body);
       toast('Automation saved.', 'ok');
@@ -2712,7 +2712,7 @@ async function loadAutomationSection() {
             const box = e.target; box.disabled = true;
             try { await api('POST', `/api/automations/${a.id}/enabled`, { enabled: box.checked }); a.enabled = box.checked; box.closest('tr').classList.toggle('rule-off', !box.checked); toast(box.checked ? 'Rule enabled.' : 'Rule disabled.', 'ok'); } catch (err) { box.checked = !box.checked; toast(err.message, 'err'); } finally { box.disabled = false; }
           } })),
-          h('td', {}, h('div', {}, a.trigger === 'area' ? a.camera : `${a.camera}: person moves`), a.trigger === 'area' && h('div', { title: a.motion === 'move' ? `A ${a.object} moves in the area` : `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object || 'person'}, ${a.motion === 'move' ? 'moving' : duration(a.stayAfterSec)}`), a.check && h('div', { class: 'muted', title: 'What the detector sent at the last check' }, h('small', {}, areaCheckText(a))))),
+          h('td', {}, h('div', {}, a.trigger === 'area' ? a.camera : `${a.camera}: person moves`), a.trigger === 'area' && h('div', { title: `${a.motion === 'move' ? `A ${a.object} moves in the area` : `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}`}. Ends after ${duration(a.endAfterSec || 120)} with nothing in the area.` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object || 'person'}, ${a.motion === 'move' ? 'moving' : duration(a.stayAfterSec)}`), a.check && h('div', { class: 'muted', title: 'What the detector sent at the last check' }, h('small', {}, areaCheckText(a))))),
           h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: ${x.when === 'empty' ? 'Run when empty' : 'Run'}` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : x.action === 'offEmpty' ? 'Off when empty' : 'On'}`)) : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
           h('td', {}, h('div', {}, daysText(a.days)), h('div', { class: 'muted' }, hoursText(a))),
           h('td', {}, a.offAfterSec === 0 ? 'Never' : duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
@@ -2817,10 +2817,11 @@ function watchPicker(cams, w) {
   const allExamples = [...Object.values(examples.stay), ...Object.values(examples.move)];
   const activity = h('input', { type: 'text', maxlength: 30, value: w.activity || examples[when === 'move' ? 'move' : 'stay'][w.object || 'person'], 'aria-label': 'Activity name', spellcheck: false });
   const stayAfter = h('input', { type: 'number', min: 10, max: 3600, value: w.stayAfterSec || 120, 'aria-label': 'Stays for (seconds)' });
+  const endAfter = h('input', { type: 'number', min: 10, max: 3600, value: w.endAfterSec || 120, 'aria-label': 'Ends after (seconds)' });
   const area = areaEditor(w.zone);
   const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
-  const stayField = field('Stays for (seconds in the area)', stayAfter, '10-3600. 120 = 2 minutes. A person (moving to start), or a vehicle (moving or parked), must stay in the area this long; then it counts, with the number in the area. It ends 2 minutes after the area is empty.');
-  const moveNote = h('small', { class: 'muted' }, 'Counts at once when one moves in the area, for example a car or a motorcycle passing the gate. One detection per passage; it ends 2 minutes after nothing moves there. Mark the whole picture for "anywhere on the camera".');
+  const stayField = field('Stays for (seconds in the area)', stayAfter, '10-3600. 120 = 2 minutes. A person (moving to start), or a vehicle (moving or parked), must stay in the area this long; then it counts, with the number in the area.');
+  const moveNote = h('small', { class: 'muted' }, 'Counts at once when one moves in the area, for example a car or a motorcycle passing the gate. One detection per passage. Mark the whole picture for "anywhere on the camera".');
   const motoNote = h('small', { class: 'muted' }, 'Small things: for far ones choose Video for AI: Main stream, or AI model: Large.');
   const areaPart = h('div', { class: 'area-part' },
     object,
@@ -2828,7 +2829,8 @@ function watchPicker(cams, w) {
     area.el,
     field('Activity name', activity, 'Shown on the Detections tab and in the activity log, for example Cooking, Laundry, Parked or Car passing.'),
     stayField,
-    moveNote);
+    moveNote,
+    field('Ends after (seconds with nothing in the area)', endAfter, '10-3600. 120 = 2 minutes. The detection ends when nothing is in the area this long. The next one starts a new detection. Short: each passage is its own detection. Long: a short gap, like stepping out, stays one detection. Devices switch off by Switch off after, not by this.'));
   const sync = () => {
     areaPart.hidden = trigger.value === 'person';
     stayField.hidden = trigger.value !== 'stay';
@@ -2851,7 +2853,7 @@ function watchPicker(cams, w) {
   setTimeout(sync, 0); // after the dialog is open
   return {
     el,
-    get: () => ({ cameraId: camera.value, trigger: trigger.value === 'person' ? 'person' : 'area', motion: trigger.value === 'move' ? 'move' : 'stay', object: object.value, activity: activity.value.trim(), zone: area.get(), stayAfterSec: stayAfter.value }),
+    get: () => ({ cameraId: camera.value, trigger: trigger.value === 'person' ? 'person' : 'area', motion: trigger.value === 'move' ? 'move' : 'stay', object: object.value, activity: activity.value.trim(), zone: area.get(), stayAfterSec: stayAfter.value, endAfterSec: endAfter.value }),
   };
 }
 
