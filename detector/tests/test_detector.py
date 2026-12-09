@@ -307,6 +307,11 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class Plain(d.GpuVideo):
+    HWACCEL = []  # the same pipe without the GPU (and so without scale_cuda)
+    GPU_SCALE = False
+
+
 @unittest.skipUnless(d.shutil.which("ffmpeg") and d.shutil.which("ffprobe"), "needs ffmpeg")
 class VideoDecodingTests(unittest.TestCase):
     @classmethod
@@ -319,8 +324,6 @@ class VideoDecodingTests(unittest.TestCase):
                         "-t", "30", "-c:v", "libx264", "-y", cls.video], check=True)
 
     def test_ffmpeg_frames_are_whole_and_writable(self):
-        class Plain(d.GpuVideo):
-            HWACCEL = []  # the same pipe without the GPU
         v = Plain(self.video, 2)
         try:
             f = v.read(2, d.threading.Event())
@@ -328,6 +331,22 @@ class VideoDecodingTests(unittest.TestCase):
             f[0, 0] = 1  # the snapshot draws on it
             self.assertEqual("", v.failed())
             self.assertIsNone(v.read(3, d.threading.Event()))  # a new FPS: open again
+        finally:
+            v.close()
+
+    def test_wide_frames_are_shrunk_to_1280(self):
+        self.assertEqual((1280, 720), d.frame_size(1920, 1080))
+        self.assertEqual((1280, 960), d.frame_size(2560, 1920))
+        self.assertEqual((1280, 548), d.frame_size(3840, 1644))
+        self.assertEqual((640, 360), d.frame_size(640, 360))
+        import subprocess
+        wide = os.path.join(self.dir, "wide.mp4")
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=1920x1080:rate=5",
+                        "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-y", wide], check=True)
+        v = Plain(wide, 2)
+        try:
+            self.assertTrue(v.shrunk)
+            self.assertEqual((720, 1280, 3), v.read(2, d.threading.Event()).shape)
         finally:
             v.close()
 

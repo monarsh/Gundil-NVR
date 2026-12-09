@@ -564,7 +564,8 @@ and needs more memory to build.
    **Save**. The status line shows **Running on GPU: <name>**. A warning means
    the detector runs on the CPU; it says why.
 7. **Video decoding.** With the AI on the GPU, the GPU also decodes the
-   video (NVDEC), which takes most CPU work off the detector. The status line
+   video (NVDEC) and shrinks frames wider than 1280 pixels, which takes most
+   CPU work off the detector. Snapshots are then at most 1280 pixels wide. The status line
    shows **Video decoding: N camera(s) on the GPU**. When the GPU cannot decode a
    camera (for example an old GPU and H.265 video), that camera is decoded on
    the CPU and a warning says why. Check the GPU decoder is busy with
@@ -702,6 +703,13 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.12.0 (2026-12-09)
+
+- Detector: with GPU video decoding, the GPU also shrinks frames wider than
+  1280 pixels before the CPU gets them. This takes most of the remaining CPU
+  work off, above all for main streams. Snapshots are then at most 1280
+  pixels wide. 10-bit video works too.
 
 ### Portal 1.11.0 (2026-12-09)
 

@@ -399,6 +399,24 @@ def snapshot_jpeg(frame, box, persons=(), zones=(), vehicles=()):
     return buf.tobytes() if ok else b""
 
 
+GPU_FRAME_WIDTH = 1280  # GPU decoding: wider frames are shrunk on the GPU to this width
+
+
+def frame_size(w, h, max_w=GPU_FRAME_WIDTH):
+    """The frame size after the shrink: at most max_w wide, same shape, even numbers."""
+    if w <= max_w:
+        return w, h
+    return max_w, max(2, round(h * max_w / w / 2) * 2)
+
+
+def has_filter(name):
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, timeout=10)
+        return any(line.split()[1:2] == [name] for line in out.stdout.splitlines())
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def hw_decode_available():
     """Does this image have ffmpeg with NVIDIA (CUDA) decoding? (The GPU itself is tried per camera.)"""
     if not shutil.which("ffmpeg"):
@@ -441,11 +459,14 @@ class CpuVideo:
 
 
 class GpuVideo:
-    """ffmpeg decodes on the GPU (NVDEC) and sends fps frames per second as raw BGR."""
+    """ffmpeg decodes on the GPU (NVDEC), shrinks wide frames on the GPU (scale_cuda,
+    at most GPU_FRAME_WIDTH wide) and sends fps frames per second as raw BGR. The
+    CPU then only converts and copies the small frames."""
 
     decoder = "gpu"
     FIRST_FRAME_SEC = 20  # no frame in this time: GPU decoding does not work here
     HWACCEL = ["-hwaccel", "cuda"]
+    GPU_SCALE = None  # scale_cuda in this ffmpeg? (checked once)
     # ffmpeg can go on decoding on the CPU after one of these: that is no GPU decoding.
     HW_FAILED = ("hwaccel initialisation returned error", "Failed setup for format cuda", "Device creation failed", "Hardware device setup failed")
 
@@ -461,13 +482,23 @@ class GpuVideo:
             probe = subprocess.run(["ffprobe", "-v", "error", *rtsp, "-select_streams", "v:0",
                                     "-show_entries", "stream=width,height", "-of", "csv=p=0", url],
                                    capture_output=True, text=True, timeout=20)
-            self.w, self.h = (int(x) for x in probe.stdout.strip().splitlines()[0].split(",")[:2])
+            src_w, src_h = (int(x) for x in probe.stdout.strip().splitlines()[0].split(",")[:2])
         except (OSError, subprocess.SubprocessError, ValueError, IndexError):
             self.error = "cannot open the stream (camera offline?)"
             return
+        self.w, self.h = frame_size(src_w, src_h)
+        if type(self).GPU_SCALE is None:
+            type(self).GPU_SCALE = bool(self.HWACCEL) and has_filter("scale_cuda")
+        if self.GPU_SCALE:
+            # Frames stay on the GPU until shrunk (8-bit NV12 also for 10-bit video).
+            hw = [*self.HWACCEL, "-hwaccel_output_format", "cuda"]
+            vf = f"fps={max(1, fps)},scale_cuda={self.w}:{self.h}:format=nv12,hwdownload,format=nv12"
+        else:
+            hw, vf = self.HWACCEL, f"fps={max(1, fps)},scale={self.w}:{self.h}"
+        self.shrunk = (self.w, self.h) != (src_w, src_h)
         self.proc = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", *self.HWACCEL, *rtsp,
-             "-i", url, "-an", "-vf", f"fps={max(1, fps)},scale={self.w}:{self.h}", "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"],
+            ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", *hw, *rtsp,
+             "-i", url, "-an", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         threading.Thread(target=self._stderr, daemon=True).start()
         self.started = time.monotonic()
