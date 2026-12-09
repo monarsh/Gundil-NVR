@@ -50,7 +50,8 @@ MODEL_DIR = os.environ.get("MODEL_DIR", "/app/model")
 MODELS = {"standard": "yolox_nano.onnx", "large": "yolox_s.onnx"}  # setting -> file
 POLL_SECONDS = 5
 EVENT_EVERY = 5.0  # seconds between events for one camera while a person stays
-AREA_EVERY = 2.0  # seconds between model runs and events for cameras with an area
+AREA_EVERY = 1.0  # seconds between model runs and events for cameras with an area
+EVERY_SLACK = 0.1  # a frame a little early still counts (frames come at the set FPS)
 # A vehicle moves only when its box moves too, not only pixels in it (a person
 # walking past, a shadow or headlights on a parked car change pixels only).
 VEHICLE_MEMORY = 10.0  # seconds a vehicle box is kept to compare with
@@ -276,10 +277,10 @@ class Analyzer:
         mask = self.gate.update(frame)
         now = self.clock()
         every = AREA_EVERY if self.areas else EVENT_EVERY
-        scan = self.areas and now - self.last_scan >= every
+        scan = self.areas and now - self.last_scan >= every - EVERY_SLACK
         if mask is None and not scan:
             return None
-        if now - self.last_event < every:
+        if now - self.last_event < every - EVERY_SLACK:
             return None  # nothing to send yet: save the model run
         self.last_scan = now
         if self.vehicles:

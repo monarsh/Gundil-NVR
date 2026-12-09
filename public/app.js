@@ -2820,7 +2820,7 @@ function watchPicker(cams, w) {
   const endAfter = h('input', { type: 'number', min: 10, max: 3600, value: w.endAfterSec || 120, 'aria-label': 'Ends after (seconds)' });
   const area = areaEditor(w.zone);
   const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
-  const stayField = field('Stays for (seconds in the area)', stayAfter, '1-3600. 120 = 2 minutes. The AI checks an area every 2 seconds, so 1-2 counts at the second sighting. A person (moving to start), or a vehicle (moving or parked), must stay in the area this long; then it counts, with the number in the area.');
+  const stayField = field('Stays for (seconds in the area)', stayAfter, '1-3600. 120 = 2 minutes. The AI checks an area every second. A person (moving to start), or a vehicle (moving or parked), must stay in the area this long; then it counts, with the number in the area.');
   const moveNote = h('small', { class: 'muted' }, 'Counts at once when one moves in the area, for example a car or a motorcycle passing the gate. One detection per passage. Mark the whole picture for "anywhere on the camera".');
   const motoNote = h('small', { class: 'muted' }, 'Small things: for far ones choose Video for AI: Main stream, or AI model: Large.');
   const areaPart = h('div', { class: 'area-part' },

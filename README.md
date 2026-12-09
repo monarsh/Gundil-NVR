@@ -430,9 +430,9 @@ An automation can watch an area of the picture instead of the whole camera. In
 - **A vehicle** counts when a vehicle of the chosen kind stays in the area for
   that time, moving or parked. Motorcycles are small: for far ones choose
   **Video for AI: Main stream** or **AI model: Large**.
-- For a camera with an area, the AI runs every 2 seconds, also without motion,
+- For a camera with an area, the AI runs every second, also without motion,
   and reports people who stand still. So the count starts at most about
-  2 seconds after **Stays for**. This adds some CPU for that camera.
+  1 second after **Stays for**. This adds some CPU for that camera.
 - The detection shows the activity name, the automation's name and the most
   people or vehicles in the area at once (for example "2 persons"). The status
   line on the Automations page shows the activities now.
@@ -696,6 +696,12 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.9.0 (2026-12-09)
+
+- Detector: the AI checks a camera with an area every second (before every
+  2 seconds). **Stays for** is now exact to about 1 second. This uses more
+  CPU for cameras with an area rule.
 
 ### Portal 1.8.2 (2026-12-09)
 

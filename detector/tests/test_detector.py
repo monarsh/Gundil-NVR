@@ -94,7 +94,7 @@ class AnalyzerTests(unittest.TestCase):
         car = (150, 120, 300, 220, 0.8, 2)
         a = d.Analyzer(FakeModel([], [car]), 0.6, clock=lambda: self.t, vehicles=True)
         self.assertEqual((0.0, car[:4], [], [car + (False,)]), a.analyse(frame(30)))  # no motion at all: parked
-        self.t = 1.0
+        self.t = d.AREA_EVERY / 2
         self.assertIsNone(a.analyse(frame(30)))
         self.t = d.AREA_EVERY + 0.5
         self.assertIsNotNone(a.analyse(frame(30)))
@@ -125,7 +125,7 @@ class AnalyzerTests(unittest.TestCase):
         a = d.Analyzer(FakeModel([(40, 100, 100, 200, 0.9)]), 0.6, clock=lambda: self.t, areas=True)
         conf, box, persons, vehicles = a.analyse(frame(30))  # no motion at all
         self.assertEqual((0.0, (40, 100, 100, 200), False), (conf, box, persons[0][5]))
-        self.t = 1.0
+        self.t = d.AREA_EVERY / 2
         self.assertIsNone(a.analyse(frame(30)))
         self.t = d.AREA_EVERY
         self.assertIsNotNone(a.analyse(frame(30)))
@@ -166,6 +166,13 @@ class AnalyzerTests(unittest.TestCase):
         moved[120:220, 150:340] = 220
         self.t += d.AREA_EVERY + 1
         self.assertTrue(a.analyse(moved)[3][0][6])
+
+    def test_area_camera_runs_every_second_also_a_little_early(self):
+        self.assertEqual(1.0, d.AREA_EVERY)
+        a = d.Analyzer(FakeModel([(40, 100, 100, 200, 0.9)]), 0.6, clock=lambda: self.t, areas=True)
+        self.assertIsNotNone(a.analyse(frame(30)))
+        self.t = 0.95  # a frame at 1 FPS that comes a little early
+        self.assertIsNotNone(a.analyse(frame(30)))
 
     def test_area_polygon_is_drawn_dotted(self):
         self.assertEqual([[0.1, 0.2], [0.4, 0.2], [0.4, 0.5], [0.1, 0.5]], [[round(x, 4) for x in p] for p in d.zone_points([0.1, 0.2, 0.3, 0.3])])
