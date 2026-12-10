@@ -334,6 +334,13 @@ errors (warnings for the trust code are known).
       camera `readCpu` = the ffmpeg process CPU from /proc/<pid>/stat between status reports.
       OpenCV decoding (CPU image) reports `readCpu` null: its codec threads cannot be told
       apart per camera, and ffmpeg in the CPU image would add 434 MB.
+    - Portal 1.15.0 (owner: detector read GPU per camera): camera status `readGpu` {dec, sm}
+      from one `nvidia-smi pmon -c 1 -s u` per status report (about 1 s, only while a camera
+      decodes on the GPU; `parse_pmon` finds the columns by name). In a container the driver
+      may report host PIDs, so `GpuVideo` starts GPU ffmpegs one at a time
+      (`GPU_START_LOCK`) and learns `gpu_pid`: our PID if the driver lists it, else the one
+      new PID on the GPU within `GPU_PID_WAIT` (10 s); none when unsure ("–"). Not yet
+      checked on a real GPU.
     - Portal 1.6.0, rule days (owner: day, all day, weekday, weekend): `days` = array of
       0-6 (0 = Sunday, `Date.getDay()`), missing = every day. `inSchedule(a, date)` in
       automations.js = `inHours` + day; an overnight range (19:00-07:00) after midnight counts
@@ -691,7 +698,7 @@ scripts/deploy.sh user@server
 
 Everything requested is done and pushed to `main`.
 
-**Portal releases:** `portal-v1.14.0` is published (2026-12-09; stream read CPU per camera, cameras watched only in their rules' hours). `portal-v1.13.0`: Detector CPU cores on the Automations page. `portal-v1.12.0`: GPU shrink. `portal-v1.11.0`: GPU video decoding. `portal-v1.10.0`: detector CPU and GPU on the dashboard. `portal-v1.9.0`: area AI every 1 s. `portal-v1.8.2`: Stays for from 1 s. `portal-v1.8.1`: rule name on detections, disabled rule ends its area. `portal-v1.8.0`: Ends after for area rules. `portal-v1.7.4`: parked car not moving. `portal-v1.7.3`: Enabled tick name. `portal-v1.7.2`: enable tick in the rules table. `portal-v1.7.1`: Copy a rule. `portal-v1.7.0`: no rule name, drag to reorder rules. `portal-v1.6.1`: rule hours All day / Day / Night / Choose hours. `portal-v1.6.0`: rule days (weekdays, weekend, chosen days). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
+**Portal releases:** `portal-v1.15.0` is published (2026-12-09; stream read GPU per camera). `portal-v1.14.0`: stream read CPU per camera, cameras watched only in their rules' hours. `portal-v1.13.0`: Detector CPU cores on the Automations page. `portal-v1.12.0`: GPU shrink. `portal-v1.11.0`: GPU video decoding. `portal-v1.10.0`: detector CPU and GPU on the dashboard. `portal-v1.9.0`: area AI every 1 s. `portal-v1.8.2`: Stays for from 1 s. `portal-v1.8.1`: rule name on detections, disabled rule ends its area. `portal-v1.8.0`: Ends after for area rules. `portal-v1.7.4`: parked car not moving. `portal-v1.7.3`: Enabled tick name. `portal-v1.7.2`: enable tick in the rules table. `portal-v1.7.1`: Copy a rule. `portal-v1.7.0`: no rule name, drag to reorder rules. `portal-v1.6.1`: rule hours All day / Day / Night / Choose hours. `portal-v1.6.0`: rule days (weekdays, weekend, chosen days). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
 grouped log filter, area fix. 1.3.0 and 1.3.1 were never released.
 
 **Recorder releases:**

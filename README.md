@@ -706,6 +706,13 @@ Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
 
+### Portal 1.15.0 (2026-12-09)
+
+- Dashboard: **Stream read GPU** per camera in the **Detector cameras** table:
+  the GPU video decoder use (**dec**, NVDEC) and the GPU compute use for
+  shrinking (**sm**) of that camera's stream, from `nvidia-smi pmon`. "–" when
+  the camera is not decoded on the GPU.
+
 ### Portal 1.14.0 (2026-12-09)
 
 - Detector: a camera is watched only while one of its enabled rules is inside

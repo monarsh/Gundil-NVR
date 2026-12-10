@@ -417,6 +417,48 @@ def has_filter(name):
         return False
 
 
+def gpu_pids():
+    """The process IDs on the GPU, as the driver reports them (in a container these
+    can be the host's IDs, not ours), or None."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader"], capture_output=True, text=True, timeout=5)
+        return {int(x) for x in out.stdout.split() if x.isdigit()} if out.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def parse_pmon(text):
+    """nvidia-smi pmon output -> {pid: {"sm": %, "dec": %}} ("-" is 0). The columns
+    differ between drivers, so they are found by name in the header."""
+    cols, out = None, {}
+    for line in text.splitlines():
+        if line.startswith("#"):
+            if cols is None:
+                cols = line.lstrip("#").split()
+            continue
+        f = line.split()
+        if not cols or len(f) < len(cols) - 1 or not f[cols.index("pid")].isdigit():
+            continue
+        num = lambda name: int(f[cols.index(name)]) if name in cols and f[cols.index(name)].isdigit() else 0  # noqa: E731
+        pid = int(f[cols.index("pid")])
+        prev = out.get(pid, {"sm": 0, "dec": 0})  # one line per GPU
+        out[pid] = {"sm": prev["sm"] + num("sm"), "dec": prev["dec"] + num("dec")}
+    return out
+
+
+def gpu_process_usage():
+    """Per process GPU use over about one second: {pid: {"sm", "dec"}}, or {}."""
+    try:
+        out = subprocess.run(["nvidia-smi", "pmon", "-c", "1", "-s", "u"], capture_output=True, text=True, timeout=10)
+        return parse_pmon(out.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+
+
+GPU_START_LOCK = threading.Lock()  # one GPU ffmpeg starts at a time, to learn its GPU process ID
+GPU_PID_WAIT = 10  # seconds to wait for a new ffmpeg on the GPU
+
+
 def hw_decode_available():
     """Does this image have ffmpeg with NVIDIA (CUDA) decoding? (The GPU itself is tried per camera.)"""
     if not shutil.which("ffmpeg"):
@@ -477,6 +519,7 @@ class GpuVideo:
         self.errors = []
         self.got_frame = False
         self.hw_failed = ""
+        self.gpu_pid = None  # this ffmpeg's process ID as the GPU driver reports it
         rtsp = ["-rtsp_transport", "tcp"] if url.startswith("rtsp") else []
         try:
             probe = subprocess.run(["ffprobe", "-v", "error", *rtsp, "-select_streams", "v:0",
@@ -496,12 +539,34 @@ class GpuVideo:
         else:
             hw, vf = self.HWACCEL, f"fps={max(1, fps)},scale={self.w}:{self.h}"
         self.shrunk = (self.w, self.h) != (src_w, src_h)
-        self.proc = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", *hw, *rtsp,
-             "-i", url, "-an", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", *hw, *rtsp,
+               "-i", url, "-an", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"]
+        if self.HWACCEL and shutil.which("nvidia-smi"):
+            with GPU_START_LOCK:
+                before = gpu_pids()
+                self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                if before is not None:
+                    self.gpu_pid = self._learn_gpu_pid(before)
+        else:
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         threading.Thread(target=self._stderr, daemon=True).start()
         self.started = time.monotonic()
+
+    def _learn_gpu_pid(self, before):
+        """Our process ID, when the driver uses ours; else the one new process on the GPU
+        since just before the start (the host's ID for it). None when not sure."""
+        deadline = time.monotonic() + GPU_PID_WAIT
+        while time.monotonic() < deadline and self.proc.poll() is None:
+            now = gpu_pids() or set()
+            if self.proc.pid in now:
+                return self.proc.pid
+            new = now - before
+            if len(new) == 1:
+                return new.pop()
+            if len(new) > 1:
+                return None  # something else started too
+            time.sleep(0.5)
+        return None
 
     def _stderr(self):
         for line in self.proc.stderr:  # keep the last lines for the reason of a failure
@@ -585,9 +650,17 @@ class CameraWorker(threading.Thread):
         if v is not None and isinstance(v, GpuVideo):
             v.close()  # a blocked read returns at once
 
-    def status(self):
+    def gpu_pid(self):
+        v = self.video
+        return v.gpu_pid if isinstance(v, GpuVideo) and v.decoder == "gpu" else None
+
+    def status(self, gpu_use=None):
+        """gpu_use: {pid: {"sm", "dec"}} from nvidia-smi pmon, for this camera's GPU use."""
         self.measure_read_cpu()
-        return {"state": self.state, "error": self.error, "fps": round(self.rate, 1), "decoder": self.decoder, "decodeError": self.decode_error, "readCpu": self.read_cpu}
+        pid = self.gpu_pid()
+        read_gpu = (gpu_use or {}).get(pid, {"sm": 0, "dec": 0}) if pid and gpu_use is not None else None
+        return {"state": self.state, "error": self.error, "fps": round(self.rate, 1), "decoder": self.decoder, "decodeError": self.decode_error,
+                "readCpu": self.read_cpu, "readGpu": read_gpu}
 
     def measure_read_cpu(self, clock=time.monotonic):
         """CPU of reading and decoding this camera's stream (ffmpeg only), % of one core,
@@ -710,9 +783,14 @@ class App:
             "gpuAvailable": self.gpu[0],
             "gpuName": self.gpu[1],
             "gpuError": (m.gpu_error if m else "") or self.model_error,
-            "cameras": {cid: w.status() for cid, w in self.workers.items()},
+            "cameras": self.camera_status(),
             **self.usage(),
         }
+
+    def camera_status(self):
+        # Per camera GPU use: one nvidia-smi pmon (about 1 s) when a camera decodes on the GPU.
+        gpu_use = gpu_process_usage() if any(w.gpu_pid() for w in self.workers.values()) else None
+        return {cid: w.status(gpu_use) for cid, w in self.workers.items()}
 
     def usage(self):
         """CPU (% of one core, and the cores allowed) and, on the GPU, the card's use."""

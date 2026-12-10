@@ -70,6 +70,38 @@ class UsageTests(unittest.TestCase):
         self.assertNotIn("gpuPercent", st)
 
 
+class GpuPerProcessTests(unittest.TestCase):
+    NEW = """# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command
+# Idx           #    C/G      %      %      %      %      %      %    name
+    0      41230     C      4      1      -     23      -      -    ffmpeg
+    0      41255     C      -      -      -      -      -      -    ffmpeg
+    0        812     C     12      3      -      -      -      -    python
+"""
+    OLD = """# gpu        pid  type    sm   mem   enc   dec   command
+# Idx          #   C/G     %     %     %     %   name
+    0      41230     C     2     1     0    17   ffmpeg
+    1      41230     C     1     0     0     5   ffmpeg
+"""
+
+    def test_pmon_columns_are_found_by_name(self):
+        self.assertEqual({41230: {"sm": 4, "dec": 23}, 41255: {"sm": 0, "dec": 0}, 812: {"sm": 12, "dec": 0}}, d.parse_pmon(self.NEW))
+        self.assertEqual({41230: {"sm": 3, "dec": 22}}, d.parse_pmon(self.OLD))  # two GPUs added up
+        self.assertEqual({}, d.parse_pmon("No processes running\n"))
+
+    def test_camera_gets_the_use_of_its_ffmpeg(self):
+        w = d.CameraWorker({"cameraId": "c1", "name": "Gate", "path": "x", "minConfidence": 0.6}, None)
+
+        class V(d.GpuVideo):
+            def __init__(self):
+                self.gpu_pid, self.proc = 41230, None
+        w.video = V()
+        self.assertEqual({"sm": 4, "dec": 23}, w.status(d.parse_pmon(self.NEW))["readGpu"])
+        self.assertEqual({"sm": 0, "dec": 0}, w.status({})["readGpu"])  # idle: not in the list
+        self.assertIsNone(w.status(None)["readGpu"])  # not measured
+        w.video.gpu_pid = None
+        self.assertIsNone(w.status(d.parse_pmon(self.NEW))["readGpu"])  # its GPU process is not known
+
+
 class FakeModel:
     def __init__(self, persons, vehicles=()):
         self.persons = persons
@@ -347,6 +379,11 @@ class VideoDecodingTests(unittest.TestCase):
             self.assertEqual((720, 1280, 3), v.read(2, d.threading.Event()).shape)
         finally:
             v.close()
+
+    def test_offline_stream_has_no_gpu_pid(self):
+        v = d.GpuVideo(os.path.join(self.dir, "missing.mp4"), 2)
+        self.assertFalse(v.opened())
+        self.assertIsNone(v.gpu_pid)
 
     def test_gpu_decoding_without_a_gpu_says_why(self):
         if os.path.exists("/dev/nvidia0"):

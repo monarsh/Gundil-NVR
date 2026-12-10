@@ -903,12 +903,13 @@ async function dashboardView(main) {
         h('td', {}, name(id)),
         h('td', {}, c.state === 'running' ? h('span', { class: 'chip ' + (c.decoder === 'gpu' ? 'ok' : 'dim'), title: c.decodeError || '' }, c.decoder === 'gpu' ? 'GPU' : 'CPU') : h('span', { class: 'chip err', title: c.error || '' }, c.state)),
         h('td', { class: 'mono', title: 'CPU for reading and decoding this camera\'s stream, % of one core' }, c.readCpu == null ? '–' : `${c.readCpu}%`),
+        h('td', { class: 'mono', title: c.readGpu ? `GPU video decoder (NVDEC) ${c.readGpu.dec}%, GPU compute (shrinking) ${c.readGpu.sm}%` : 'Not decoded on the GPU, or its GPU process is not known' }, c.readGpu ? `${c.readGpu.dec}% dec · ${c.readGpu.sm}% sm` : '–'),
         h('td', { class: 'mono' }, String(c.fps ?? 0))));
       return h('div', { class: 'card' },
         h('h2', {}, 'Detector cameras'),
         watched.length
           ? h('div', { class: 'table-wrap' }, h('table', { class: 'data-table' },
-            h('thead', {}, h('tr', {}, ['Camera', 'Video decoding', 'Stream read CPU', 'AI checks per second'].map((t) => h('th', {}, t)))),
+            h('thead', {}, h('tr', {}, ['Camera', 'Video decoding', 'Stream read CPU', 'Stream read GPU', 'AI checks per second'].map((t) => h('th', {}, t)))),
             h('tbody', {}, rows)))
           : h('p', { class: 'muted' }, 'No camera is watched now.'),
         watched.some(([, c]) => c.readCpu == null && c.state === 'running') && h('small', { class: 'muted' }, 'Stream read CPU – : measured only with ffmpeg in the detector image (DETECTOR_GPU=1).'),
