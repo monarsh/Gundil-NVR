@@ -570,7 +570,8 @@ and needs more memory to build.
    CPU work off the detector. Snapshots are then at most 1280 pixels wide. The status line
    shows **Video decoding: N camera(s) on the GPU**. When the GPU cannot decode a
    camera (for example an old GPU and H.265 video), that camera is decoded on
-   the CPU and a warning says why. Check the GPU decoder is busy with
+   the CPU, a warning says why, and the GPU is tried again after 5 minutes
+   (then 10, 20, ... at most every hour). Check the GPU decoder is busy with
    `nvidia-smi dmon -s u` (the **dec** column).
 
 To go back to the CPU, choose **CPU** on the Automations page. To also remove the GPU
@@ -705,6 +706,14 @@ browser and network.
 Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
+
+### Portal 1.18.0 (2026-12-10)
+
+- Detector: GPU video decoding now waits up to 60 seconds for the first
+  picture (before 20), so a slow first start works. When it still fails, the
+  camera is decoded on the CPU and the GPU is tried again after 5 minutes,
+  then 10, 20, ... (at most every hour). The warning says when. Before, the
+  camera stayed on the CPU until the detector restarted.
 
 ### Portal 1.17.0 (2026-12-10)
 

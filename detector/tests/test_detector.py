@@ -153,6 +153,36 @@ class AiGpuTests(unittest.TestCase):
             d.gpu_pids = orig
 
 
+class GpuRetryTests(unittest.TestCase):
+    def worker(self):
+        class GpuModel:
+            on_gpu = True
+
+        class App:
+            model = GpuModel()
+            hw_decode = True
+        return d.CameraWorker({"cameraId": "c1", "name": "Gate", "path": "x", "minConfidence": 0.6}, App())
+
+    def test_gpu_is_tried_again_later_with_longer_waits(self):
+        w = self.worker()
+        self.assertTrue(w.want_gpu_decoding(now=0))
+        w.gpu_failed("no picture in 60 s", now=0)
+        self.assertFalse(w.want_gpu_decoding(now=299))
+        self.assertTrue(w.want_gpu_decoding(now=300))  # 5 min later
+        w.gpu_failed("again", now=300)
+        self.assertFalse(w.want_gpu_decoding(now=899))
+        self.assertTrue(w.want_gpu_decoding(now=900))  # then 10 min
+        for _ in range(10):
+            w.gpu_failed("again", now=0)
+        self.assertTrue(w.want_gpu_decoding(now=3600))  # never more than 1 h
+        w.gpu_works()
+        self.assertEqual(("", 0), (w.decode_error, w.gpu_failures))
+        self.assertTrue(w.want_gpu_decoding(now=0))
+
+    def test_first_picture_may_take_a_minute(self):
+        self.assertEqual(60, d.GpuVideo.FIRST_FRAME_SEC)
+
+
 class FakeModel:
     def __init__(self, persons, vehicles=()):
         self.persons = persons
@@ -478,6 +508,39 @@ class VideoDecodingTests(unittest.TestCase):
             d.RTSP_BASE = old
         self.assertEqual("cpu", st["decoder"])
         self.assertTrue(st["decodeError"])
+        self.assertGreater(st["gpuRetryIn"], 0)
+
+    def test_worker_tries_the_gpu_again(self):
+        if os.path.exists("/dev/nvidia0"):
+            self.skipTest("this machine has a GPU")
+
+        class GpuModel(FakeModel):
+            on_gpu = True
+
+        class FakeApp:
+            model = GpuModel([])
+            fps = 2
+            hw_decode = True
+            ffmpeg = True
+
+            def send_event(self, *a):
+                pass
+
+        old, old_retry = d.RTSP_BASE, d.GPU_RETRY_SEC
+        d.RTSP_BASE, d.GPU_RETRY_SEC = self.dir, 0.5
+        try:
+            w = d.CameraWorker({"cameraId": "c1", "name": "Gate", "path": "cam.mp4", "minConfidence": 0.6}, FakeApp())
+            w.start()
+            for _ in range(150):
+                if w.gpu_failures >= 2:
+                    break
+                d.time.sleep(0.1)
+            failures = w.gpu_failures
+            w.stop()
+            w.join(5)
+        finally:
+            d.RTSP_BASE, d.GPU_RETRY_SEC = old, old_retry
+        self.assertGreaterEqual(failures, 2)  # failed, decoded on the CPU, tried the GPU again
 
     def test_stream_read_cpu_is_measured_per_camera(self):
         v = Plain(self.video, 2)

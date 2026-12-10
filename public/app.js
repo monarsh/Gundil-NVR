@@ -3070,7 +3070,11 @@ function drawDetectorStatus(box, det) {
     // Video decoding per camera: on the GPU (NVDEC) when the AI runs there and it works.
     det.enabled && st.online && cams.some((c) => c.decoder) && h('small', { class: 'muted' }, `Video decoding: ${[['gpu', 'GPU'], ['cpu', 'CPU']].map(([k, l]) => [cams.filter((c) => c.decoder === k).length, l]).filter(([n]) => n).map(([n, l]) => `${n} camera(s) on the ${l}`).join(', ')}`),
     det.enabled && st.online && st.device.startsWith('GPU') && cams.some((c) => c.decodeError)
-      && h('div', { class: 'banner' }, `GPU video decoding failed for ${cams.filter((c) => c.decodeError).length} camera(s); they are decoded on the CPU: ${cams.find((c) => c.decodeError).decodeError}`),
+      && (() => {
+        const failed = cams.filter((c) => c.decodeError);
+        const next = Math.min(...failed.map((c) => c.gpuRetryIn ?? Infinity));
+        return h('div', { class: 'banner' }, `GPU video decoding failed for ${failed.length} camera(s); they are decoded on the CPU: ${failed[0].decodeError}.${Number.isFinite(next) ? ` The GPU is tried again in ${Math.max(1, Math.round(next / 60))} min.` : ''}`);
+      })(),
     (det.areas || []).length > 0 && h('small', { class: 'muted' }, 'Now: ' + det.areas.map((c) => `${c.activity} at ${c.name} (${c.count} ${c.object}${c.count === 1 ? '' : 's'} since ${new Date(c.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${c.counted ? '' : ', not counted yet'})`).join(', ')),
     det.devicesOn.length > 0 && h('small', { class: 'muted' }, 'Switched on now: ' + det.devicesOn.map((l) => `${l.name} (off at ${new Date(l.offAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`).join(', ')),
   ].filter(Boolean));

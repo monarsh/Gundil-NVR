@@ -490,6 +490,7 @@ def gpu_process_usage():
     return merge_gpu_use(gpu_process_memory(), util)
 
 
+GPU_RETRY_SEC = 300  # after GPU decoding failed: try the GPU again after 5 min, then 10, 20, ... (at most 1 h)
 GPU_START_LOCK = threading.Lock()  # one GPU user starts at a time, to learn its GPU process ID
 GPU_PID_WAIT = 10  # seconds to wait for a new ffmpeg on the GPU
 
@@ -559,7 +560,7 @@ class GpuVideo:
     CPU then only converts and copies the small frames."""
 
     decoder = "gpu"
-    FIRST_FRAME_SEC = 20  # no frame in this time: GPU decoding does not work here
+    FIRST_FRAME_SEC = 60  # no frame in this time: GPU decoding does not work here (a first start can be slow)
     HWACCEL = ["-hwaccel", "cuda"]
     GPU_SCALE = None  # scale_cuda in this ffmpeg? (checked once)
     # ffmpeg can go on decoding on the CPU after one of these: that is no GPU decoding.
@@ -682,6 +683,7 @@ class CameraWorker(threading.Thread):
         self.stop_event = threading.Event()
         self.state, self.error, self.rate = "starting", "", 0.0
         self.decoder, self.decode_error = "", ""  # "gpu"/"cpu"; why GPU decoding is not used
+        self.gpu_failures, self.gpu_retry_at = 0, 0.0  # failures in a row; when to try the GPU again
         self.video = None
         self.read_cpu, self.read_sample = None, None  # % of one core; (pid, time, cpu seconds)
 
@@ -701,6 +703,7 @@ class CameraWorker(threading.Thread):
         pid = self.gpu_pid()
         read_gpu = (gpu_use or {}).get(pid, {"fb": 0, "sm": None, "dec": None}) if pid and gpu_use is not None else None
         return {"state": self.state, "error": self.error, "fps": round(self.rate, 1), "decoder": self.decoder, "decodeError": self.decode_error,
+                "gpuRetryIn": max(0, round(self.gpu_retry_at - time.monotonic())) if self.decode_error else None,
                 "readCpu": self.read_cpu, "readGpu": read_gpu}
 
     def measure_read_cpu(self, clock=time.monotonic):
@@ -716,9 +719,22 @@ class CameraWorker(threading.Thread):
         if last and last[0] == v.proc.pid and now > last[1]:
             self.read_cpu = round(max(0.0, (used - last[2]) / (now - last[1]) * 100), 1)
 
-    def want_gpu_decoding(self):
+    def want_gpu_decoding(self, now=None):
         m = self.app.model
-        return bool(m is not None and m.on_gpu and self.app.hw_decode and not self.decode_error)
+        retry = not self.decode_error or (time.monotonic() if now is None else now) >= self.gpu_retry_at
+        return bool(m is not None and m.on_gpu and self.app.hw_decode and retry)
+
+    def gpu_failed(self, reason, now=None):
+        """GPU decoding failed: decode on the CPU, and try the GPU again later."""
+        self.gpu_failures += 1
+        wait = min(3600, GPU_RETRY_SEC * 2 ** (self.gpu_failures - 1))
+        self.decode_error, self.gpu_retry_at = reason[:300], (time.monotonic() if now is None else now) + wait
+        log.warning("%s: GPU video decoding failed (%s); decoding on the CPU, GPU again in %d min", self.cam["name"], self.decode_error, wait // 60)
+
+    def gpu_works(self):
+        if self.decode_error:
+            log.info("%s: GPU video decoding works again", self.cam["name"])
+        self.decode_error, self.gpu_failures = "", 0
 
     def run(self):
         backoff = 2
@@ -737,19 +753,23 @@ class CameraWorker(threading.Thread):
             self.state, self.decoder = "running", video.decoder
             analyzer = Analyzer(self.app.model, self.cam["minConfidence"], vehicles=bool(self.cam.get("vehicles")), areas=bool(self.cam.get("areas")))
             done, since = 0, time.monotonic()
+            retry_gpu = False
             while not self.stop_event.is_set():
                 frame = video.read(self.app.fps, self.stop_event)
                 if frame is None:
                     if gpu and video.fps != self.app.fps:
                         pass  # a new FPS: open again
                     elif gpu and video.failed() and not self.stop_event.is_set():
-                        # GPU decoding does not work for this camera: use the CPU.
-                        self.decode_error = video.failed()[:300]
-                        log.warning("%s: GPU video decoding failed (%s); decoding on the CPU", self.cam["name"], self.decode_error)
+                        self.gpu_failed(video.failed())  # use the CPU for now
                     else:
                         self.state, self.error = "error", "the stream stopped"
                     break
                 now = time.monotonic()
+                if gpu and self.decode_error:
+                    self.gpu_works()
+                if not gpu and self.decode_error and self.want_gpu_decoding(now):
+                    retry_gpu = True
+                    break  # time to try the GPU again
                 analyzer.model = self.app.model  # follows a CPU/GPU switch
                 if analyzer.model is None or self.stop_event.is_set():
                     break  # detection turned off while this frame was read
@@ -773,8 +793,8 @@ class CameraWorker(threading.Thread):
                         log.warning("%s: event not sent: %s", self.cam["name"], e)
             video.close()
             self.video = None
-            if self.decode_error and gpu:
-                continue  # straight to the CPU
+            if (self.decode_error and gpu) or retry_gpu:
+                continue  # straight to the CPU, or back to the GPU
             self.stop_event.wait(2)
         self.state = "stopped"
 
