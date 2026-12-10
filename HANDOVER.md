@@ -348,6 +348,10 @@ errors (warnings for the trust code are known).
       Owner's server (Quadro P620, main stream, large model): GPU decoding failed for all 3
       cameras with "no picture in 20 s" and no ffmpeg message. ffmpeg now logs at warning
       level and the reason lists its last lines. Cause not found yet.
+      After the update to 1.16.0 (detector restarted) the owner reports GPU decoding works.
+      Likely a slow first start (CUDA kernel compile for scale_cuda on Pascal, 3 cameras at
+      once) over FIRST_FRAME_SEC (20 s); a camera stays on the CPU until the worker restarts.
+      Possible next step: retry GPU decoding after some minutes, or a longer first wait.
     - Portal 1.6.0, rule days (owner: day, all day, weekday, weekend): `days` = array of
       0-6 (0 = Sunday, `Date.getDay()`), missing = every day. `inSchedule(a, date)` in
       automations.js = `inHours` + day; an overnight range (19:00-07:00) after midnight counts
