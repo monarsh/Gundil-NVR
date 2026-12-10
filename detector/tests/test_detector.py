@@ -84,8 +84,13 @@ class GpuPerProcessTests(unittest.TestCase):
 """
 
     def test_pmon_columns_are_found_by_name(self):
-        self.assertEqual({41230: {"sm": 4, "dec": 23}, 41255: {"sm": 0, "dec": 0}, 812: {"sm": 12, "dec": 0}}, d.parse_pmon(self.NEW))
-        self.assertEqual({41230: {"sm": 3, "dec": 22}}, d.parse_pmon(self.OLD))  # two GPUs added up
+        self.assertEqual({41230: {"sm": 4, "dec": 23, "fb": 0}, 41255: {"sm": 0, "dec": 0, "fb": 0}, 812: {"sm": 12, "dec": 0, "fb": 0}}, d.parse_pmon(self.NEW))
+        self.assertEqual({41230: {"sm": 3, "dec": 22, "fb": 0}}, d.parse_pmon(self.OLD))  # two GPUs added up
+        mem = """# gpu         pid   type     sm    mem    enc    dec    jpg    ofa     fb   ccpm    command
+# Idx           #    C/G      %      %      %      %      %      %     MB     MB    name
+    0        812     C     12      3      -      -      -      -    790      0    python
+"""
+        self.assertEqual({812: {"sm": 12, "dec": 0, "fb": 790}}, d.parse_pmon(mem))
         self.assertEqual({}, d.parse_pmon("No processes running\n"))
 
     def test_camera_gets_the_use_of_its_ffmpeg(self):
@@ -95,11 +100,40 @@ class GpuPerProcessTests(unittest.TestCase):
             def __init__(self):
                 self.gpu_pid, self.proc = 41230, None
         w.video = V()
-        self.assertEqual({"sm": 4, "dec": 23}, w.status(d.parse_pmon(self.NEW))["readGpu"])
+        self.assertEqual({"sm": 4, "dec": 23, "fb": 0}, w.status(d.parse_pmon(self.NEW))["readGpu"])
         self.assertEqual({"sm": 0, "dec": 0}, w.status({})["readGpu"])  # idle: not in the list
         self.assertIsNone(w.status(None)["readGpu"])  # not measured
         w.video.gpu_pid = None
         self.assertIsNone(w.status(d.parse_pmon(self.NEW))["readGpu"])  # its GPU process is not known
+
+
+class AiGpuTests(unittest.TestCase):
+    def test_ai_model_gpu_use_comes_from_its_process(self):
+        app = d.App()
+
+        class GpuModel:
+            on_gpu = True
+        app.model, app.ai_gpu_pid = GpuModel(), 812
+        u = app.usage({812: {"sm": 12, "dec": 0, "fb": 790}})
+        self.assertEqual((12, 790), (u["aiGpuPercent"], u["aiGpuMem"]))
+        self.assertEqual(0, app.usage({})["aiGpuPercent"])  # idle
+        app.ai_gpu_pid = None
+        self.assertNotIn("aiGpuPercent", app.usage({812: {"sm": 12, "dec": 0, "fb": 790}}))  # not known
+        app.model = None
+        self.assertNotIn("aiGpuPercent", app.usage({}))
+
+    def test_learn_gpu_pid(self):
+        orig = d.gpu_pids
+        try:
+            d.gpu_pids = lambda: {5, 812}
+            self.assertEqual(812, d.learn_gpu_pid({5}, own_pid=1, wait=0))  # the one new process
+            self.assertEqual(5, d.learn_gpu_pid({5}, own_pid=5, wait=0))  # our own ID
+            d.gpu_pids = lambda: {5, 812, 900}
+            self.assertIsNone(d.learn_gpu_pid({5}, own_pid=1, wait=0))  # not sure
+            d.gpu_pids = lambda: {5}
+            self.assertIsNone(d.learn_gpu_pid({5}, own_pid=1, wait=0))  # nothing new
+        finally:
+            d.gpu_pids = orig
 
 
 class FakeModel:

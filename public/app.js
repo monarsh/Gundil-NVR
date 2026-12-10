@@ -892,6 +892,7 @@ async function dashboardView(main) {
     const cpuOfLimit = u && Number.isFinite(u.cpuPercent) && u.cpuLimit ? Math.round(u.cpuPercent / u.cpuLimit) : null;
     const detStats = u ? [
       cpuOfLimit !== null && stat('Detector CPU', `${cpuOfLimit}%`, level(cpuOfLimit), `${Math.round(u.cpuPercent) / 100} of ${cores(u.cpuLimit)}`, 'The AI detector\'s CPU use, as a part of the CPU it may use (DETECTOR_CPUS). Near 100%: raise DETECTOR_CPUS or watch fewer cameras.'),
+      Number.isFinite(u.aiGpuPercent) && stat('AI model GPU', `${Math.round(u.aiGpuPercent)}%`, level(u.aiGpuPercent), Number.isFinite(u.aiGpuMem) ? `${Math.round(u.aiGpuMem)} MB memory` : '', 'GPU compute used by the AI model alone, and its GPU memory.'),
       Number.isFinite(u.gpuPercent) && stat('Detector GPU', `${Math.round(u.gpuPercent)}%`, level(u.gpuPercent), Number.isFinite(u.gpuMemUsed) ? `${Math.round(u.gpuMemUsed)} / ${Math.round(u.gpuMemTotal)} MB memory` : '', 'Use of the whole graphics card: other programs on it count too.'),
     ] : [];
     // Per camera the detector watches: video decoding, stream read CPU, AI checks.

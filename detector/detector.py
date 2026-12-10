@@ -428,8 +428,8 @@ def gpu_pids():
 
 
 def parse_pmon(text):
-    """nvidia-smi pmon output -> {pid: {"sm": %, "dec": %}} ("-" is 0). The columns
-    differ between drivers, so they are found by name in the header."""
+    """nvidia-smi pmon output -> {pid: {"sm": %, "dec": %, "fb": MB}} ("-" is 0). The
+    columns differ between drivers, so they are found by name in the header."""
     cols, out = None, {}
     for line in text.splitlines():
         if line.startswith("#"):
@@ -441,22 +441,40 @@ def parse_pmon(text):
             continue
         num = lambda name: int(f[cols.index(name)]) if name in cols and f[cols.index(name)].isdigit() else 0  # noqa: E731
         pid = int(f[cols.index("pid")])
-        prev = out.get(pid, {"sm": 0, "dec": 0})  # one line per GPU
-        out[pid] = {"sm": prev["sm"] + num("sm"), "dec": prev["dec"] + num("dec")}
+        prev = out.get(pid, {"sm": 0, "dec": 0, "fb": 0})  # one line per GPU
+        out[pid] = {k: prev[k] + num(k) for k in ("sm", "dec", "fb")}
     return out
 
 
 def gpu_process_usage():
-    """Per process GPU use over about one second: {pid: {"sm", "dec"}}, or {}."""
+    """Per process GPU use over about one second: {pid: {"sm", "dec", "fb"}}, or {}."""
     try:
-        out = subprocess.run(["nvidia-smi", "pmon", "-c", "1", "-s", "u"], capture_output=True, text=True, timeout=10)
+        out = subprocess.run(["nvidia-smi", "pmon", "-c", "1", "-s", "um"], capture_output=True, text=True, timeout=10)
         return parse_pmon(out.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
         return {}
 
 
-GPU_START_LOCK = threading.Lock()  # one GPU ffmpeg starts at a time, to learn its GPU process ID
+GPU_START_LOCK = threading.Lock()  # one GPU user starts at a time, to learn its GPU process ID
 GPU_PID_WAIT = 10  # seconds to wait for a new ffmpeg on the GPU
+
+
+def learn_gpu_pid(before, own_pid, running=lambda: True, wait=None):
+    """The GPU driver's ID for a process that just started using the GPU: own_pid if the
+    driver lists it (same PID namespace), else the one new process on the GPU since
+    `before` (in a container: the host's ID). None when not sure."""
+    deadline = time.monotonic() + (GPU_PID_WAIT if wait is None else wait)
+    while running():
+        now = gpu_pids() or set()
+        if own_pid in now:
+            return own_pid
+        new = now - before
+        if len(new) == 1:
+            return new.pop()
+        if len(new) > 1 or time.monotonic() >= deadline:
+            return None  # something else started too, or nothing showed up
+        time.sleep(0.5)
+    return None
 
 
 def hw_decode_available():
@@ -539,7 +557,7 @@ class GpuVideo:
         else:
             hw, vf = self.HWACCEL, f"fps={max(1, fps)},scale={self.w}:{self.h}"
         self.shrunk = (self.w, self.h) != (src_w, src_h)
-        cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", *hw, *rtsp,
+        cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning", *hw, *rtsp,
                "-i", url, "-an", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"]
         if self.HWACCEL and shutil.which("nvidia-smi"):
             with GPU_START_LOCK:
@@ -553,20 +571,7 @@ class GpuVideo:
         self.started = time.monotonic()
 
     def _learn_gpu_pid(self, before):
-        """Our process ID, when the driver uses ours; else the one new process on the GPU
-        since just before the start (the host's ID for it). None when not sure."""
-        deadline = time.monotonic() + GPU_PID_WAIT
-        while time.monotonic() < deadline and self.proc.poll() is None:
-            now = gpu_pids() or set()
-            if self.proc.pid in now:
-                return self.proc.pid
-            new = now - before
-            if len(new) == 1:
-                return new.pop()
-            if len(new) > 1:
-                return None  # something else started too
-            time.sleep(0.5)
-        return None
+        return learn_gpu_pid(before, self.proc.pid, running=lambda: self.proc.poll() is None)
 
     def _stderr(self):
         for line in self.proc.stderr:  # keep the last lines for the reason of a failure
@@ -604,7 +609,8 @@ class GpuVideo:
         return "" if self.got_frame else self.reason()
 
     def reason(self):
-        return next((e for e in reversed(self.errors) if e), "") or f"no picture in {self.FIRST_FRAME_SEC} s"
+        said = " / ".join(e for e in self.errors if e)
+        return f"no picture in {self.FIRST_FRAME_SEC} s" + (f"; ffmpeg: {said}" if said else " (ffmpeg gave no message)")
 
     def cpu_seconds(self):
         """CPU time ffmpeg used so far (reading, decoding, converting), or None."""
@@ -762,6 +768,7 @@ class App:
         self.cpu_meter = CpuMeter()
         self.hw_decode = hw_decode_available()
         self.ffmpeg = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))  # GPU image only
+        self.ai_gpu_pid = None  # this process's ID as the GPU driver reports it (learned once)
 
     def send_event(self, camera_id, confidence, jpeg, persons=(), vehicles=()):
         body = {"cameraId": camera_id, "confidence": round(float(confidence), 3), "persons": list(persons), "vehicles": list(vehicles)}
@@ -776,6 +783,9 @@ class App:
         m = self.model
         if self.gpu is None:
             self.gpu = gpu_probe()
+        # Per process GPU use: one nvidia-smi pmon (about 1 s) while the AI or a camera uses the GPU.
+        known = (self.ai_on_gpu() and self.ai_gpu_pid is not None) or any(w.gpu_pid() for w in self.workers.values())
+        gpu_use = gpu_process_usage() if known else None
         return {
             "device": m.device if m else "",
             "processor": self.processor or "",  # the choice applied (cpu/gpu), "" when no model
@@ -783,21 +793,40 @@ class App:
             "gpuAvailable": self.gpu[0],
             "gpuName": self.gpu[1],
             "gpuError": (m.gpu_error if m else "") or self.model_error,
-            "cameras": self.camera_status(),
-            **self.usage(),
+            "cameras": self.camera_status(gpu_use),
+            **self.usage(gpu_use),
         }
 
-    def camera_status(self):
-        # Per camera GPU use: one nvidia-smi pmon (about 1 s) when a camera decodes on the GPU.
-        gpu_use = gpu_process_usage() if any(w.gpu_pid() for w in self.workers.values()) else None
+    def load_model(self, path, processor, make=None):
+        """The model; the first time it goes on the GPU, also learn this process's GPU ID
+        (the CUDA context starts with the first run, so run it once)."""
+        make = make or PersonModel
+        if processor != "gpu" or self.ai_gpu_pid is not None or not shutil.which("nvidia-smi"):
+            return make(path, processor)
+        with GPU_START_LOCK:
+            before = gpu_pids()
+            model = make(path, processor)
+            if model.on_gpu and before is not None:
+                model.detect(np.zeros((480, 640, 3), np.uint8))
+                self.ai_gpu_pid = learn_gpu_pid(before, os.getpid(), wait=5)
+        return model
+
+    def ai_on_gpu(self):
+        return self.model is not None and self.model.on_gpu
+
+    def camera_status(self, gpu_use):
         return {cid: w.status(gpu_use) for cid, w in self.workers.items()}
 
-    def usage(self):
-        """CPU (% of one core, and the cores allowed) and, on the GPU, the card's use."""
+    def usage(self, gpu_use=None):
+        """CPU (% of one core, and the cores allowed) and, on the GPU, the card's use and
+        the AI model's own use (sm %, memory MB) when its GPU process is known."""
         out = {"cpuPercent": self.cpu_meter.read(), "cpuLimit": cpu_limit(), "cpuCount": os.cpu_count() or 1}  # the limit can change live
-        g = gpu_usage() if self.model is not None and self.model.on_gpu else None
+        g = gpu_usage() if self.ai_on_gpu() else None
         if g:
             out.update(gpuPercent=g[0], gpuMemUsed=g[1], gpuMemTotal=g[2])
+        if self.ai_on_gpu() and gpu_use is not None and self.ai_gpu_pid is not None:
+            ai = gpu_use.get(self.ai_gpu_pid, {"sm": 0, "dec": 0, "fb": 0})
+            out.update(aiGpuPercent=ai["sm"], aiGpuMem=ai["fb"])
         return out
 
     def apply(self, conf):
@@ -809,7 +838,7 @@ class App:
         name = conf.get("model") if conf.get("model") in MODELS else "standard"
         if cams and (self.model is None or processor != self.processor or name != self.model_name):
             try:
-                self.model = PersonModel(os.path.join(MODEL_DIR, MODELS[name]), processor)
+                self.model = self.load_model(os.path.join(MODEL_DIR, MODELS[name]), processor)
                 self.processor, self.model_name, self.model_error = processor, name, ""
                 log.info("AI processing on %s, %s model%s", self.model.device, name, f" ({self.model.gpu_error})" if self.model.gpu_error else "")
             except Exception as e:  # noqa: BLE001 - report it to the portal

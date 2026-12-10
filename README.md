@@ -706,6 +706,13 @@ Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
 
+### Portal 1.16.0 (2026-12-10)
+
+- Dashboard: an **AI model GPU** tile with the GPU compute and GPU memory the AI
+  model uses alone (from `nvidia-smi pmon`), while the AI runs on the GPU.
+- Detector: when GPU video decoding fails, the warning now shows ffmpeg's own
+  messages (warnings too), so the cause can be found.
+
 ### Portal 1.15.0 (2026-12-09)
 
 - Dashboard: **Stream read GPU** per camera in the **Detector cameras** table:

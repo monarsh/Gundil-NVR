@@ -1843,7 +1843,7 @@ function detectorAuth(req) {
 // CPU and GPU use the detector reports: numbers only, else left out.
 function detectorUsage(body) {
   const num = (v, max) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? Math.round(v * 10) / 10 : undefined);
-  const u = { cpuPercent: num(body.cpuPercent, 100000), cpuLimit: num(body.cpuLimit, 1024), cpuCount: num(body.cpuCount, 1024), gpuPercent: num(body.gpuPercent, 100), gpuMemUsed: num(body.gpuMemUsed, 1e7), gpuMemTotal: num(body.gpuMemTotal, 1e7) };
+  const u = { cpuPercent: num(body.cpuPercent, 100000), cpuLimit: num(body.cpuLimit, 1024), cpuCount: num(body.cpuCount, 1024), gpuPercent: num(body.gpuPercent, 100), gpuMemUsed: num(body.gpuMemUsed, 1e7), gpuMemTotal: num(body.gpuMemTotal, 1e7), aiGpuPercent: num(body.aiGpuPercent, 100), aiGpuMem: num(body.aiGpuMem, 1e7) };
   return Object.fromEntries(Object.entries(u).filter(([, v]) => v !== undefined));
 }
 // The cameras the detector watches: those with an enabled rule inside its days and
