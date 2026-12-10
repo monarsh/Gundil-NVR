@@ -100,11 +100,26 @@ class GpuPerProcessTests(unittest.TestCase):
             def __init__(self):
                 self.gpu_pid, self.proc = 41230, None
         w.video = V()
-        self.assertEqual({"sm": 4, "dec": 23, "fb": 0}, w.status(d.parse_pmon(self.NEW))["readGpu"])
-        self.assertEqual({"sm": 0, "dec": 0}, w.status({})["readGpu"])  # idle: not in the list
+        use = {41230: {"fb": 156, "sm": 4, "dec": 23}}
+        self.assertEqual({"fb": 156, "sm": 4, "dec": 23}, w.status(use)["readGpu"])
+        self.assertEqual({"fb": 0, "sm": None, "dec": None}, w.status({})["readGpu"])  # not on the GPU now
         self.assertIsNone(w.status(None)["readGpu"])  # not measured
         w.video.gpu_pid = None
-        self.assertIsNone(w.status(d.parse_pmon(self.NEW))["readGpu"])  # its GPU process is not known
+        self.assertIsNone(w.status(use)["readGpu"])  # its GPU process is not known
+
+    def test_memory_per_process_also_without_pmon(self):
+        # The owner's Quadro P620: pmon lists no process, the memory per process works.
+        d.PMON_WORKS = None
+        try:
+            mem = {3055176: 190, 3055657: 156}
+            self.assertEqual({3055176: {"fb": 190, "sm": None, "dec": None}, 3055657: {"fb": 156, "sm": None, "dec": None}},
+                             d.merge_gpu_use(mem, d.parse_pmon("    0          -     -      -      -      -      -      -      -      -      -    -\n")))
+            self.assertIs(False, d.PMON_WORKS)  # not asked again
+            d.PMON_WORKS = None
+            self.assertEqual({"fb": 190, "sm": 4, "dec": 23}, d.merge_gpu_use(mem, {3055176: {"sm": 4, "dec": 23, "fb": 0}})[3055176])
+            self.assertEqual({"fb": 156, "sm": 0, "dec": 0}, d.merge_gpu_use(mem, {3055176: {"sm": 4, "dec": 23, "fb": 0}})[3055657])
+        finally:
+            d.PMON_WORKS = None
 
 
 class AiGpuTests(unittest.TestCase):
@@ -116,7 +131,9 @@ class AiGpuTests(unittest.TestCase):
         app.model, app.ai_gpu_pid = GpuModel(), 812
         u = app.usage({812: {"sm": 12, "dec": 0, "fb": 790}})
         self.assertEqual((12, 790), (u["aiGpuPercent"], u["aiGpuMem"]))
-        self.assertEqual(0, app.usage({})["aiGpuPercent"])  # idle
+        u = app.usage({812: {"sm": None, "dec": None, "fb": 190}})  # no use per process on this GPU
+        self.assertEqual(190, u["aiGpuMem"])
+        self.assertNotIn("aiGpuPercent", u)
         app.ai_gpu_pid = None
         self.assertNotIn("aiGpuPercent", app.usage({812: {"sm": 12, "dec": 0, "fb": 790}}))  # not known
         app.model = None

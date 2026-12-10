@@ -186,14 +186,16 @@ class CpuMeter:
 
 
 def gpu_usage():
-    """(utilization %, memory used MB, memory total MB) of the first GPU, or None.
-    For the whole card: other programs on the GPU count too."""
+    """(utilization %, memory used MB, memory total MB, video decoder %) of the first
+    GPU, or None. For the whole card: other programs on the GPU count too. The decoder
+    % is None when the GPU does not report it."""
     if not shutil.which("nvidia-smi"):
         return None
     try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
-        util, used, total = (float(x) for x in out.stdout.strip().splitlines()[0].split(","))
-        return util, used, total
+        out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,utilization.decoder", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
+        f = [x.strip() for x in out.stdout.strip().splitlines()[0].split(",")]
+        dec = float(f[3]) if len(f) > 3 and f[3].replace(".", "", 1).isdigit() else None
+        return float(f[0]), float(f[1]), float(f[2]), dec
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         return None
 
@@ -446,13 +448,46 @@ def parse_pmon(text):
     return out
 
 
-def gpu_process_usage():
-    """Per process GPU use over about one second: {pid: {"sm", "dec", "fb"}}, or {}."""
+def gpu_process_memory():
+    """{pid: MB} of the processes on the GPU (the driver's IDs), or {}."""
     try:
-        out = subprocess.run(["nvidia-smi", "pmon", "-c", "1", "-s", "um"], capture_output=True, text=True, timeout=10)
-        return parse_pmon(out.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
+        out = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
+        mem = {}
+        for line in out.stdout.splitlines():
+            f = [x.strip() for x in line.split(",")]
+            if len(f) >= 2 and f[0].isdigit() and f[1].isdigit():
+                mem[int(f[0])] = mem.get(int(f[0]), 0) + int(f[1])
+        return mem
+    except (OSError, subprocess.SubprocessError):
         return {}
+
+
+PMON_WORKS = None  # does this GPU report the use per process (nvidia-smi pmon)? Some do not.
+
+
+def merge_gpu_use(mem, util):
+    """{pid: {"fb": MB, "sm": % or None, "dec": % or None}} from the memory per process
+    and pmon's use per process. None: this GPU does not report the use per process."""
+    global PMON_WORKS
+    if mem and PMON_WORKS is None:
+        PMON_WORKS = any(p in util for p in mem)
+    out = {}
+    for pid, fb in mem.items():
+        u = util.get(pid, {"sm": 0, "dec": 0}) if PMON_WORKS else {"sm": None, "dec": None}
+        out[pid] = {"fb": fb, "sm": u["sm"], "dec": u["dec"]}
+    return out
+
+
+def gpu_process_usage():
+    """Per process GPU memory and, where the GPU reports it, use over about one second."""
+    util = {}
+    if PMON_WORKS is not False:
+        try:
+            out = subprocess.run(["nvidia-smi", "pmon", "-c", "1", "-s", "u"], capture_output=True, text=True, timeout=10)
+            util = parse_pmon(out.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            util = {}
+    return merge_gpu_use(gpu_process_memory(), util)
 
 
 GPU_START_LOCK = threading.Lock()  # one GPU user starts at a time, to learn its GPU process ID
@@ -664,7 +699,7 @@ class CameraWorker(threading.Thread):
         """gpu_use: {pid: {"sm", "dec"}} from nvidia-smi pmon, for this camera's GPU use."""
         self.measure_read_cpu()
         pid = self.gpu_pid()
-        read_gpu = (gpu_use or {}).get(pid, {"sm": 0, "dec": 0}) if pid and gpu_use is not None else None
+        read_gpu = (gpu_use or {}).get(pid, {"fb": 0, "sm": None, "dec": None}) if pid and gpu_use is not None else None
         return {"state": self.state, "error": self.error, "fps": round(self.rate, 1), "decoder": self.decoder, "decodeError": self.decode_error,
                 "readCpu": self.read_cpu, "readGpu": read_gpu}
 
@@ -824,9 +859,13 @@ class App:
         g = gpu_usage() if self.ai_on_gpu() else None
         if g:
             out.update(gpuPercent=g[0], gpuMemUsed=g[1], gpuMemTotal=g[2])
+            if g[3] is not None:
+                out.update(gpuDecPercent=g[3])
         if self.ai_on_gpu() and gpu_use is not None and self.ai_gpu_pid is not None:
-            ai = gpu_use.get(self.ai_gpu_pid, {"sm": 0, "dec": 0, "fb": 0})
-            out.update(aiGpuPercent=ai["sm"], aiGpuMem=ai["fb"])
+            ai = gpu_use.get(self.ai_gpu_pid, {"fb": 0, "sm": None})
+            out.update(aiGpuMem=ai["fb"])
+            if ai["sm"] is not None:
+                out.update(aiGpuPercent=ai["sm"])
         return out
 
     def apply(self, conf):

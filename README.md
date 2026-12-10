@@ -706,6 +706,14 @@ Newest first. Every release on GitHub is listed here with its fixes and changes.
 The portal's self update installs `portal-v*` releases; the app's update
 installs `android-v*` releases.
 
+### Portal 1.17.0 (2026-12-10)
+
+- Dashboard: the GPU values per program now work on GPUs that do not report
+  the use % per program (for example a Quadro P620). **AI model GPU** and
+  **Stream read GPU** show the GPU memory of the AI model and of each camera;
+  the % shows only where the GPU reports it. The **Detector GPU** tile also
+  shows the video decoder use of the whole card. Before, these showed 0.
+
 ### Portal 1.16.0 (2026-12-10)
 
 - Dashboard: an **AI model GPU** tile with the GPU compute and GPU memory the AI

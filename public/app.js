@@ -892,8 +892,9 @@ async function dashboardView(main) {
     const cpuOfLimit = u && Number.isFinite(u.cpuPercent) && u.cpuLimit ? Math.round(u.cpuPercent / u.cpuLimit) : null;
     const detStats = u ? [
       cpuOfLimit !== null && stat('Detector CPU', `${cpuOfLimit}%`, level(cpuOfLimit), `${Math.round(u.cpuPercent) / 100} of ${cores(u.cpuLimit)}`, 'The AI detector\'s CPU use, as a part of the CPU it may use (DETECTOR_CPUS). Near 100%: raise DETECTOR_CPUS or watch fewer cameras.'),
-      Number.isFinite(u.aiGpuPercent) && stat('AI model GPU', `${Math.round(u.aiGpuPercent)}%`, level(u.aiGpuPercent), Number.isFinite(u.aiGpuMem) ? `${Math.round(u.aiGpuMem)} MB memory` : '', 'GPU compute used by the AI model alone, and its GPU memory.'),
-      Number.isFinite(u.gpuPercent) && stat('Detector GPU', `${Math.round(u.gpuPercent)}%`, level(u.gpuPercent), Number.isFinite(u.gpuMemUsed) ? `${Math.round(u.gpuMemUsed)} / ${Math.round(u.gpuMemTotal)} MB memory` : '', 'Use of the whole graphics card: other programs on it count too.'),
+      Number.isFinite(u.aiGpuPercent) ? stat('AI model GPU', `${Math.round(u.aiGpuPercent)}%`, level(u.aiGpuPercent), Number.isFinite(u.aiGpuMem) ? `${Math.round(u.aiGpuMem)} MB memory` : '', 'GPU compute used by the AI model alone, and its GPU memory.')
+        : Number.isFinite(u.aiGpuMem) && stat('AI model GPU', `${Math.round(u.aiGpuMem)} MB`, 'info', 'GPU memory', 'GPU memory the AI model uses alone. This GPU does not report the use % per program.'),
+      Number.isFinite(u.gpuPercent) && stat('Detector GPU', `${Math.round(u.gpuPercent)}%`, level(u.gpuPercent), [Number.isFinite(u.gpuMemUsed) ? `${Math.round(u.gpuMemUsed)} / ${Math.round(u.gpuMemTotal)} MB memory` : '', Number.isFinite(u.gpuDecPercent) ? `video decoder ${Math.round(u.gpuDecPercent)}%` : ''].filter(Boolean).join(' · '), 'Use of the whole graphics card: other programs on it count too.'),
     ] : [];
     // Per camera the detector watches: video decoding, stream read CPU, AI checks.
     const detCard = () => {
@@ -904,7 +905,10 @@ async function dashboardView(main) {
         h('td', {}, name(id)),
         h('td', {}, c.state === 'running' ? h('span', { class: 'chip ' + (c.decoder === 'gpu' ? 'ok' : 'dim'), title: c.decodeError || '' }, c.decoder === 'gpu' ? 'GPU' : 'CPU') : h('span', { class: 'chip err', title: c.error || '' }, c.state)),
         h('td', { class: 'mono', title: 'CPU for reading and decoding this camera\'s stream, % of one core' }, c.readCpu == null ? '–' : `${c.readCpu}%`),
-        h('td', { class: 'mono', title: c.readGpu ? `GPU video decoder (NVDEC) ${c.readGpu.dec}%, GPU compute (shrinking) ${c.readGpu.sm}%` : 'Not decoded on the GPU, or its GPU process is not known' }, c.readGpu ? `${c.readGpu.dec}% dec · ${c.readGpu.sm}% sm` : '–'),
+        h('td', { class: 'mono', title: !c.readGpu ? 'Not decoded on the GPU, or its GPU process is not known'
+          : c.readGpu.dec == null ? 'GPU memory of this camera\'s decoding. This GPU does not report the use % per program: see the video decoder % of the whole card in the Detector GPU tile.'
+            : `GPU memory ${c.readGpu.fb ?? 0} MB, GPU video decoder (NVDEC) ${c.readGpu.dec}%, GPU compute (shrinking) ${c.readGpu.sm}%` },
+        !c.readGpu ? '–' : [c.readGpu.fb != null ? `${c.readGpu.fb} MB` : '', c.readGpu.dec != null ? `${c.readGpu.dec}% dec · ${c.readGpu.sm}% sm` : ''].filter(Boolean).join(' · ') || '–'),
         h('td', { class: 'mono' }, String(c.fps ?? 0))));
       return h('div', { class: 'card' },
         h('h2', {}, 'Detector cameras'),
