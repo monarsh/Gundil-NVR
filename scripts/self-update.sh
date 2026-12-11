@@ -84,8 +84,13 @@ if ! TAGS="$(timeout 60 git ls-remote --tags --refs "$REPO" 'portal-v*' 2>"$U/gi
   status error "Cannot read the releases: $(tail -n 1 "$U/git.err"). Is the deploy key added in GitHub (Settings → Deploy keys)?"
   exit 1
 fi
-LATEST="$(printf '%s\n' "$TAGS" | sed -n 's#.*refs/tags/portal-v##p' | grep -E '^[0-9]+(\.[0-9]+)*$' | sort -V | tail -n 1 || true)"
-newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
+# Versions are semantic: 1.19.0 (production) and 1.19.0-rc.1 (pre-release). A pre-release
+# comes before its production version: sort with "-" as "~" (sort -V puts "~" first).
+# UPDATE_CHANNEL=pre in .env also installs pre-releases; the default takes production only.
+if [ "$(env_value UPDATE_CHANNEL)" = pre ]; then WANT='^[0-9]+(\.[0-9]+)*(-rc\.[0-9]+)?$'; else WANT='^[0-9]+(\.[0-9]+)*$'; fi
+vsort() { tr '-' '~' | sort -V | tr '~' '-'; }
+LATEST="$(printf '%s\n' "$TAGS" | sed -n 's#.*refs/tags/portal-v##p' | grep -E "$WANT" | vsort | tail -n 1 || true)"
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | vsort | tail -n 1)" = "$1" ]; }
 if [ -z "$LATEST" ] || ! newer "$LATEST" "$CURRENT"; then
   status ok "Up to date (version $CURRENT)."
   exit 0

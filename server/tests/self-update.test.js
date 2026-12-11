@@ -82,6 +82,41 @@ test('self update: installs a newer release, rolls back a broken one', { skip },
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test('self update: pre-releases only with UPDATE_CHANNEL=pre', { skip }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gundil-update-'));
+  try {
+    const repo = path.join(tmp, 'repo.git');
+    const work = path.join(tmp, 'work');
+    const srv = path.join(tmp, 'server');
+    sh(tmp, `git init -q --bare repo.git && git init -q work && mkdir -p server/scripts`);
+    fs.writeFileSync(path.join(srv, 'package.json'), pkg('1.0.0'));
+    fs.writeFileSync(path.join(srv, 'scripts', 'remote-deploy.sh'), deployStub(true));
+    fs.copyFileSync(SCRIPT, path.join(srv, 'scripts', 'self-update.sh'));
+    const env = (channel) => fs.writeFileSync(path.join(srv, '.env'), `UPDATE_REPO=${repo}\n${channel ? `UPDATE_CHANNEL=${channel}\n` : ''}`);
+    const run = () => { sh(srv, 'bash scripts/self-update.sh'); return JSON.parse(fs.readFileSync(path.join(srv, '.update', 'status.json'), 'utf8')); };
+
+    // Production only (default): the pre-release is not installed.
+    env('');
+    release(repo, work, '1.1.0-rc.1', true);
+    assert.deepStrictEqual([run().state, run().current], ['ok', '1.0.0']);
+
+    // UPDATE_CHANNEL=pre: the newest pre-release, rc.10 after rc.2.
+    env('pre');
+    release(repo, work, '1.1.0-rc.10', true);
+    release(repo, work, '1.1.0-rc.2', true);
+    assert.strictEqual(run().current, '1.1.0-rc.10');
+
+    // The production version comes after its pre-releases.
+    release(repo, work, '1.1.0', true);
+    assert.strictEqual(run().current, '1.1.0');
+
+    // Production only again: a newer pre-release is not installed.
+    env('');
+    release(repo, work, '1.2.0-rc.1', true);
+    assert.strictEqual(run().current, '1.1.0');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('self update: off without UPDATE_REPO', { skip }, () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gundil-update-'));
   try {

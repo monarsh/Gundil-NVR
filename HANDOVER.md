@@ -14,18 +14,27 @@ commit, made on this date.
 - **Commits.** Write one commit per change. The message says what changed for the user.
 - **Runners.** Release workflows run on GitHub-hosted runners (`ubuntu-latest`), owner's rule
   2026-12-07. The owner's self-hosted runner is no longer needed. The repository is public.
-- **Releases.** Publish every change without asking the owner (owner's rule, 2026-12-07). The
-  portal self update and the app update see only published releases. After each change that is
-  pushed, release what it touches, in the same task:
-  - Portal (`server/`, `public/`, `detector/`, `scripts/`, Docker files): raise `version` in
-    `package.json`, run `portal-release.yml`.
+- **Releases.** Owner's rules, 2026-12-11 (they replace the rules of 2026-12-07):
+  - Use semantic versions. Publish every fix or change as a pre-release `X.Y.Z-rc.N`, with
+    its tag (`portal-v1.19.0-rc.1`). Do not ask the owner first.
+  - Publish a production release `X.Y.Z` only when the owner asks. It concludes the
+    pre-releases before it. Then write its notes in `releases.md` (version, date, all
+    concluded fixes and changes). Pre-releases get no entry in `releases.md`.
+  - After every fix or change: update this file, commit and push `main`.
+  - Runner: GitHub-hosted (`ubuntu-latest`) while the repository is public; self-hosted if
+    it becomes private.
+  - Portal (`server/`, `public/`, `detector/`, `scripts/`, Docker files): set `version` in
+    `package.json`, run `portal-release.yml`. A version with `-` is published as a GitHub
+    pre-release. Next pre-release of the same work: raise N. New work after a production
+    release: raise X.Y.Z and start at `-rc.1`.
+  - Servers install pre-releases only with `UPDATE_CHANNEL=pre` in `.env`
+    (`scripts/self-update.sh`; it sorts `-` as `~`, so `1.19.0-rc.10` < `1.19.0`).
   - App (`android/`): raise `versionCode`/`versionName`, run `android-release.yml`.
-  - Recorder (`recorder/`): raise its version, run `recorder-release.yml`.
+  - Recorder (`recorder/`): raise its version, run `recorder-release.yml`. These two
+    workflows have no pre-release flag yet: add it before their next release.
   - Run: `gh api -X POST repos/monarsh/gundil-nvr/actions/workflows/<name>.yml/dispatches -f ref=main`.
     Then check that the run succeeded and the release exists, and tell the owner.
-  - Changes to docs only (`README.md`, `HANDOVER.md`) need no release.
-  - Before each release, add its entry at the top of **Release notes** in `README.md`
-    (owner's rule, 2026-12-07): version, date, the fixes and changes in plain words.
+  - Changes to docs only (`README.md`, `HANDOVER.md`, `releases.md`) need no release.
 - **Deploy command in replies.** Write `scripts/deploy.sh user@server`. Do not write the
   real server address.
 - **Credentials.** Never repeat a camera RTSP URL, password or key in replies, commits or files.
@@ -721,7 +730,7 @@ scripts/deploy.sh user@server
 
 Everything requested is done and pushed to `main`.
 
-**Portal releases:** `portal-v1.18.0` is published (2026-12-10; GPU decoding retried after a failure, 60 s first wait). `portal-v1.17.0`: GPU memory per program, card decoder %. `portal-v1.16.0`: AI model GPU tile, ffmpeg messages on a GPU decoding failure. `portal-v1.15.0`: stream read GPU per camera. `portal-v1.14.0`: stream read CPU per camera, cameras watched only in their rules' hours. `portal-v1.13.0`: Detector CPU cores on the Automations page. `portal-v1.12.0`: GPU shrink. `portal-v1.11.0`: GPU video decoding. `portal-v1.10.0`: detector CPU and GPU on the dashboard. `portal-v1.9.0`: area AI every 1 s. `portal-v1.8.2`: Stays for from 1 s. `portal-v1.8.1`: rule name on detections, disabled rule ends its area. `portal-v1.8.0`: Ends after for area rules. `portal-v1.7.4`: parked car not moving. `portal-v1.7.3`: Enabled tick name. `portal-v1.7.2`: enable tick in the rules table. `portal-v1.7.1`: Copy a rule. `portal-v1.7.0`: no rule name, drag to reorder rules. `portal-v1.6.1`: rule hours All day / Day / Night / Choose hours. `portal-v1.6.0`: rule days (weekdays, weekend, chosen days). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
+**Portal releases:** `portal-v1.19.0-rc.1` is a pre-release (2026-12-11; pre-release channel `UPDATE_CHANNEL=pre`, `releases.md`). Production: `portal-v1.18.0` is published (2026-12-10; GPU decoding retried after a failure, 60 s first wait). `portal-v1.17.0`: GPU memory per program, card decoder %. `portal-v1.16.0`: AI model GPU tile, ffmpeg messages on a GPU decoding failure. `portal-v1.15.0`: stream read GPU per camera. `portal-v1.14.0`: stream read CPU per camera, cameras watched only in their rules' hours. `portal-v1.13.0`: Detector CPU cores on the Automations page. `portal-v1.12.0`: GPU shrink. `portal-v1.11.0`: GPU video decoding. `portal-v1.10.0`: detector CPU and GPU on the dashboard. `portal-v1.9.0`: area AI every 1 s. `portal-v1.8.2`: Stays for from 1 s. `portal-v1.8.1`: rule name on detections, disabled rule ends its area. `portal-v1.8.0`: Ends after for area rules. `portal-v1.7.4`: parked car not moving. `portal-v1.7.3`: Enabled tick name. `portal-v1.7.2`: enable tick in the rules table. `portal-v1.7.1`: Copy a rule. `portal-v1.7.0`: no rule name, drag to reorder rules. `portal-v1.6.1`: rule hours All day / Day / Night / Choose hours. `portal-v1.6.0`: rule days (weekdays, weekend, chosen days). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
 grouped log filter, area fix. 1.3.0 and 1.3.1 were never released.
 
 **Recorder releases:**

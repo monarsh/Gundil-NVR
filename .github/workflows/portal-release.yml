@@ -4,6 +4,9 @@
 #
 # Start: Actions -> Portal release -> Run workflow (on main), after raising
 # "version" in package.json. It refuses a version that has a release already.
+# Versions are semantic. X.Y.Z-rc.N is a pre-release (GitHub "Pre-release");
+# X.Y.Z is a production release. Servers take pre-releases only with
+# UPDATE_CHANNEL=pre in .env. Production notes are in releases.md.
 name: Portal release
 
 on:
@@ -29,13 +32,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' package.json | head -n 1)"
-          echo "$version" | grep -qE '^[0-9]+(\.[0-9]+)*$' || { echo "package.json has no usable version: '$version'"; exit 1; }
+          echo "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$' || { echo "package.json has no usable version: '$version' (X.Y.Z or X.Y.Z-rc.N)"; exit 1; }
           if curl -fsS -o /dev/null -H "Authorization: Bearer $GH_TOKEN" \
                "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/portal-v$version"; then
             echo "Release portal-v$version exists already: raise version in package.json."
             exit 1
           fi
+          case "$version" in *-*) pre=true ;; *) pre=false ;; esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
 
       - name: Publish the release
         uses: softprops/action-gh-release@v2
@@ -43,9 +48,11 @@ jobs:
           tag_name: portal-v${{ steps.version.outputs.version }}
           target_commitish: ${{ github.sha }}
           name: Gundil NVR portal ${{ steps.version.outputs.version }}
+          prerelease: ${{ steps.version.outputs.prerelease }}
           make_latest: false
           body: |
             Gundil NVR portal ${{ steps.version.outputs.version }} (commit ${{ github.sha }}).
+            ${{ steps.version.outputs.prerelease == 'true' && 'Pre-release: servers install it only with `UPDATE_CHANNEL=pre` in `.env`.' || 'Production release. Release notes: releases.md.' }}
 
             Servers with automatic updates install it within an hour (Settings → Portal updates),
             then update their recorders. Others: `scripts/deploy.sh user@server`.
