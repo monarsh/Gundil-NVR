@@ -1,6 +1,6 @@
 {
   "name": "gundil-nvr",
-  "version": "1.19.0-rc.2",
+  "version": "1.19.0",
   "description": "Multi-camera RTSP to WebRTC wall with a management dashboard (no transcoding)",
   "private": true,
   "license": "MIT",

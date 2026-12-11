@@ -4,6 +4,28 @@ Production releases, newest first, with their fixes and changes. A production
 release concludes its pre-releases (`X.Y.Z-rc.N`). The portal's self update
 installs `portal-v*` releases; the app's update installs `android-v*` releases.
 
+## Portal 1.19.0, Android app 1.5.0 (2026-12-11)
+
+Concludes `portal-v1.19.0-rc.1`, `portal-v1.19.0-rc.2` and `android-v1.5.0-rc.1`.
+
+- Alarm notifications: the Android app rings with the alarm sound and the
+  camera picture when a person moves in a marked area. It also rings when the
+  app is closed, and starts again after a phone restart or an app update.
+- Automations: area rules for a person have an "Alarm notification" tick.
+  Each detection rings once, within the rule's days and hours. The rules
+  table shows "Alarm notification".
+- App left menu → Alarm notifications: turn them on or off on this phone,
+  send a test notification, remove battery limits, and turn off the alarms
+  of the account's other phones. Each account gets the alarms of the sites it
+  can see.
+- Users: "Forget devices" also turns off the alarm notifications of that
+  account's phones (for a lost phone). A password or role change by an admin
+  does the same.
+- Releases: versions are semantic. Each fix or change is published first as a
+  pre-release (`X.Y.Z-rc.N`). Servers install production releases only;
+  `UPDATE_CHANNEL=pre` in `.env` installs pre-releases too. Production
+  release notes are in this file.
+
 ## Portal 1.18.0 (2026-12-10)
 
 - Detector: GPU video decoding now waits up to 60 seconds for the first
