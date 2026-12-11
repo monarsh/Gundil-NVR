@@ -160,6 +160,7 @@ function dropSessions(userId) {
   db.sessions = db.sessions.filter((s) => s.userId !== userId);
   const u = db.users.find((x) => x.id === userId);
   if (u && u.devices && u.devices.length) u.devices = []; // remembered devices too
+  if (u && u.alarmPhones && u.alarmPhones.length) u.alarmPhones = []; // and alarm phones
 }
 
 // Activity log entry. `user` is the account that acted (or, for a failed
@@ -199,7 +200,7 @@ setInterval(() => {
 const canAccessGroup = (user, groupId) =>
   user.role === 'admin' || !user.groupIds || user.groupIds.length === 0 || user.groupIds.includes(groupId);
 const visibleGroups = (user) => db.groups.filter((g) => canAccessGroup(user, g.id));
-const publicUser = (u) => ({ id: u.id, username: u.username, role: u.role, groupIds: u.groupIds || [], mustChangePassword: !!u.mustChangePassword, canRecordings: canRecordings(u), canLive: canLive(u), access: accessOf(u), passkeys: (u.passkeys || []).length, devices: (u.devices || []).filter((d) => d.exp > Date.now()).length });
+const publicUser = (u) => ({ id: u.id, username: u.username, role: u.role, groupIds: u.groupIds || [], mustChangePassword: !!u.mustChangePassword, canRecordings: canRecordings(u), canLive: canLive(u), access: accessOf(u), passkeys: (u.passkeys || []).length, devices: (u.devices || []).filter((d) => d.exp > Date.now()).length, alarmPhones: (u.alarmPhones || []).length });
 // Recordings at remote sites: admins always; operators and viewers only when
 // an admin enabled it for them.
 function canRecordings(u) { return u.role === 'admin' || (['operator', 'viewer'].includes(u.role) && !!u.canRecordings); }
@@ -368,6 +369,74 @@ route('DELETE', '/api/me/devices/:id', 'user', async (req, res, { user, params }
   logActivity(req, user, 'Forgot remembered device', d.name);
   const r = rememberedDevice(req);
   send(res, 200, { ok: true }, r && r.device === d ? { 'set-cookie': rememberCookie('', 0) } : {});
+});
+
+// --- alarm notifications on phones (the Android app; server/alarms.js) ---
+// The app turns them on for the signed-in account: the portal gives the phone
+// its own key (<phone id>.<secret>; the portal keeps a hash in
+// user.alarmPhones). The app's background service asks GET /api/alarms with
+// "Authorization: Bearer <key>", so alarms keep coming when the session ends.
+// A phone sees the alarms of the cameras its account may see.
+const MAX_ALARM_PHONES = 10;
+const publicPhone = (p) => ({ id: p.id, name: p.name, created: p.created, seen: p.seen || null });
+function alarmPhone(req) {
+  const m = /^Bearer ([0-9a-f]{16})\.([A-Za-z0-9_-]{20,})$/.exec(String(req.headers.authorization || ''));
+  if (!m) throw new HttpError(401, 'Alarm key needed');
+  const user = db.users.find((u) => (u.alarmPhones || []).some((p) => p.id === m[1]));
+  const phone = user && user.alarmPhones.find((p) => p.id === m[1]);
+  const want = phone ? Buffer.from(phone.h, 'hex') : Buffer.alloc(32);
+  const got = Buffer.from(sha256(m[2]), 'hex');
+  if (!phone || !crypto.timingSafeEqual(want, got)) throw new HttpError(401, 'Alarm notifications are off for this phone: turn them on again in the app');
+  // "seen" for the list in the app; saved at most every 10 minutes.
+  const now = Date.now();
+  if (!phone.seenAt || now - phone.seenAt > 10 * 60 * 1000) { phone.seenAt = now; phone.seen = new Date(now).toISOString(); store.save(); }
+  return { user, phone };
+}
+const alarmAllowed = (user) => (a) => db.groups.some((g) => g.id === a.groupId) && canAccessGroup(user, a.groupId);
+const publicAlarm = (a) => ({ seq: a.seq, at: a.at, camera: a.camera, activity: a.activity, rule: a.rule, count: a.count, snapshot: !!(a.detectionId && detections.snapshot(a.detectionId)) });
+route('GET', '/api/alarm-phones', 'user', async (req, res, { user }) => send(res, 200, (user.alarmPhones || []).map(publicPhone)));
+route('POST', '/api/alarm-phones', 'user', async (req, res, { user }) => {
+  const body = await readJson(req);
+  const name = String(body.name || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60) || 'Phone';
+  const secret = crypto.randomBytes(32).toString('base64url');
+  const p = { id: crypto.randomBytes(8).toString('hex'), name, h: sha256(secret), created: new Date().toISOString() };
+  user.alarmPhones = [...(user.alarmPhones || []), p].slice(-MAX_ALARM_PHONES);
+  store.save();
+  logActivity(req, user, 'Turned on alarm notifications', name);
+  send(res, 201, { ...publicPhone(p), key: `${p.id}.${secret}` });
+});
+route('DELETE', '/api/alarm-phones/:id', 'user', async (req, res, { user, params }) => {
+  const p = (user.alarmPhones || []).find((x) => x.id === params.id);
+  if (!p) throw new HttpError(404, 'Phone not found');
+  user.alarmPhones = user.alarmPhones.filter((x) => x !== p);
+  store.save();
+  logActivity(req, user, 'Turned off alarm notifications', p.name);
+  send(res, 200, { ok: true });
+});
+// The phone itself (its key): long poll for alarms after `after`.
+route('GET', '/api/alarms', 'public', async (req, res, { query }) => {
+  const { user } = alarmPhone(req);
+  let after = query.has('after') ? Number(query.get('after')) : -1;
+  if (after >= 0 && query.get('boot') !== alarms.boot) after = 0; // the portal restarted
+  const out = await alarms.wait(after, alarmAllowed(user));
+  if (res.destroyed) return;
+  send(res, 200, { boot: alarms.boot, seq: out.seq, alarms: out.alarms.map(publicAlarm) });
+});
+route('GET', '/api/alarms/:seq/snapshot', 'public', async (req, res, { params }) => {
+  const { user } = alarmPhone(req);
+  const a = alarms.find(Number(params.seq));
+  const jpg = a && alarmAllowed(user)(a) && alarms.snapshotAllowed(a) && a.detectionId ? detections.snapshot(a.detectionId) : null;
+  if (!jpg) throw new HttpError(404, 'No picture');
+  res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  res.end(jpg);
+});
+// The phone turns its alarms off.
+route('DELETE', '/api/alarms/phone', 'public', async (req, res) => {
+  const { user, phone } = alarmPhone(req);
+  user.alarmPhones = user.alarmPhones.filter((x) => x !== phone);
+  store.save();
+  logActivity(req, user, 'Turned off alarm notifications', phone.name);
+  send(res, 200, { ok: true });
 });
 
 // --- fingerprint sign-in (passkeys, WebAuthn) ---
@@ -971,9 +1040,11 @@ route('DELETE', '/api/users/:id/devices', 'admin', async (req, res, { user, para
   const u = db.users.find((x) => x.id === params.id);
   if (!u) throw new HttpError(404, 'User not found');
   const n = (u.devices || []).length;
+  const phones = (u.alarmPhones || []).length;
   u.devices = [];
+  u.alarmPhones = []; // a lost phone gets no more alarms
   store.save();
-  logActivity(req, user, 'Forgot remembered devices', `${u.username}: all ${n}`);
+  logActivity(req, user, 'Forgot remembered devices', `${u.username}: all ${n}${phones ? `, ${phones} alarm phone(s)` : ''}`);
   send(res, 200, publicUser(u));
 });
 route('DELETE', '/api/users/:id', 'admin', async (req, res, { user, params }) => {
@@ -1550,6 +1621,7 @@ route('DELETE', '/api/activity', 'admin', async (req, res, { user }) => {
 const tuya = require('./tuya');
 const detections = require('./detections');
 const makeAutomations = require('./automations');
+const alarms = require('./alarms').create();
 
 let tuyaClient = null;
 function tuyaApi() {
@@ -1560,7 +1632,7 @@ function tuyaApi() {
 }
 // Is the detector watching this camera now (online, stream running)? "When empty" waits otherwise.
 const detectorWatching = (cameraId) => { const st = detectorPublic(); return st.online && !!st.cameras[cameraId] && st.cameras[cameraId].state === 'running'; };
-const automations = makeAutomations.create({ db, store, activity, detections, tuya: tuyaApi, watching: (id) => detectorWatching(id) });
+const automations = makeAutomations.create({ db, store, activity, detections, tuya: tuyaApi, watching: (id) => detectorWatching(id), alarm: (x) => alarms.add(x) });
 let deviceCache = null; // { at, list }
 let sceneCache = null; // { at, list }
 async function tuyaDevices(fresh) {
@@ -1749,7 +1821,8 @@ function automationFields(body) {
     if (motion === 'stay' && (!Number.isInteger(stayAfterSec) || stayAfterSec < 1 || stayAfterSec > 3600)) throw new HttpError(400, 'Stays for must be 1-3600 seconds');
     const endAfterSec = body.endAfterSec === undefined ? 120 : Number(body.endAfterSec);
     if (!Number.isInteger(endAfterSec) || endAfterSec < 10 || endAfterSec > 3600) throw new HttpError(400, 'Ends after must be 10-3600 seconds');
-    Object.assign(out, { object: body.object, motion, activity, zone: { points }, stayAfterSec, endAfterSec });
+    // Alarm notification to the phones: person rules only.
+    Object.assign(out, { object: body.object, motion, activity, zone: { points }, stayAfterSec, endAfterSec, alarm: body.object === 'person' && body.alarm === true });
   }
   // Rules have no name field: the name in logs and detections is made from the rule.
   out.name = `${trigger === 'area' ? out.activity : 'Person'} (${cam.name})`.slice(0, 80);
@@ -1760,7 +1833,7 @@ const automationPublic = (a) => {
   return { ...a, camera: (db.cameras.find((c) => c.id === a.cameraId) || {}).name || '(deleted camera)', ...(check ? { check: { ...check, at: new Date(check.at).toISOString(), ...(check.emptySince ? { emptySince: new Date(check.emptySince).toISOString() } : {}) } } : {}) };
 };
 const actionsText = (a) => (Array.isArray(a.actions) ? a.actions : []).map((x) => (x.type === 'scene' ? `scene ${x.sceneName}${x.when === 'empty' ? ' when empty' : ''}` : `${x.deviceName} ${x.action === 'offEmpty' ? 'off when empty' : x.action}`)).join(', ') || 'no device';
-const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} ${a.motion === 'move' ? 'moving in the area' : `in the area for ${makeAutomations.duration(a.stayAfterSec)}`}, ends after ${makeAutomations.duration(a.endAfterSec || 120)}` : ''} -> ${actionsText(a)}, ${makeAutomations.scheduleText(a)}, ${a.offAfterSec === 0 ? 'never off' : `off after ${makeAutomations.duration(a.offAfterSec)}`}${a.enabled ? '' : ' (off)'}`;
+const automationText = (a) => `${a.name}: ${automationPublic(a).camera}${a.trigger === 'area' ? `, ${a.activity}: a ${a.object} ${a.motion === 'move' ? 'moving in the area' : `in the area for ${makeAutomations.duration(a.stayAfterSec)}`}, ends after ${makeAutomations.duration(a.endAfterSec || 120)}${a.alarm ? ', alarm notification' : ''}` : ''} -> ${actionsText(a)}, ${makeAutomations.scheduleText(a)}, ${a.offAfterSec === 0 ? 'never off' : `off after ${makeAutomations.duration(a.offAfterSec)}`}${a.enabled ? '' : ' (off)'}`;
 route('GET', '/api/automations', 'admin', async (req, res) => send(res, 200, db.automations.map(automationPublic)));
 route('POST', '/api/automations', 'admin', async (req, res, { user }) => {
   if (db.automations.length >= 100) throw new HttpError(409, 'At most 100 automations');

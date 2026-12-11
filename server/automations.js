@@ -139,7 +139,9 @@ const isEmptyAction = (act) => (act.type === 'scene' ? act.when === 'empty' : ac
 
 // watching(cameraId): is the detector watching this camera now? While it is
 // not, a room cannot be called empty.
-function create({ db, store, activity, detections, tuya, watching = () => true }) {
+// alarm(info): an area rule for a person with "Alarm notification" on started its
+// activity within its hours (server/alarms.js sends it to the phones).
+function create({ db, store, activity, detections, tuya, watching = () => true, alarm = () => {} }) {
   const episodes = new Map(); // cameraId -> { id, lastAt, noted:Set }
   const areas = new Map(); // automation id -> { since, lastIn, count, id (detection, once it counts), noted:Set }
   const checks = new Map(); // automation id -> what the last report showed (for Settings)
@@ -303,6 +305,10 @@ function create({ db, store, activity, detections, tuya, watching = () => true }
       c.activity = activity;
       c.object = object;
       log(`${activity} detected`, `${cam.name}, ${a.name}: ${counted(inside.length, object)} ${moveRule ? 'moving in the area' : `in the area for ${duration(Math.round((now - c.since) / 1000))}`}`);
+      if (a.alarm && object === 'person' && inSchedule(a, new Date(now))) {
+        alarm({ cameraId: cam.id, groupId: cam.groupId, camera: cam.name, activity, rule: a.name, count: inside.length, detectionId: entry.id });
+        detections.addAction(entry.id, 'Alarm notification sent');
+      }
     } else {
       detections.touch(c.id, confidence, inside.length);
     }

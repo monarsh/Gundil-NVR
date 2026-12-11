@@ -29,9 +29,11 @@ commit, made on this date.
     release: raise X.Y.Z and start at `-rc.1`.
   - Servers install pre-releases only with `UPDATE_CHANNEL=pre` in `.env`
     (`scripts/self-update.sh`; it sorts `-` as `~`, so `1.19.0-rc.10` < `1.19.0`).
-  - App (`android/`): raise `versionCode`/`versionName`, run `android-release.yml`.
-  - Recorder (`recorder/`): raise its version, run `recorder-release.yml`. These two
-    workflows have no pre-release flag yet: add it before their next release.
+  - App (`android/`): raise `versionCode` and `versionName` (semantic, `1.5.0-rc.1`), build with
+    `android/build.sh`, commit the APK. The push runs `android-release.yml` (pre-release when
+    the version has `-`).
+  - Recorder (`recorder/`): raise its version, run `recorder-release.yml`. This workflow has
+    no pre-release flag yet: add it before its next release.
   - Run: `gh api -X POST repos/monarsh/gundil-nvr/actions/workflows/<name>.yml/dispatches -f ref=main`.
     Then check that the run succeeded and the release exists, and tell the owner.
   - Changes to docs only (`README.md`, `HANDOVER.md`, `releases.md`) need no release.
@@ -117,8 +119,34 @@ errors (warnings for the trust code are known).
   (same origin only; other links open in the browser), microphone (`onPermissionRequest` →
   `RECORD_AUDIO`), full screen (`onShowCustomView`), back button, error screen with "Try
   again" and "Change portal address". User agent ends with `GundilNVR-Android/<version>`.
-  JS bridge `window.GundilApp`: `version()`, `changeServer()`, `passkey(kind, json, id)` →
+  JS bridge `window.GundilApp`: `version()`, `changeServer()`, alarm calls (below), `passkey(kind, json, id)` →
   `window.__gundilAppDone(id, error, result)`.
+- **Alarm notifications (app 1.5.0-rc.1, versionCode 9; portal 1.19.0-rc.2; 2026-12-11).**
+  Owner's request: an Android alarm notification when a person moves in a marked area, which
+  can be turned on and off.
+  - Rule: area rule with `object: 'person'` has `alarm: true|false` (form: "Alarm
+    notification", hidden for other objects; table chip "Alarm notification"). In
+    `server/automations.js` `areaEvent`, when the activity starts (the detection is made) and
+    `inSchedule`, it calls `alarm({cameraId, groupId, camera, activity, rule, count,
+    detectionId})` and adds "Alarm notification sent" to the detection. Once per activity.
+  - Feed: `server/alarms.js` (memory only, newest 50, `seq`, `boot` per start). `GET
+    /api/alarms?after=N&boot=B` (Bearer phone key) answers at once or waits up to 25 s. No
+    `after`: only the current seq. Other `boot` (portal restarted): every alarm of this start.
+    `GET /api/alarms/:seq/snapshot` (1 h), `DELETE /api/alarms/phone`.
+  - Phone keys: `user.alarmPhones` [{id, name, h (sha256), created, seen}], at most 10.
+    `GET/POST /api/alarm-phones`, `DELETE /api/alarm-phones/:id` (session). A phone sees the
+    alarms of the sites its account can see (`canAccessGroup`). `dropSessions` (admin changes
+    password or role, deletes the account) and "Forget devices" clear them.
+  - App: `AlarmService` (foreground service, type `specialUse`, quiet channel `alarm-watch`;
+    alarm channel `alarm`, alarm sound `USAGE_ALARM`, vibration, BigPicture with the snapshot).
+    Long poll loop with backoff 2-60 s; 401 → clears the key and shows "Alarm notifications
+    stopped". Prefs: `alarmKey`, `alarmPhoneId`, `alarmSeq`, `alarmBoot`, `alarmStatus`.
+    `BootReceiver` (BOOT_COMPLETED, MY_PACKAGE_REPLACED) and `MainActivity.onCreate` start it.
+    A new portal address turns the alarms off. Bridge: `alarmsState()`, `alarmsOn(key, id)`
+    (asks POST_NOTIFICATIONS on 13+), `alarmsOff()` → id, `alarmsTest()`, `alarmsBattery()`.
+  - Page: left menu "Alarm notifications" (`alarmsDialog` in `public/app.js`).
+  - Tests: `server/tests/alarms.test.js`, `alarm-api.test.js`, one in `automations.test.js`.
+    Not tested on a real phone yet: the owner tests the pre-release.
 - **Fingerprint button (app 1.4, versionCode 8, 2026-12-07).** Owner's rule: show **Sign in
   with fingerprint** only in the app, and only when the phone has a fingerprint or face set up.
   `GundilApp.passkeysAvailable()` = Android 11+ and `Passkeys.hasBiometric()`
@@ -730,7 +758,7 @@ scripts/deploy.sh user@server
 
 Everything requested is done and pushed to `main`.
 
-**Portal releases:** `portal-v1.19.0-rc.1` is a pre-release (2026-12-11; pre-release channel `UPDATE_CHANNEL=pre`, `releases.md`). Production: `portal-v1.18.0` is published (2026-12-10; GPU decoding retried after a failure, 60 s first wait). `portal-v1.17.0`: GPU memory per program, card decoder %. `portal-v1.16.0`: AI model GPU tile, ffmpeg messages on a GPU decoding failure. `portal-v1.15.0`: stream read GPU per camera. `portal-v1.14.0`: stream read CPU per camera, cameras watched only in their rules' hours. `portal-v1.13.0`: Detector CPU cores on the Automations page. `portal-v1.12.0`: GPU shrink. `portal-v1.11.0`: GPU video decoding. `portal-v1.10.0`: detector CPU and GPU on the dashboard. `portal-v1.9.0`: area AI every 1 s. `portal-v1.8.2`: Stays for from 1 s. `portal-v1.8.1`: rule name on detections, disabled rule ends its area. `portal-v1.8.0`: Ends after for area rules. `portal-v1.7.4`: parked car not moving. `portal-v1.7.3`: Enabled tick name. `portal-v1.7.2`: enable tick in the rules table. `portal-v1.7.1`: Copy a rule. `portal-v1.7.0`: no rule name, drag to reorder rules. `portal-v1.6.1`: rule hours All day / Day / Night / Choose hours. `portal-v1.6.0`: rule days (weekdays, weekend, chosen days). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
+**Portal releases:** pre-releases since 1.18.0: `portal-v1.19.0-rc.1` (2026-12-11; pre-release channel `UPDATE_CHANNEL=pre`, `releases.md`), `portal-v1.19.0-rc.2` and `android-v1.5.0-rc.1` (2026-12-11; alarm notifications). Production: `portal-v1.18.0` is published (2026-12-10; GPU decoding retried after a failure, 60 s first wait). `portal-v1.17.0`: GPU memory per program, card decoder %. `portal-v1.16.0`: AI model GPU tile, ffmpeg messages on a GPU decoding failure. `portal-v1.15.0`: stream read GPU per camera. `portal-v1.14.0`: stream read CPU per camera, cameras watched only in their rules' hours. `portal-v1.13.0`: Detector CPU cores on the Automations page. `portal-v1.12.0`: GPU shrink. `portal-v1.11.0`: GPU video decoding. `portal-v1.10.0`: detector CPU and GPU on the dashboard. `portal-v1.9.0`: area AI every 1 s. `portal-v1.8.2`: Stays for from 1 s. `portal-v1.8.1`: rule name on detections, disabled rule ends its area. `portal-v1.8.0`: Ends after for area rules. `portal-v1.7.4`: parked car not moving. `portal-v1.7.3`: Enabled tick name. `portal-v1.7.2`: enable tick in the rules table. `portal-v1.7.1`: Copy a rule. `portal-v1.7.0`: no rule name, drag to reorder rules. `portal-v1.6.1`: rule hours All day / Day / Night / Choose hours. `portal-v1.6.0`: rule days (weekdays, weekend, chosen days). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
 grouped log filter, area fix. 1.3.0 and 1.3.1 were never released.
 
 **Recorder releases:**

@@ -223,6 +223,8 @@ portal and adds what a browser tab cannot do on a local address:
   This needs Android 11 or newer; on Android 7-10 the app signs in with the
   password only and hides the fingerprint buttons.
 - The microphone for talking through cameras; full-screen video.
+- Alarm notifications (app 1.5.0 and newer): the phone rings when a person
+  moves in a marked area. See [Alarm notifications](#alarm-notifications).
 
 Install:
 
@@ -482,6 +484,38 @@ portal does not switch it on: you do that.
 - Limits: the camera must see the whole room. A person the camera cannot see
   (under a blanket, behind furniture, in the dark without infrared) counts as
   not there.
+
+### Alarm notifications
+
+The Android app rings like an alarm clock when a person moves in a marked
+area, with the camera's picture. It also rings when the app is closed and the
+screen is off.
+
+Choose the rules (admin):
+
+1. **Automations** → **Add** (or **Edit**) an area rule.
+2. When: **Something moves in an area** (or **Something stays in an area**).
+   Who or what: **A Person**. Mark the area.
+3. Tick **Alarm notification**. Choose the days and hours. Save.
+
+Each detection of the rule rings once, within its days and hours. The rules
+table shows "Alarm notification". Untick it to stop the alarms of that rule.
+
+Turn them on or off on a phone (each account):
+
+1. In the app, left menu → **Alarm notifications** → **Turn on**.
+2. Allow notifications when Android asks.
+3. Tap **Battery: no limits** and allow it, so Android does not delay alarms.
+4. Tap **Test notification** to hear the sound.
+5. **Turn off** stops the alarms on this phone. **Phones of your account**
+   turns off the alarms of another phone, for example a lost one.
+
+The phone gets the alarms of the sites its account can see. While alarms are
+on, Android shows a quiet "Alarm notifications are on" notification: that
+keeps the app connected to the portal. When an admin changes the account's
+password or role, deletes the account, or forgets its devices (**Users**), the
+alarms of that account stop; the phone shows "Alarm notifications stopped". The phone must reach the portal
+(the local network, a VPN or the public address).
 
 ### Tap-to-Run scenes
 

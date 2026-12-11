@@ -509,6 +509,8 @@ function render() {
           h('button', { class: 'btn small danger', onclick: () => signOut() }, 'Logout')),
         h('div', { class: 'user-chip' },
           h('button', { class: 'btn small wide', onclick: passkeysDialog }, 'Fingerprint & devices')),
+        h('div', { class: 'user-chip' },
+          h('button', { class: 'btn small wide', onclick: alarmsDialog }, 'Alarm notifications')),
         inApp() && h('div', { class: 'user-chip' },
           h('button', { class: 'btn small', onclick: () => window.GundilApp.changeServer() }, 'Change portal address'),
           window.GundilApp.checkUpdate && h('button', { class: 'btn small', onclick: checkAppUpdate }, 'App update')),
@@ -771,6 +773,86 @@ function passkeysDialog() {
   dlg.showModal();
   load().catch((err) => { error.textContent = err.message; });
   loadDevices().catch((err) => { error.textContent = err.message; });
+}
+
+// ---------- alarm notifications (the Android app, 1.5 and newer) ----------
+// The app keeps a background service that asks the portal for alarms with its
+// own key (POST /api/alarm-phones) and shows them as Android notifications.
+// Which rules ring: Automations, an area rule for a person with "Alarm notification".
+const alarmApp = () => inApp() && typeof window.GundilApp.alarmsState === 'function';
+const alarmState = () => { try { return JSON.parse(window.GundilApp.alarmsState()); } catch { return { on: false }; } };
+function alarmsDialog() {
+  const error = h('div', { class: 'form-error', role: 'alert' });
+  const status = h('div', {});
+  const list = h('div', { class: 'passkey-list' });
+  const fmt = (d) => (d ? new Date(d).toLocaleString() : 'not yet');
+  let timer = null;
+  function showStatus() {
+    if (!alarmApp()) {
+      status.replaceChildren(h('div', { class: 'banner' }, inApp()
+        ? 'Update the app to get alarm notifications: menu → App update.'
+        : 'Alarm notifications work in the Gundil NVR Android app. Download it on the sign-in page of a phone.'));
+      return;
+    }
+    const st = alarmState();
+    const btn = (label, cls, fn) => h('button', { class: `btn ${cls}`, type: 'button', onclick: async (e) => {
+      error.textContent = ''; e.target.disabled = true;
+      try { await fn(); } catch (err) { error.textContent = err.message; } finally { e.target.disabled = false; showStatus(); }
+    } }, label);
+    status.replaceChildren(h('div', {},
+      h('p', {}, 'On this phone: ', st.on ? h('span', { class: 'chip ok' }, 'On') : h('span', { class: 'chip' }, 'Off'),
+        st.on && h('span', { class: 'muted', style: 'margin-left:8px' }, st.status || '')),
+      st.on && st.permission === false && h('div', { class: 'banner' }, 'Android blocks the notifications of this app. Allow them: Phone settings → Apps → Gundil NVR → Notifications.'),
+      st.on && st.battery === false && h('div', { class: 'banner' }, 'Battery saving can delay alarms. Tap "Battery: no limits" and allow it.'),
+      h('div', { class: 'form-actions', style: 'justify-content:flex-start;flex-wrap:wrap' },
+        st.on
+          ? btn('Turn off', 'danger', async () => {
+            const id = window.GundilApp.alarmsOff();
+            if (id) await api('DELETE', '/api/alarm-phones/' + encodeURIComponent(id)).catch(() => {});
+            toast('Alarm notifications are off on this phone.', 'ok');
+            await load();
+          })
+          : btn('Turn on', 'primary', async () => {
+            const p = await api('POST', '/api/alarm-phones', { name: deviceName() });
+            window.GundilApp.alarmsOn(p.key, p.id);
+            toast('Alarm notifications are on on this phone.', 'ok');
+            await load();
+          }),
+        st.on && btn('Test notification', '', async () => { window.GundilApp.alarmsTest(); }),
+        st.on && st.battery === false && btn('Battery: no limits', '', async () => { window.GundilApp.alarmsBattery(); }))));
+  }
+  async function load() {
+    const phones = await api('GET', '/api/alarm-phones');
+    const mine = alarmApp() ? alarmState().phoneId : null;
+    list.replaceChildren(phones.length ? h('table', { class: 'data-table' },
+      h('thead', {}, h('tr', {}, ['Phone', 'Turned on', 'Last asked', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, phones.map((p) => h('tr', {},
+        h('td', {}, p.name, p.id === mine && h('span', { class: 'chip ok', style: 'margin-left:6px' }, 'this phone')),
+        h('td', { class: 'muted' }, fmt(p.created)), h('td', { class: 'muted' }, fmt(p.seen)),
+        h('td', { class: 'actions' }, h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
+          try {
+            await api('DELETE', '/api/alarm-phones/' + encodeURIComponent(p.id));
+            if (p.id === mine) window.GundilApp.alarmsOff();
+            toast('Alarm notifications turned off for that phone.', 'ok');
+            await load(); showStatus();
+          } catch (err) { error.textContent = err.message; }
+        } }, 'Turn off'))))))
+      : h('p', { class: 'muted' }, 'No phone gets alarm notifications for this account.'));
+  }
+  const dlg = h('dialog', {}, h('form', { onsubmit: (e) => e.preventDefault() },
+    h('h2', {}, 'Alarm notifications'),
+    h('p', { class: 'muted' }, 'The phone rings when a person moves in a marked area. An admin chooses the rules: Automations → an area rule for a person → Alarm notification. You get the alarms of the sites your account can see.'),
+    status,
+    h('h3', {}, 'Phones of your account'),
+    list,
+    error,
+    h('div', { class: 'form-actions' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close'))));
+  dlg.addEventListener('close', () => { clearInterval(timer); dlg.remove(); });
+  document.body.append(dlg);
+  dlg.showModal();
+  showStatus();
+  if (alarmApp()) timer = setInterval(showStatus, 3000); // connection status and permission answers
+  load().catch((err) => { error.textContent = err.message; });
 }
 
 // ---------- local HTTPS certificate ----------
@@ -1295,7 +1377,7 @@ async function usersView(main) {
                 [{ name: 'password', label: 'New password', type: 'password', required: true, hint: 'At least 8 characters. The user is signed out everywhere.' }], {},
                 async (v) => { await api('PUT', '/api/users/' + u.id, { role: u.role, groupIds: u.groupIds, password: v.password }); toast(`Password changed for ${u.username}.`, 'ok'); },
                 'Reset password') }, 'Reset password'),
-              u.devices > 0 && h('button', { class: 'btn small', onclick: () => confirmDialog('Forget remembered devices', `Forget all ${u.devices} remembered devices of "${u.username}"? Use this for a lost or sold device. They need the password again.`, 'Forget', async () => { await api('DELETE', `/api/users/${u.id}/devices`); toast(`Remembered devices forgotten for ${u.username}.`, 'ok'); await reload(); }) }, 'Forget devices'),
+              (u.devices > 0 || u.alarmPhones > 0) && h('button', { class: 'btn small', onclick: () => confirmDialog('Forget remembered devices', `Forget all ${u.devices} remembered devices of "${u.username}"${u.alarmPhones ? ` and turn off the alarm notifications of ${u.alarmPhones} phone(s)` : ''}? Use this for a lost or sold device. They need the password again.`, 'Forget', async () => { await api('DELETE', `/api/users/${u.id}/devices`); toast(`Remembered devices forgotten for ${u.username}.`, 'ok'); await reload(); }) }, 'Forget devices'),
               u.passkeys > 0 && h('button', { class: 'btn small', onclick: () => confirmDialog('Remove fingerprint sign-in', `Remove all ${u.passkeys} passkeys of "${u.username}"? Use this for a lost phone. The password keeps working.`, 'Remove', async () => { await api('DELETE', `/api/users/${u.id}/passkeys`); toast(`Fingerprint sign-in removed for ${u.username}.`, 'ok'); await reload(); }) }, 'Remove fingerprints'),
               h('button', { class: 'btn small', onclick: () => userDialog(`Edit ${u.username}`, fields(false, u.id !== state.user.id), u, async (v) => { await api('PUT', '/api/users/' + u.id, v); await reload(); }) }, 'Edit'),
               h('button', { class: 'btn small danger', disabled: u.id === state.user.id, onclick: () => confirmDialog('Delete user', `Delete "${u.username}"?`, 'Delete', async () => { await api('DELETE', '/api/users/' + u.id); await reload(); }) }, 'Delete'))))))));
@@ -2706,7 +2788,7 @@ async function loadAutomationSection() {
     const v = a ? { ...a, minConfidence: Math.round(a.minConfidence * 100), actions: Array.isArray(a.actions) ? a.actions : [] }
       : { cameraId: cams[0].id, trigger: 'person', actions: choices.length ? [{ ...choices[0].act, action: 'on' }] : [], from: '19:00', to: '07:00', offAfterSec: 300, minConfidence: 60, enabled: true };
     v.schedule = { days: Array.isArray(v.days) && v.days.length ? v.days : [0, 1, 2, 3, 4, 5, 6], from: v.from, to: v.to };
-    v.watch = { cameraId: v.cameraId, trigger: v.trigger || 'person', motion: v.motion || 'stay', object: v.object || 'person', activity: v.activity || '', zone: v.zone, stayAfterSec: v.stayAfterSec || 120, endAfterSec: v.endAfterSec || 120 };
+    v.watch = { cameraId: v.cameraId, trigger: v.trigger || 'person', motion: v.motion || 'stay', object: v.object || 'person', activity: v.activity || '', zone: v.zone, stayAfterSec: v.stayAfterSec || 120, endAfterSec: v.endAfterSec || 120, alarm: !!v.alarm };
     formDialog(copy ? 'Copy automation' : a ? 'Edit automation' : 'Add automation', [
       { name: 'watch', label: 'When', type: 'custom', render: (w) => watchPicker(cams, w) },
       { name: 'actions', label: 'Devices and scenes', type: 'custom', render: (acts) => deviceActionList(choices, acts, devError), hint: 'On: switched off again after the time below without a person (area: with nothing in the area). Off: switched off and stays off. Off when empty / Run when empty (area rules): when no one is in the area for the Switch off after time, for example the air conditioner of an empty room. Scene: a Tap-to-Run scene of the app, run once per detection. No device: the automation only records its detections.' },
@@ -2718,7 +2800,7 @@ async function loadAutomationSection() {
       const w = out.watch;
       if (out.schedule.same) throw new Error('From and To are the same: choose All day instead');
       delete out.schedule.same;
-      const body = { cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'area' ? { object: w.object, motion: w.motion, activity: w.activity, zone: w.zone, stayAfterSec: w.motion === 'move' ? 0 : Number(w.stayAfterSec), endAfterSec: Number(w.endAfterSec) } : {}), actions: out.actions, ...out.schedule, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
+      const body = { cameraId: w.cameraId, trigger: w.trigger, ...(w.trigger === 'area' ? { object: w.object, motion: w.motion, activity: w.activity, zone: w.zone, stayAfterSec: w.motion === 'move' ? 0 : Number(w.stayAfterSec), endAfterSec: Number(w.endAfterSec), alarm: w.object === 'person' && w.alarm } : {}), actions: out.actions, ...out.schedule, offAfterSec: Number(out.offAfterSec), minConfidence: Number(out.minConfidence) / 100, enabled: out.enabled };
       if (a && !copy) await api('PUT', `/api/automations/${a.id}`, body);
       else await api('POST', '/api/automations', copy ? { ...body, afterId: a.id } : body);
       toast('Automation saved.', 'ok');
@@ -2765,7 +2847,7 @@ async function loadAutomationSection() {
             try { await api('POST', `/api/automations/${a.id}/enabled`, { enabled: box.checked }); a.enabled = box.checked; box.closest('tr').classList.toggle('rule-off', !box.checked); toast(box.checked ? 'Rule enabled.' : 'Rule disabled.', 'ok'); } catch (err) { box.checked = !box.checked; toast(err.message, 'err'); } finally { box.disabled = false; }
           } })),
           h('td', {}, h('div', {}, a.trigger === 'area' ? a.camera : `${a.camera}: person moves`), a.trigger === 'area' && h('div', { title: `${a.motion === 'move' ? `A ${a.object} moves in the area` : `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}`}. Ends after ${duration(a.endAfterSec || 120)} with nothing in the area.` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object || 'person'}, ${a.motion === 'move' ? 'moving' : duration(a.stayAfterSec)}`), a.check && h('div', { class: 'muted', title: 'What the detector sent at the last check' }, h('small', {}, areaCheckText(a))))),
-          h('td', {}, (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: ${x.when === 'empty' ? 'Run when empty' : 'Run'}` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : x.action === 'offEmpty' ? 'Off when empty' : 'On'}`)) : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
+          h('td', {}, a.alarm && h('div', {}, h('span', { class: 'chip warn', title: 'Rings the phones that turned on alarm notifications' }, 'Alarm notification')), (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: ${x.when === 'empty' ? 'Run when empty' : 'Run'}` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : x.action === 'offEmpty' ? 'Off when empty' : 'On'}`)) : a.alarm ? null : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
           h('td', {}, h('div', {}, daysText(a.days)), h('div', { class: 'muted' }, hoursText(a))),
           h('td', {}, a.offAfterSec === 0 ? 'Never' : duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
           h('td', { class: 'actions' },
@@ -2870,11 +2952,15 @@ function watchPicker(cams, w) {
   const activity = h('input', { type: 'text', maxlength: 30, value: w.activity || examples[when === 'move' ? 'move' : 'stay'][w.object || 'person'], 'aria-label': 'Activity name', spellcheck: false });
   const stayAfter = h('input', { type: 'number', min: 1, max: 3600, value: w.stayAfterSec || 120, 'aria-label': 'Stays for (seconds)' });
   const endAfter = h('input', { type: 'number', min: 10, max: 3600, value: w.endAfterSec || 120, 'aria-label': 'Ends after (seconds)' });
+  const alarm = h('input', { type: 'checkbox', checked: !!w.alarm });
   const area = areaEditor(w.zone);
   const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
   const stayField = field('Stays for (seconds in the area)', stayAfter, '1-3600. 120 = 2 minutes. The AI checks an area every second. A person (moving to start), or a vehicle (moving or parked), must stay in the area this long; then it counts, with the number in the area.');
   const moveNote = h('small', { class: 'muted' }, 'Counts at once when one moves in the area, for example a car or a motorcycle passing the gate. One detection per passage. Mark the whole picture for "anywhere on the camera".');
   const motoNote = h('small', { class: 'muted' }, 'Small things: for far ones choose Video for AI: Main stream, or AI model: Large.');
+  const alarmField = h('label', { class: 'field' }, h('span', {}, 'Alarm notification'),
+    h('span', { class: 'check-row' }, alarm, ' Send an alarm notification to phones'),
+    h('small', {}, 'Person only. Each detection of this rule, within its days and hours, rings the phones that turned on alarm notifications in the Gundil NVR app (menu: Alarm notifications).'));
   const areaPart = h('div', { class: 'area-part' },
     object,
     motoNote,
@@ -2882,12 +2968,14 @@ function watchPicker(cams, w) {
     field('Activity name', activity, 'Shown on the Detections tab and in the activity log, for example Cooking, Laundry, Parked or Car passing.'),
     stayField,
     moveNote,
-    field('Ends after (seconds with nothing in the area)', endAfter, '10-3600. 120 = 2 minutes. The detection ends when nothing is in the area this long. The next one starts a new detection. Short: each passage is its own detection. Long: a short gap, like stepping out, stays one detection. Devices switch off by Switch off after, not by this.'));
+    field('Ends after (seconds with nothing in the area)', endAfter, '10-3600. 120 = 2 minutes. The detection ends when nothing is in the area this long. The next one starts a new detection. Short: each passage is its own detection. Long: a short gap, like stepping out, stays one detection. Devices switch off by Switch off after, not by this.'),
+    alarmField);
   const sync = () => {
     areaPart.hidden = trigger.value === 'person';
     stayField.hidden = trigger.value !== 'stay';
     moveNote.hidden = trigger.value !== 'move';
     motoNote.hidden = !['motorcycle', 'cat'].includes(object.value);
+    alarmField.hidden = object.value !== 'person';
     if (allExamples.includes(activity.value)) activity.value = examples[trigger.value === 'move' ? 'move' : 'stay'][object.value];
     // A wide window while an area is marked: a bigger picture is easier to mark.
     const dlg = el.closest('dialog');
@@ -2905,7 +2993,7 @@ function watchPicker(cams, w) {
   setTimeout(sync, 0); // after the dialog is open
   return {
     el,
-    get: () => ({ cameraId: camera.value, trigger: trigger.value === 'person' ? 'person' : 'area', motion: trigger.value === 'move' ? 'move' : 'stay', object: object.value, activity: activity.value.trim(), zone: area.get(), stayAfterSec: stayAfter.value, endAfterSec: endAfter.value }),
+    get: () => ({ cameraId: camera.value, trigger: trigger.value === 'person' ? 'person' : 'area', motion: trigger.value === 'move' ? 'move' : 'stay', object: object.value, activity: activity.value.trim(), zone: area.get(), stayAfterSec: stayAfter.value, endAfterSec: endAfter.value, alarm: alarm.checked }),
   };
 }
 

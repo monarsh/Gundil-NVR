@@ -504,3 +504,4 @@ dialog.area-wide { width: min(1280px, calc(100vw - 24px)); max-height: calc(100v
 .enable-cell { width: 34px; text-align: center; }
 .enable-cell input { width: 18px; height: 18px; cursor: pointer; accent-color: var(--accent); }
 .rule-rows tr.rule-off td:not(.drag-cell):not(.enable-cell):not(.actions) { opacity: 0.45; }
+.check-row { display: flex; align-items: center; gap: 0.5em; }

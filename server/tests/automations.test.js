@@ -32,8 +32,9 @@ function setup({ enabled = true, from = '00:00', to = '00:00', fail = false } = 
     addAction: (id, t) => eps.find((e) => e.id === id).actions.push(t),
   };
   const client = { setSwitch: async (id, code, v) => { if (fail) throw new Error('offline'); calls.push([id, code, v]); } };
-  const auto = create({ db, store: { save() {} }, activity: { add: (e) => logs.push(e) }, detections, tuya: () => client });
-  return { db, calls, logs, eps, auto };
+  const alarms = [];
+  const auto = create({ db, store: { save() {} }, activity: { add: (e) => logs.push(e) }, detections, tuya: () => client, alarm: (x) => alarms.push(x) });
+  return { db, calls, logs, eps, auto, alarms };
 }
 
 test('person switches the device on once, then off after the time', async () => {
@@ -485,4 +486,32 @@ test('day and night hours', () => {
   assert.equal(inSchedule(night, at(12)), false);
   assert.equal(scheduleText(night), 'Every day, night 19:00-07:00');
   assert.equal(scheduleText({ days: [1, 2, 3, 4, 5], from: '07:00', to: '19:00' }), 'Weekdays, day 07:00-19:00');
+});
+
+test('area: alarm notification once per activity, person rules with alarm on, inside the hours', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 0, 1, 12, 0).getTime() });
+  const s = areaSetup({ motion: 'move', alarm: true, activity: 'Intruder' });
+  s.db.cameras[0].groupId = 'g1';
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
+  assert.deepStrictEqual(s.alarms, [{ cameraId: 'cam1', groupId: 'g1', camera: 'Gate', activity: 'Intruder', rule: 'Stove', count: 1, detectionId: 'e0' }]);
+  assert.ok(s.eps[0].actions.includes('Alarm notification sent'));
+  // After the activity ends, the next one alarms again.
+  t.mock.timers.tick(121_000);
+  await s.auto.tick();
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
+  assert.strictEqual(s.alarms.length, 2);
+
+  // Alarm off: no alarm.
+  const off = areaSetup({ motion: 'move', alarm: false });
+  await off.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
+  assert.deepStrictEqual([off.eps.length, off.alarms.length], [1, 0]);
+  // Outside the rule's hours: the detection, no alarm.
+  const night = areaSetup({ motion: 'move', alarm: true, from: '19:00', to: '07:00' });
+  await night.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
+  assert.deepStrictEqual([night.eps.length, night.alarms.length], [1, 0]);
+  // A vehicle rule never alarms.
+  const cars = areaSetup({ motion: 'move', alarm: true, object: 'car' });
+  await cars.auto.handleEvent({ cameraId: 'cam1', confidence: 0, vehicles: [[...car.slice(0, 5), 2, 1]] });
+  assert.deepStrictEqual([cars.eps.length, cars.alarms.length], [1, 0]);
 });

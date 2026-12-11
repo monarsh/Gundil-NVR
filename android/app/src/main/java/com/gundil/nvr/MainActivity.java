@@ -49,6 +49,7 @@ import java.security.cert.X509Certificate;
  */
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 1;
+    private static final int NOTIFY_REQUEST = 2;
     private SharedPreferences prefs;
     private Trust trust;
     private Passkeys passkeys;
@@ -80,6 +81,7 @@ public class MainActivity extends Activity {
             });
         }
         origin = prefs.getString("server", null);
+        AlarmService.start(this);   // alarm notifications, when this phone turned them on
         if (origin == null) showSetup(null);
         else connect();
     }
@@ -119,6 +121,10 @@ public class MainActivity extends Activity {
             String o = normalize(input.getText().toString());
             if (o == null) { error.setText("Type the portal address."); return; }
             origin = o;
+            if (!o.equals(prefs.getString("server", null))) {
+                // Another portal: its alarms need a key from that portal.
+                AlarmService.turnOff(MainActivity.this);
+            }
             prefs.edit().putString("server", o).apply();
             connect();
         };
@@ -306,7 +312,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
-        if (code != MIC_REQUEST || pendingMic == null) return;
+        if (code != MIC_REQUEST || pendingMic == null) return;   // NOTIFY_REQUEST: the page shows the answer (alarmsState)
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
             pendingMic.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
         } else {
@@ -354,6 +360,43 @@ public class MainActivity extends Activity {
         /** Look for a newer app on the portal now (not only every 6 hours). */
         @JavascriptInterface
         public void checkUpdate() { runOnUiThread(() -> { if (origin != null) updater.check(origin, true); }); }
+
+        // ---------- alarm notifications (AlarmService) ----------
+        /** JSON: { on, phoneId, status, permission, battery }. */
+        @JavascriptInterface
+        public String alarmsState() { return AlarmService.state(MainActivity.this).toString(); }
+
+        /** The page got this phone's key from the portal (POST /api/alarm-phones). */
+        @JavascriptInterface
+        public void alarmsOn(String key, String phoneId) {
+            if (key == null || !key.matches("[0-9a-f]{16}\\.[A-Za-z0-9_-]{20,100}") || phoneId == null || !key.startsWith(phoneId + ".")) return;
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY_REQUEST);
+                }
+                AlarmService.turnOn(MainActivity.this, key, phoneId);
+            });
+        }
+
+        /** Returns the phone id, for the page to remove it in the portal. */
+        @JavascriptInterface
+        public String alarmsOff() { return AlarmService.turnOff(MainActivity.this); }
+
+        @JavascriptInterface
+        public void alarmsTest() { AlarmService.showTest(MainActivity.this); }
+
+        /** Asks Android to let the alarm service run without battery limits. */
+        @JavascriptInterface
+        public void alarmsBattery() {
+            if (Build.VERSION.SDK_INT < 23) return;
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    try { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception ignored) { }
+                }
+            });
+        }
 
         /** Fingerprint sign-in: Android 11 and newer only. */
         @JavascriptInterface
