@@ -37,6 +37,13 @@ import java.util.Date;
  * and for alarms. With no network the service sleeps until Android reports one
  * (no retries); a new network (Wi-Fi to mobile) reconnects at once. A short
  * wake lock holds the CPU only while an alarm is shown.
+ *
+ * Off hours (app 1.6.0-rc.3): when no alarm rule of the account is in its days
+ * and hours, the portal answers quietSec. The app closes the connection and
+ * sleeps (no radio, no CPU) until an exact AlarmManager wake-up, a minute
+ * before the next rule starts, at most an hour. The space comes every 280 s on
+ * Wi-Fi and every 110 s on mobile data (mobile networks close quiet
+ * connections sooner).
  * The page turns it on and off (MainActivity.Bridge); it starts again after a
  * phone restart and after an app update (BootReceiver).
  *
@@ -53,7 +60,9 @@ public class AlarmService extends Service {
     private static final int ID_TEST = 3;
     private static final long MAX_BACKOFF_MS = 5 * 60_000;
     private static final int WAIT_SEC = 600;          // the portal answers within 10 min
-    private static final int READ_TIMEOUT_MS = 170_000; // a space comes every 110 s: else the connection is dead
+    private static final int BEAT_WIFI_SEC = 280;     // the portal sends a space this often on Wi-Fi
+    private static final int BEAT_MOBILE_SEC = 110;   // and on mobile data (metered)
+    private static final int READ_SLACK_MS = 60_000;  // no space this long after a beat: the connection is dead
 
     private volatile boolean running;
     private Thread worker;
@@ -65,6 +74,9 @@ public class AlarmService extends Service {
     private volatile boolean dropped;   // the connection was closed on purpose (network change)
     private Network network;
     private ConnectivityManager.NetworkCallback netCallback;
+    private volatile boolean woken;     // the AlarmManager wake-up of the off hours came
+    private android.content.BroadcastReceiver wakeReceiver;
+    private PendingIntent wakeIntent;
 
     // ---------- turning on and off (from the page) ----------
     static boolean isOn(Context c) { return prefs(c).getString("alarmKey", null) != null; }
@@ -106,13 +118,10 @@ public class AlarmService extends Service {
             o.put("permission", Build.VERSION.SDK_INT < 24 || nm.areNotificationsEnabled());
             PowerManager pm = (PowerManager) c.getSystemService(POWER_SERVICE);
             if (Build.VERSION.SDK_INT >= 23) o.put("battery", pm.isIgnoringBatteryOptimizations(c.getPackageName()));
-            o.put("powerSave", pm.isPowerSaveMode());
             if (Build.VERSION.SDK_INT >= 28) {
                 android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(ACTIVITY_SERVICE);
                 o.put("restricted", am.isBackgroundRestricted());
             }
-            ConnectivityManager cm = (ConnectivityManager) c.getSystemService(CONNECTIVITY_SERVICE);
-            o.put("dataSaver", cm.getRestrictBackgroundStatus() == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED);
             o.put("maker", Build.MANUFACTURER);
         } catch (Exception ignored) { }
         return o;
@@ -193,6 +202,45 @@ public class AlarmService extends Service {
         if (Build.VERSION.SDK_INT >= 34) startForeground(ID_WATCH, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(ID_WATCH, n);
         watchNetwork();
+        watchWake();
+    }
+
+    // The wake-up at the end of the off hours: a broadcast only this app can send and get.
+    private void watchWake() {
+        String action = getPackageName() + ".ALARM_WAKE";
+        wakeReceiver = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                woken = true;
+                synchronized (netLock) { netLock.notifyAll(); }
+            }
+        };
+        android.content.IntentFilter f = new android.content.IntentFilter(action);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(wakeReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(wakeReceiver, f);
+        wakeIntent = PendingIntent.getBroadcast(this, 1, new Intent(action).setPackage(getPackageName()),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** Sleeps until `at` (wall clock) with no connection; an exact wake-up ends it. False: the service stops. */
+    private boolean sleepUntil(long at) {
+        android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+        woken = false;
+        if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, wakeIntent);
+        else am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, wakeIntent);
+        try {
+            synchronized (netLock) {
+                // The wait's own clock stops in deep sleep: the wake-up ends it; a network change does not.
+                while (running && !woken && System.currentTimeMillis() < at) {
+                    netLock.wait(Math.max(1000, Math.min(60_000, at - System.currentTimeMillis())));
+                }
+            }
+        } catch (InterruptedException e) {
+            return false;
+        } finally {
+            am.cancel(wakeIntent);
+        }
+        return running;
     }
 
     // The default network: wait while there is none; reconnect when it changes.
@@ -253,6 +301,10 @@ public class AlarmService extends Service {
             try { ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCallback); } catch (Exception ignored) { }
         }
         synchronized (netLock) { netLock.notifyAll(); }
+        if (wakeReceiver != null) {
+            try { unregisterReceiver(wakeReceiver); } catch (Exception ignored) { }
+            ((android.app.AlarmManager) getSystemService(ALARM_SERVICE)).cancel(wakeIntent);
+        }
         HttpURLConnection c = current;
         if (c != null) c.disconnect();
         if (worker != null) worker.interrupt();
@@ -283,11 +335,14 @@ public class AlarmService extends Service {
             long seq = prefs.getLong("alarmSeq", -1);
             String boot = prefs.getString("alarmBoot", "");
             dropped = false;
+            boolean metered = ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).isActiveNetworkMetered();
+            int beat = metered ? BEAT_MOBILE_SEC : BEAT_WIFI_SEC;
             try {
-                String url = origin + "/api/alarms?wait=" + WAIT_SEC + (seq >= 0 ? "&after=" + seq + "&boot=" + Uri.encode(boot) : "");
+                String url = origin + "/api/alarms?wait=" + WAIT_SEC + "&beat=" + beat + "&quiet=1"
+                        + (seq >= 0 ? "&after=" + seq + "&boot=" + Uri.encode(boot) : "");
                 HttpURLConnection c = trust.open(url);
                 current = c;
-                c.setReadTimeout(READ_TIMEOUT_MS);
+                c.setReadTimeout(beat * 1000 + READ_SLACK_MS);
                 c.setRequestProperty("Authorization", "Bearer " + key);
                 int code;
                 String body;
@@ -308,6 +363,16 @@ public class AlarmService extends Service {
                     } finally { if (wl.isHeld()) wl.release(); }
                 }
                 prefs.edit().putLong("alarmSeq", r.getLong("seq")).putString("alarmBoot", r.optString("boot", "")).apply();
+                backoff = 2000;
+                int quiet = r.optInt("quietSec", 0);
+                if (quiet > 0) {
+                    // No alarm rule in its hours: offline until a minute before the next one.
+                    long at = System.currentTimeMillis() + quiet * 1000L;
+                    connected = false;
+                    status("Off until " + DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(at)) + ": no alarm rule in its hours");
+                    if (!sleepUntil(at)) return;
+                    continue;
+                }
                 if (!connected) status("Waiting for alarms (" + Uri.parse(origin).getHost() + ")");
                 connected = true;
                 backoff = 2000;

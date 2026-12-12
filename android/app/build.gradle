@@ -13,8 +13,8 @@ android {
         applicationId 'com.gundil.nvr'
         minSdk 24          // Android 7 (car head units); fingerprint sign-in needs Android 11 (Passkeys.supported())
         targetSdk 35
-        versionCode 12
-        versionName '1.6.0-rc.2'
+        versionCode 13
+        versionName '1.6.0-rc.3'
     }
 
     // Release signing from environment variables (android/build.sh). Keep the

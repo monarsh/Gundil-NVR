@@ -833,8 +833,6 @@ function alarmsDialog() {
       st.on && st.permission === false && h('div', { class: 'banner' }, 'Android blocks the notifications of this app. Allow them: Phone settings → Apps → Gundil NVR → Notifications.'),
       st.on && st.battery === false && h('div', { class: 'banner' }, 'Battery optimisation can delay alarms. Tap "Battery: no limits" and allow it.'),
       st.on && st.restricted && h('div', { class: 'banner' }, 'Android stops this app in the background ("Restricted" battery use). Tap "App settings" → Battery → Unrestricted.'),
-      st.on && st.powerSave && h('div', { class: 'banner' }, 'Battery Saver is on. Alarms still come, but some phones delay them. Turn Battery Saver off for the fastest alarms.'),
-      st.on && st.dataSaver && h('div', { class: 'banner' }, 'Data Saver is on. Allow this app: App settings → Mobile data → Unrestricted data usage.'),
       st.on && /xiaomi|redmi|poco|huawei|honor|oppo|realme|oneplus|vivo|samsung|meizu|asus/i.test(st.maker || '') && h('p', { class: 'muted small' }, `${st.maker.charAt(0).toUpperCase()}${st.maker.slice(1)} phones have their own battery limits. In App settings → Battery, choose "No restrictions" or "Unrestricted", and allow "Autostart" or "Run in background" where offered. On Samsung: Settings → Battery → Background usage limits → Never sleeping apps → add Gundil NVR.`),
       h('div', { class: 'form-actions', style: 'justify-content:flex-start;flex-wrap:wrap' },
         st.on
@@ -853,7 +851,7 @@ function alarmsDialog() {
         st.on && btn('Test notification', '', async () => { window.GundilApp.alarmsTest(); }),
         st.on && st.battery === false && btn('Battery: no limits', '', async () => { window.GundilApp.alarmsBattery(); }),
         st.on && window.GundilApp.alarmsAppSettings && btn('App settings', '', async () => { window.GundilApp.alarmsAppSettings(); })),
-      st.on && h('p', { class: 'muted small' }, 'Power use: the phone keeps one quiet connection to the portal. It wakes the radio about every 2 minutes and for alarms, and waits without retries while there is no network.')));
+      st.on && h('p', { class: 'muted small' }, 'Power use: outside the hours of the alarm rules, the phone has no connection to the portal. Inside them it keeps one quiet connection: the radio wakes about every 5 minutes on Wi-Fi, every 2 minutes on mobile data, and for alarms. With no network it waits without retries.')));
   }
   async function load() {
     const phones = await api('GET', '/api/alarm-phones');

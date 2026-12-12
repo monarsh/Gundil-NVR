@@ -92,6 +92,14 @@ test('alarm notifications: phone key, long poll, picture, sites, turn off', asyn
   assert.match(text, /^ {2,}\{/, 'spaces before the JSON');
   assert.deepStrictEqual(JSON.parse(text).alarms.map((a) => a.camera), ['Garage']);
 
+  // No alarm rule in its hours (here: all disabled): the phone may go offline for an hour.
+  for (const id of ['r1', 'r2', 'r3']) assert.strictEqual((await call('POST', `/api/automations/${id}/enabled`, { cookie, body: { enabled: false } })).status, 200);
+  const quiet = await call('GET', `/api/alarms?after=3&boot=${boot}&wait=600&quiet=1`, { key: phone.body.key });
+  assert.deepStrictEqual([quiet.status, quiet.body.quietSec, quiet.body.alarms], [200, 3600, []]);
+  // An alarm still waiting comes first, without quietSec.
+  const first2 = await call('GET', `/api/alarms?after=2&boot=${boot}&wait=600&quiet=1`, { key: phone.body.key });
+  assert.deepStrictEqual([first2.body.quietSec, first2.body.alarms.map((a) => a.camera)], [undefined, ['Garage']]);
+
   // The phone turns its alarms off: its key stops working.
   assert.strictEqual((await call('DELETE', '/api/alarms/phone', { key: phone.body.key })).status, 200);
   assert.strictEqual((await call('GET', '/api/alarms', { key: phone.body.key })).status, 401);

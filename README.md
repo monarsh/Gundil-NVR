@@ -517,15 +517,21 @@ The phone gets the alarms of the sites its account can see. While alarms are
 on, Android shows a quiet "Alarm notifications are on" notification: that
 keeps the app connected to the portal.
 
-Power and battery saver (app 1.6.0 and newer):
+Power use (app 1.6.0 and newer):
 
-- The phone keeps one quiet connection to the portal. The radio wakes about
-  every 2 minutes and for alarms. With no network, the app waits for one and
-  does not retry; a new network (Wi-Fi to mobile data) reconnects at once.
-- **Alarm notifications** shows what can delay alarms: battery optimisation,
-  "Restricted" background use, Battery Saver, Data Saver, and the extra
-  battery limits of Samsung, Xiaomi, Huawei, Oppo, Vivo and other phones.
-  **App settings** opens the app's page in the phone settings.
+- Outside the days and hours of the account's alarm rules, the phone has no
+  connection to the portal. It comes back a minute before the next rule
+  starts (at the latest after an hour, so a changed rule counts within an
+  hour). The notification then says "Off until 18:59".
+- Inside the hours, the phone keeps one quiet connection. The radio wakes
+  about every 5 minutes on Wi-Fi, every 2 minutes on mobile data, and for
+  alarms.
+- With no network, the app waits for one and does not retry. A new network
+  (Wi-Fi to mobile data) reconnects at once.
+- **Alarm notifications** shows the phone settings that stop or delay alarms:
+  battery optimisation, "Restricted" background use, and the extra limits of
+  Samsung, Xiaomi and other phones. **App settings** opens the app's page in
+  the phone settings.
 
 When an admin changes the account's
 password or role, deletes the account, or forgets its devices (**Users**), the

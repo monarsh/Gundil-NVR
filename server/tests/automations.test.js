@@ -528,3 +528,17 @@ test('area: Ends after 1 s ends the activity 1 s after the area is empty', async
   assert.strictEqual(s.auto.areasNow().length, 0);
   assert.match(s.eps[0].actions.at(-1), /ended: no one in the area for 1 s/);
 });
+
+test('alarm phones: quiet time until a rule is in its hours', () => {
+  const { quietSeconds } = require('../automations');
+  const night = { from: '19:00', to: '07:00', days: [0, 1, 2, 3, 4, 5, 6] };
+  const allDay = { from: '00:00', to: '00:00' };
+  const t = (hh, mm) => new Date(2026, 0, 1, hh, mm, 30).getTime();
+  assert.strictEqual(quietSeconds([], t(12, 0)), 3600, 'no rule: back in an hour');
+  assert.strictEqual(quietSeconds([allDay], t(12, 0)), 0);
+  assert.strictEqual(quietSeconds([night], t(23, 0)), 0, 'in its hours');
+  assert.strictEqual(quietSeconds([night], t(12, 0)), 3600, 'far away: an hour');
+  assert.strictEqual(quietSeconds([night], t(18, 30)), 28 * 60, 'back at 18:58:30');
+  assert.strictEqual(quietSeconds([night], t(18, 58)), 0, 'within 2 minutes');
+  assert.strictEqual(quietSeconds([night], t(7, 0)), 3600);
+});

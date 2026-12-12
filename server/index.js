@@ -392,6 +392,17 @@ function alarmPhone(req) {
   if (!phone.seenAt || now - phone.seenAt > 10 * 60 * 1000) { phone.seenAt = now; phone.seen = new Date(now).toISOString(); store.save(); }
   return { user, phone };
 }
+// The enabled person area rules with alarm notification that this account can see.
+function alarmQuietSec(user, now = Date.now()) {
+  const MAX = 3600; // back at least every hour: rules may change
+  if (!db.detection.enabled) return MAX;
+  const rules = db.automations.filter((a) => {
+    if (!a.enabled || !a.alarm || a.trigger !== 'area' || a.object !== 'person') return false;
+    const cam = db.cameras.find((c) => c.id === a.cameraId);
+    return !!cam && db.groups.some((g) => g.id === cam.groupId) && canAccessGroup(user, cam.groupId);
+  });
+  return makeAutomations.quietSeconds(rules, now, MAX);
+}
 const alarmAllowed = (user) => (a) => db.groups.some((g) => g.id === a.groupId) && canAccessGroup(user, a.groupId);
 const publicAlarm = (a) => ({ seq: a.seq, at: a.at, camera: a.camera, activity: a.activity, rule: a.rule, count: a.count, snapshot: !!(a.detectionId && detections.snapshot(a.detectionId)) });
 route('GET', '/api/alarm-phones', 'user', async (req, res, { user }) => send(res, 200, (user.alarmPhones || []).map(publicPhone)));
@@ -418,14 +429,21 @@ route('GET', '/api/alarms', 'public', async (req, res, { query }) => {
   const { user } = alarmPhone(req);
   let after = query.has('after') ? Number(query.get('after')) : -1;
   if (after >= 0 && query.get('boot') !== alarms.boot) after = 0; // the portal restarted
-  // wait=<seconds> (app 1.6.0+): a long wait with a space every BEAT_MS.
+  // wait=<seconds> (app 1.6.0+): a long wait with a space every beat=<seconds>.
   const waitSec = Number(query.get('wait'));
   const long = Number.isInteger(waitSec) && waitSec > 0;
+  // No alarm rule of this phone in its hours (and none within 2 min): the phone
+  // may go offline for quietSec and come back (app 1.6.0-rc.3+ sends quiet=1).
+  if (long && query.get('quiet') === '1') {
+    const quietSec = alarmQuietSec(user);
+    const now1 = await alarms.wait(after, alarmAllowed(user), 0);
+    if (quietSec > 0 && !now1.alarms.length) return send(res, 200, { boot: alarms.boot, seq: now1.seq, alarms: [], quietSec });
+  }
   const pending = alarms.wait(after, alarmAllowed(user), long ? Math.min(waitSec * 1000, alarmsLib.MAX_WAIT_MS) : alarmsLib.WAIT_MS);
   let beat = null;
   if (long) {
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-    beat = setInterval(() => res.write(' '), alarmsLib.BEAT_MS);
+    beat = setInterval(() => res.write(' '), alarmsLib.beatMs(Number(query.get('beat'))));
   }
   res.on('close', () => pending.cancel()); // the phone went away
   const out = await pending;

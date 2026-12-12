@@ -439,4 +439,16 @@ function create({ db, store, activity, detections, tuya, watching = () => true, 
   return { handleEvent, tick, allOff, areasNow, areaCheck, devicesOn: () => Object.values(devicesOn()) };
 }
 
-module.exports = { create, inHours, inSchedule, daysText, scheduleText, ALL_DAYS, minutes, duration, inArea, overlap, zonePoints, polyArea, OBJECTS, AREA_GAP_MS, areaGap };
+// Alarm phones: how long a phone may stay offline (seconds, at most maxSec)
+// because none of these rules is in its days and hours. 0: one is now, or
+// starts within 2 minutes (the phone comes back at least a minute early).
+function quietSeconds(rules, now = Date.now(), maxSec = 3600) {
+  if (!rules.length) return maxSec;
+  for (let m = 0; m * 60 <= maxSec + 120; m++) {
+    const t = new Date(now + m * 60000);
+    if (rules.some((a) => inSchedule(a, t))) return Math.max(0, (m - 2) * 60);
+  }
+  return maxSec;
+}
+
+module.exports = { create, quietSeconds, inHours, inSchedule, daysText, scheduleText, ALL_DAYS, minutes, duration, inArea, overlap, zonePoints, polyArea, OBJECTS, AREA_GAP_MS, areaGap };

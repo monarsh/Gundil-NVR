@@ -18,7 +18,13 @@ const WAIT_MS = 25 * 1000; // default wait (app 1.5.0)
 // requests wake the phone's radio less often, and the space keeps routers and
 // mobile networks from closing the quiet connection.
 const MAX_WAIT_MS = 10 * 60 * 1000;
+// The phone chooses the space interval (beat=<seconds>, BEAT_MIN-BEAT_MAX): a
+// longer one on Wi-Fi, where routers keep quiet connections longer.
 const BEAT_MS = Number(process.env.ALARM_BEAT_MS) || 110 * 1000; // ALARM_BEAT_MS: tests only
+const BEAT_MIN_SEC = 30;
+const BEAT_MAX_SEC = 600;
+const beatMs = (sec) => (process.env.ALARM_BEAT_MS ? BEAT_MS
+  : Number.isInteger(sec) && sec > 0 ? Math.min(BEAT_MAX_SEC, Math.max(BEAT_MIN_SEC, sec)) * 1000 : BEAT_MS);
 const SNAPSHOT_MS = 60 * 60 * 1000; // a notification picture stays available this long
 
 function create({ now = () => Date.now() } = {}) {
@@ -78,4 +84,4 @@ function create({ now = () => Date.now() } = {}) {
   return { boot, add, wait, find, cancelAll, snapshotAllowed, current: () => seq, waiting: () => waiters.size };
 }
 
-module.exports = { create, MAX_ALARMS, WAIT_MS, MAX_WAIT_MS, BEAT_MS };
+module.exports = { create, beatMs, MAX_ALARMS, WAIT_MS, MAX_WAIT_MS, BEAT_MS };
