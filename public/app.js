@@ -2985,7 +2985,7 @@ function watchPicker(cams, w) {
   const allExamples = [...Object.values(examples.stay), ...Object.values(examples.move)];
   const activity = h('input', { type: 'text', maxlength: 30, value: w.activity || examples[when === 'move' ? 'move' : 'stay'][w.object || 'person'], 'aria-label': 'Activity name', spellcheck: false });
   const stayAfter = h('input', { type: 'number', min: 1, max: 3600, value: w.stayAfterSec || 120, 'aria-label': 'Stays for (seconds)' });
-  const endAfter = h('input', { type: 'number', min: 10, max: 3600, value: w.endAfterSec || 120, 'aria-label': 'Ends after (seconds)' });
+  const endAfter = h('input', { type: 'number', min: 1, max: 3600, value: w.endAfterSec || 120, 'aria-label': 'Ends after (seconds)' });
   const alarm = h('input', { type: 'checkbox', checked: !!w.alarm });
   const area = areaEditor(w.zone);
   const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', {}, hint));
@@ -3002,7 +3002,7 @@ function watchPicker(cams, w) {
     field('Activity name', activity, 'Shown on the Detections tab and in the activity log, for example Cooking, Laundry, Parked or Car passing.'),
     stayField,
     moveNote,
-    field('Ends after (seconds with nothing in the area)', endAfter, '10-3600. 120 = 2 minutes. The detection ends when nothing is in the area this long. The next one starts a new detection. Short: each passage is its own detection. Long: a short gap, like stepping out, stays one detection. Devices switch off by Switch off after, not by this.'),
+    field('Ends after (seconds with nothing in the area)', endAfter, '1-3600. 120 = 2 minutes. The detection ends when nothing is in the area this long. The AI checks the area every second, and the portal checks the end every 2 seconds: below 3 seconds, one missed check can end it. The next one starts a new detection. Short: each passage is its own detection. Long: a short gap, like stepping out, stays one detection. Devices switch off by Switch off after, not by this.'),
     alarmField);
   const sync = () => {
     areaPart.hidden = trigger.value === 'person';

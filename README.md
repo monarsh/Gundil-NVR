@@ -446,7 +446,7 @@ An automation can watch an area of the picture instead of the whole camera. In
   people or vehicles in the area at once (for example "2 persons"). The status
   line on the Automations page shows the activities now.
 - The activity ends when the area is empty for the rule's **Ends after** time
-  (default 120 seconds, 10-3600). Devices set to **On** go
+  (default 120 seconds, 1-3600). Devices set to **On** go
   off after the seconds set with nothing in the area. A vehicle parked all
   night keeps an On device on all night.
 - The pictures show the areas as dotted orange lines, vehicles in blue (thick

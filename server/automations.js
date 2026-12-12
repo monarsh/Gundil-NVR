@@ -17,7 +17,7 @@ const EPISODE_GAP_MS = 60 * 1000; // no person for this long ends an episode
 const OFF_RETRY_LOG_EVERY = 20; // failed switch-off attempts between log lines
 const OFF_RETRY_MS = 30 * 1000; // wait after a failed switch-off
 const AREA_GAP_MS = 2 * 60 * 1000; // default: nothing in the area for this long ends the activity
-// A rule's own "Ends after" (endAfterSec, 10-3600), else AREA_GAP_MS.
+// A rule's own "Ends after" (endAfterSec, 1-3600), else AREA_GAP_MS.
 const areaGap = (a) => (Number.isInteger(a.endAfterSec) && a.endAfterSec > 0 ? a.endAfterSec * 1000 : AREA_GAP_MS);
 const IN_AREA = 0.25; // part of a box that must lie in the area
 

@@ -515,3 +515,16 @@ test('area: alarm notification once per activity, person rules with alarm on, in
   await cars.auto.handleEvent({ cameraId: 'cam1', confidence: 0, vehicles: [[...car.slice(0, 5), 2, 1]] });
   assert.deepStrictEqual([cars.eps.length, cars.alarms.length], [1, 0]);
 });
+
+test('area: Ends after 1 s ends the activity 1 s after the area is empty', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const s = areaSetup({ motion: 'move', endAfterSec: 1 });
+  await s.auto.handleEvent({ cameraId: 'cam1', confidence: 0.9, persons: [atStove] });
+  t.mock.timers.tick(1000);
+  await s.auto.tick();
+  assert.strictEqual(s.auto.areasNow().length, 1, 'still running at 1 s');
+  t.mock.timers.tick(1000);
+  await s.auto.tick();
+  assert.strictEqual(s.auto.areasNow().length, 0);
+  assert.match(s.eps[0].actions.at(-1), /ended: no one in the area for 1 s/);
+});
