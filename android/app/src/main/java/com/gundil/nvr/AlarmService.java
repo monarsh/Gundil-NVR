@@ -11,8 +11,6 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.media.AudioAttributes;
-import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
@@ -45,7 +43,10 @@ import java.util.Date;
  * Preferences ("gundil"): alarmKey, alarmPhoneId, alarmSeq, alarmBoot, alarmStatus.
  */
 public class AlarmService extends Service {
-    static final String CH_ALARM = "alarm";
+    // The phone's notification sound (app 1.6.0-rc.2). A channel's sound cannot change once
+    // made, so this is a new channel; the old one ("alarm", the alarm clock sound) is deleted.
+    static final String CH_ALARM = "alarm-notification";
+    private static final String CH_ALARM_OLD = "alarm";
     static final String CH_WATCH = "alarm-watch";
     private static final int ID_WATCH = 1;
     private static final int ID_STOPPED = 2;
@@ -123,12 +124,11 @@ public class AlarmService extends Service {
     static void channels(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
+        nm.deleteNotificationChannel(CH_ALARM_OLD);
+        // The default notification sound and vibration (no setSound: the phone's own sound).
         NotificationChannel alarm = new NotificationChannel(CH_ALARM, "Alarms", NotificationManager.IMPORTANCE_HIGH);
         alarm.setDescription("A person moves in a marked area");
-        alarm.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
-                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
         alarm.enableVibration(true);
-        alarm.setVibrationPattern(new long[]{0, 600, 300, 600, 300, 600});
         alarm.enableLights(true);
         nm.createNotificationChannel(alarm);
         NotificationChannel watch = new NotificationChannel(CH_WATCH, "Waiting for alarms", NotificationManager.IMPORTANCE_MIN);
@@ -165,12 +165,11 @@ public class AlarmService extends Service {
                 .setContentTitle(title)
                 .setContentText(text)
                 .setAutoCancel(true)
-                .setCategory(Notification.CATEGORY_ALARM)
+                .setCategory(Notification.CATEGORY_EVENT)
                 .setContentIntent(openApp(c));
         if (Build.VERSION.SDK_INT < 26) {   // Android 7: no channels
             b.setPriority(Notification.PRIORITY_HIGH)
-                    .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), android.media.AudioManager.STREAM_ALARM)
-                    .setVibrate(new long[]{0, 600, 300, 600, 300, 600});
+                    .setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE | Notification.DEFAULT_LIGHTS);
         }
         if (picture != null) {
             b.setLargeIcon(picture);

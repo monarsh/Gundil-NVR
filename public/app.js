@@ -875,7 +875,7 @@ function alarmsDialog() {
   }
   const dlg = h('dialog', {}, h('form', { onsubmit: (e) => e.preventDefault() },
     h('h2', {}, 'Alarm notifications'),
-    h('p', { class: 'muted' }, 'The phone rings when a person moves in a marked area. An admin chooses the rules: Automations → an area rule for a person → Alarm notification. You get the alarms of the sites your account can see.'),
+    h('p', { class: 'muted' }, 'The phone shows a notification, with its notification sound, when a person moves in a marked area. An admin chooses the rules: Automations → an area rule for a person → Alarm notification. You get the alarms of the sites your account can see.'),
     status,
     h('h3', {}, 'Phones of your account'),
     list,
@@ -2881,7 +2881,7 @@ async function loadAutomationSection() {
             try { await api('POST', `/api/automations/${a.id}/enabled`, { enabled: box.checked }); a.enabled = box.checked; box.closest('tr').classList.toggle('rule-off', !box.checked); toast(box.checked ? 'Rule enabled.' : 'Rule disabled.', 'ok'); } catch (err) { box.checked = !box.checked; toast(err.message, 'err'); } finally { box.disabled = false; }
           } })),
           h('td', {}, h('div', {}, a.trigger === 'area' ? a.camera : `${a.camera}: person moves`), a.trigger === 'area' && h('div', { title: `${a.motion === 'move' ? `A ${a.object} moves in the area` : `A ${a.object} stays in the area for ${duration(a.stayAfterSec)}`}. Ends after ${duration(a.endAfterSec || 120)} with nothing in the area.` }, h('span', { class: 'chip info' }, `${a.activity}: ${a.object || 'person'}, ${a.motion === 'move' ? 'moving' : duration(a.stayAfterSec)}`), a.check && h('div', { class: 'muted', title: 'What the detector sent at the last check' }, h('small', {}, areaCheckText(a))))),
-          h('td', {}, a.alarm && h('div', {}, h('span', { class: 'chip warn', title: 'Rings the phones that turned on alarm notifications' }, 'Alarm notification')), (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: ${x.when === 'empty' ? 'Run when empty' : 'Run'}` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : x.action === 'offEmpty' ? 'Off when empty' : 'On'}`)) : a.alarm ? null : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
+          h('td', {}, a.alarm && h('div', {}, h('span', { class: 'chip warn', title: 'Sends a notification to the phones that turned on alarm notifications' }, 'Alarm notification')), (a.actions || []).length ? a.actions.map((x) => h('div', {}, x.type === 'scene' ? `Scene ${x.sceneName}: ${x.when === 'empty' ? 'Run when empty' : 'Run'}` : `${x.deviceName}: ${x.action === 'off' ? 'Off' : x.action === 'offEmpty' ? 'Off when empty' : 'On'}`)) : a.alarm ? null : Array.isArray(a.actions) ? h('span', { class: 'muted' }, 'Only records') : h('span', { class: 'chip warn' }, 'no device: Edit')),
           h('td', {}, h('div', {}, daysText(a.days)), h('div', { class: 'muted' }, hoursText(a))),
           h('td', {}, a.offAfterSec === 0 ? 'Never' : duration(a.offAfterSec)), h('td', {}, `${Math.round(a.minConfidence * 100)}%`),
           h('td', { class: 'actions' },
@@ -2994,7 +2994,7 @@ function watchPicker(cams, w) {
   const motoNote = h('small', { class: 'muted' }, 'Small things: for far ones choose Video for AI: Main stream, or AI model: Large.');
   const alarmField = h('label', { class: 'field' }, h('span', {}, 'Alarm notification'),
     h('span', { class: 'check-row' }, alarm, ' Send an alarm notification to phones'),
-    h('small', {}, 'Person only. Each detection of this rule, within its days and hours, rings the phones that turned on alarm notifications in the Gundil NVR app (menu: Alarm notifications).'));
+    h('small', {}, 'Person only. Each detection of this rule, within its days and hours, sends a notification to the phones that turned on alarm notifications in the Gundil NVR app (menu: Alarm notifications).'));
   const areaPart = h('div', { class: 'area-part' },
     object,
     motoNote,

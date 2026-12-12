@@ -489,8 +489,8 @@ portal does not switch it on: you do that.
 
 ### Alarm notifications
 
-The Android app rings like an alarm clock when a person moves in a marked
-area, with the camera's picture. It also rings when the app is closed and the
+The Android app shows a notification with the phone's notification sound when
+a person moves in a marked area, with the camera's picture. It also rings when the app is closed and the
 screen is off.
 
 Choose the rules (admin):
@@ -508,7 +508,8 @@ Turn them on or off on a phone (each account):
 1. In the app, left menu → **Alarm notifications** → **Turn on**.
 2. Allow notifications when Android asks.
 3. Tap **Battery: no limits** and allow it, so Android does not delay alarms.
-4. Tap **Test notification** to hear the sound.
+4. Tap **Test notification** to hear the sound. Change it in the phone
+   settings: Apps → Gundil NVR → Notifications → Alarms → Sound.
 5. **Turn off** stops the alarms on this phone. **Phones of your account**
    turns off the alarms of another phone, for example a lost one.
 
