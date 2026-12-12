@@ -43,3 +43,13 @@ test('alarms: the wait ends empty after its time; old alarms are dropped', async
   assert.strictEqual(al.find(6).camera, 'C5');
   assert.match(al.boot, /^[0-9a-f]{12}$/);
 });
+
+test('alarms: a phone that goes away stops waiting', async () => {
+  const al = create();
+  const p = al.wait(0, all, 60_000);
+  assert.strictEqual(al.waiting(), 1);
+  p.cancel();
+  assert.deepStrictEqual(await p, { seq: 0, alarms: [] });
+  assert.strictEqual(al.waiting(), 0);
+  al.wait(-1, all).cancel(); // an answer at once: cancel does nothing
+});

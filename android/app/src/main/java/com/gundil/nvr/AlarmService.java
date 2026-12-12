@@ -13,6 +13,8 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
@@ -29,8 +31,14 @@ import java.util.Date;
 
 /**
  * Alarm notifications. A foreground service asks the portal for alarms
- * (GET /api/alarms, a long poll of up to 25 s) with this phone's own key, and
- * shows each alarm as a notification with the alarm sound and the picture.
+ * (GET /api/alarms, a long poll of up to 10 min with a space every 110 s) with
+ * this phone's own key, and shows each alarm as a notification with the alarm
+ * sound and the picture.
+ *
+ * Power: one quiet connection; the radio wakes only for the space every 110 s
+ * and for alarms. With no network the service sleeps until Android reports one
+ * (no retries); a new network (Wi-Fi to mobile) reconnects at once. A short
+ * wake lock holds the CPU only while an alarm is shown.
  * The page turns it on and off (MainActivity.Bridge); it starts again after a
  * phone restart and after an app update (BootReceiver).
  *
@@ -42,13 +50,20 @@ public class AlarmService extends Service {
     private static final int ID_WATCH = 1;
     private static final int ID_STOPPED = 2;
     private static final int ID_TEST = 3;
-    private static final long MAX_BACKOFF_MS = 60_000;
+    private static final long MAX_BACKOFF_MS = 5 * 60_000;
+    private static final int WAIT_SEC = 600;          // the portal answers within 10 min
+    private static final int READ_TIMEOUT_MS = 170_000; // a space comes every 110 s: else the connection is dead
 
     private volatile boolean running;
     private Thread worker;
     private volatile HttpURLConnection current;
     private SharedPreferences prefs;
     private Trust trust;
+    private final Object netLock = new Object();
+    private volatile boolean networkUp = true;
+    private volatile boolean dropped;   // the connection was closed on purpose (network change)
+    private Network network;
+    private ConnectivityManager.NetworkCallback netCallback;
 
     // ---------- turning on and off (from the page) ----------
     static boolean isOn(Context c) { return prefs(c).getString("alarmKey", null) != null; }
@@ -88,10 +103,16 @@ public class AlarmService extends Service {
             o.put("status", p.getString("alarmStatus", ""));
             NotificationManager nm = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
             o.put("permission", Build.VERSION.SDK_INT < 24 || nm.areNotificationsEnabled());
-            if (Build.VERSION.SDK_INT >= 23) {
-                PowerManager pm = (PowerManager) c.getSystemService(POWER_SERVICE);
-                o.put("battery", pm.isIgnoringBatteryOptimizations(c.getPackageName()));
+            PowerManager pm = (PowerManager) c.getSystemService(POWER_SERVICE);
+            if (Build.VERSION.SDK_INT >= 23) o.put("battery", pm.isIgnoringBatteryOptimizations(c.getPackageName()));
+            o.put("powerSave", pm.isPowerSaveMode());
+            if (Build.VERSION.SDK_INT >= 28) {
+                android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(ACTIVITY_SERVICE);
+                o.put("restricted", am.isBackgroundRestricted());
             }
+            ConnectivityManager cm = (ConnectivityManager) c.getSystemService(CONNECTIVITY_SERVICE);
+            o.put("dataSaver", cm.getRestrictBackgroundStatus() == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED);
+            o.put("maker", Build.MANUFACTURER);
         } catch (Exception ignored) { }
         return o;
     }
@@ -172,6 +193,47 @@ public class AlarmService extends Service {
         Notification n = watchNotification("Connecting …");
         if (Build.VERSION.SDK_INT >= 34) startForeground(ID_WATCH, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(ID_WATCH, n);
+        watchNetwork();
+    }
+
+    // The default network: wait while there is none; reconnect when it changes.
+    private void watchNetwork() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        networkUp = cm.getActiveNetwork() != null;
+        netCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network n) {
+                boolean changed = network != null && !network.equals(n);
+                network = n;
+                networkUp = true;
+                if (changed) dropConnection();   // the old connection went over the old network
+                synchronized (netLock) { netLock.notifyAll(); }
+            }
+
+            @Override
+            public void onLost(Network n) {
+                if (network != null && !network.equals(n)) return;
+                network = null;
+                networkUp = false;
+                dropConnection();
+            }
+        };
+        try { cm.registerDefaultNetworkCallback(netCallback); } catch (Exception e) { netCallback = null; networkUp = true; }
+    }
+
+    private void dropConnection() {
+        HttpURLConnection c = current;
+        if (c == null) return;
+        dropped = true;
+        new Thread(c::disconnect).start();   // not on the callback thread
+    }
+
+    /** Sleeps up to ms; a new network ends the sleep early. False: the service stops. */
+    private boolean pause(long ms) {
+        synchronized (netLock) {
+            try { netLock.wait(ms); } catch (InterruptedException e) { return false; }
+        }
+        return running;
     }
 
     @Override
@@ -188,6 +250,10 @@ public class AlarmService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (netCallback != null) {
+            try { ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCallback); } catch (Exception ignored) { }
+        }
+        synchronized (netLock) { netLock.notifyAll(); }
         HttpURLConnection c = current;
         if (c != null) c.disconnect();
         if (worker != null) worker.interrupt();
@@ -209,13 +275,20 @@ public class AlarmService extends Service {
             String key = prefs.getString("alarmKey", null);
             String origin = prefs.getString("server", null);
             if (key == null || origin == null) { stopSelf(); return; }
+            if (!networkUp) {
+                connected = false;
+                status("Waiting for a network");
+                if (!pause(MAX_BACKOFF_MS)) return;   // wakes when a network comes
+                continue;
+            }
             long seq = prefs.getLong("alarmSeq", -1);
             String boot = prefs.getString("alarmBoot", "");
+            dropped = false;
             try {
-                String url = origin + "/api/alarms" + (seq >= 0 ? "?after=" + seq + "&boot=" + Uri.encode(boot) : "");
+                String url = origin + "/api/alarms?wait=" + WAIT_SEC + (seq >= 0 ? "&after=" + seq + "&boot=" + Uri.encode(boot) : "");
                 HttpURLConnection c = trust.open(url);
                 current = c;
-                c.setReadTimeout(45_000);
+                c.setReadTimeout(READ_TIMEOUT_MS);
                 c.setRequestProperty("Authorization", "Bearer " + key);
                 int code;
                 String body;
@@ -227,7 +300,14 @@ public class AlarmService extends Service {
                 if (code != 200) throw new Exception("HTTP " + code);
                 JSONObject r = new JSONObject(body);
                 JSONArray list = r.optJSONArray("alarms");
-                for (int i = 0; list != null && i < list.length(); i++) alarm(origin, key, list.getJSONObject(i));
+                if (list != null && list.length() > 0) {
+                    // Hold the CPU while the alarms are shown (picture download), at most 30 s.
+                    PowerManager.WakeLock wl = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "gundil:alarm");
+                    wl.acquire(30_000);
+                    try {
+                        for (int i = 0; i < list.length(); i++) alarm(origin, key, list.getJSONObject(i));
+                    } finally { if (wl.isHeld()) wl.release(); }
+                }
                 prefs.edit().putLong("alarmSeq", r.getLong("seq")).putString("alarmBoot", r.optString("boot", "")).apply();
                 if (!connected) status("Waiting for alarms (" + Uri.parse(origin).getHost() + ")");
                 connected = true;
@@ -235,8 +315,9 @@ public class AlarmService extends Service {
             } catch (Exception e) {
                 if (!running) return;
                 connected = false;
+                if (!networkUp || dropped) continue;   // the network went or changed: no retry wait
                 status("Cannot reach the portal: " + e.getMessage() + ". Trying again.");
-                try { Thread.sleep(backoff); } catch (InterruptedException ie) { return; }
+                if (!pause(backoff)) return;
                 backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
             }
         }

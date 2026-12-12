@@ -418,9 +418,22 @@ route('GET', '/api/alarms', 'public', async (req, res, { query }) => {
   const { user } = alarmPhone(req);
   let after = query.has('after') ? Number(query.get('after')) : -1;
   if (after >= 0 && query.get('boot') !== alarms.boot) after = 0; // the portal restarted
-  const out = await alarms.wait(after, alarmAllowed(user));
+  // wait=<seconds> (app 1.6.0+): a long wait with a space every BEAT_MS.
+  const waitSec = Number(query.get('wait'));
+  const long = Number.isInteger(waitSec) && waitSec > 0;
+  const pending = alarms.wait(after, alarmAllowed(user), long ? Math.min(waitSec * 1000, alarmsLib.MAX_WAIT_MS) : alarmsLib.WAIT_MS);
+  let beat = null;
+  if (long) {
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    beat = setInterval(() => res.write(' '), alarmsLib.BEAT_MS);
+  }
+  res.on('close', () => pending.cancel()); // the phone went away
+  const out = await pending;
+  clearInterval(beat);
   if (res.destroyed) return;
-  send(res, 200, { boot: alarms.boot, seq: out.seq, alarms: out.alarms.map(publicAlarm) });
+  const body = { boot: alarms.boot, seq: out.seq, alarms: out.alarms.map(publicAlarm) };
+  if (long) res.end(JSON.stringify(body));
+  else send(res, 200, body);
 });
 route('GET', '/api/alarms/:seq/snapshot', 'public', async (req, res, { params }) => {
   const { user } = alarmPhone(req);
@@ -1621,7 +1634,8 @@ route('DELETE', '/api/activity', 'admin', async (req, res, { user }) => {
 const tuya = require('./tuya');
 const detections = require('./detections');
 const makeAutomations = require('./automations');
-const alarms = require('./alarms').create();
+const alarmsLib = require('./alarms');
+const alarms = alarmsLib.create();
 
 let tuyaClient = null;
 function tuyaApi() {

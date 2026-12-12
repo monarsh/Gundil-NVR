@@ -303,6 +303,9 @@ public class MainActivity extends Activity {
         }
     }
 
+    // Split screen: the page stays visible next to another app, so it keeps running.
+    private boolean isInMultiWindow() { return Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode(); }
+
     private void destroyWeb() {
         if (web == null) return;
         root.removeView(web);
@@ -329,15 +332,36 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
 
+    // Power: in the background the page is hidden (WebView.onPause): its timers
+    // check document.hidden, and live video stops after 15 s (public/app.js).
+    // 30 s after the app leaves the screen, every JavaScript timer stops too.
+    private final android.os.Handler idle = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable pauseTimers = () -> { if (web != null) web.pauseTimers(); };
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        idle.removeCallbacks(pauseTimers);
+        if (web != null) web.resumeTimers();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        idle.postDelayed(pauseTimers, 30_000);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        if (web != null) web.onResume();
         updater.resume();
         if (web != null && origin != null) updater.startHourly(origin);
     }
 
     @Override
     protected void onDestroy() {
+        idle.removeCallbacksAndMessages(null);
         updater.close();
         super.onDestroy();
     }
@@ -345,6 +369,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        if (web != null && !isInMultiWindow()) web.onPause();
         updater.stopHourly();
         CookieManager.getInstance().flush();
     }
@@ -384,6 +409,16 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void alarmsTest() { AlarmService.showTest(MainActivity.this); }
+
+        /** The app's page in the phone settings: battery, background use, notifications. */
+        @JavascriptInterface
+        public void alarmsAppSettings() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                } catch (Exception ignored) { }
+            });
+        }
 
         /** Asks Android to let the alarm service run without battery limits. */
         @JavascriptInterface

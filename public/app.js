@@ -75,7 +75,18 @@ const liveOk = () => !!state.user && state.user.canLive !== false;
 
 // ---------- WebRTC player (WHEP) ----------
 // One RTCPeerConnection per tile. The browser only decodes; the server never
-// transcodes. Reconnects by itself with backoff.
+// transcodes. Reconnects by itself with backoff. Power: while the page is
+// hidden (another tab, the app in the background, the screen off) for
+// SLEEP_AFTER_MS, every player closes its stream; it starts again when the
+// page shows. Not while someone talks through a camera.
+const players = new Set();
+const SLEEP_AFTER_MS = 15000;
+let sleepTimer = null;
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(sleepTimer);
+  if (!document.hidden) { players.forEach((p) => p.wake()); return; }
+  sleepTimer = setTimeout(() => { if (document.hidden && !activeTalk) players.forEach((p) => p.sleep()); }, SLEEP_AFTER_MS);
+});
 class Player {
   constructor(cam, stream, onState) {
     this.cam = cam;
@@ -84,12 +95,28 @@ class Player {
     this.video = h('video', { autoplay: true, muted: true, playsInline: true });
     this.video.addEventListener('playing', () => this.set('live'));
     this.stopped = false;
+    this.asleep = false;
+    this.retry = 0;
+    players.add(this);
+    this.start();
+  }
+  // The page is hidden: no stream, no decoding.
+  sleep() {
+    if (this.stopped || this.asleep) return;
+    this.asleep = true;
+    clearTimeout(this.timer);
+    this.close();
+    this.set('connecting', 'Paused in the background');
+  }
+  wake() {
+    if (this.stopped || !this.asleep) return;
+    this.asleep = false;
     this.retry = 0;
     this.start();
   }
   set(s, msg) { if (!this.stopped) this.onState(s, msg || '', this); }
   async start() {
-    if (this.stopped) return;
+    if (this.stopped || this.asleep) return;
     this.set('connecting', 'Connecting…');
     const pc = (this.pc = new RTCPeerConnection());
     const media = new MediaStream();
@@ -134,7 +161,7 @@ class Player {
     }
   }
   fail(msg) {
-    if (this.stopped) return;
+    if (this.stopped || this.asleep) return;
     this.close();
     this.retry++;
     this.set('error', `${msg} — retrying`);
@@ -153,6 +180,7 @@ class Player {
   }
   stop() {
     this.stopped = true;
+    players.delete(this);
     clearTimeout(this.timer);
     this.close();
   }
@@ -803,7 +831,11 @@ function alarmsDialog() {
       h('p', {}, 'On this phone: ', st.on ? h('span', { class: 'chip ok' }, 'On') : h('span', { class: 'chip' }, 'Off'),
         st.on && h('span', { class: 'muted', style: 'margin-left:8px' }, st.status || '')),
       st.on && st.permission === false && h('div', { class: 'banner' }, 'Android blocks the notifications of this app. Allow them: Phone settings → Apps → Gundil NVR → Notifications.'),
-      st.on && st.battery === false && h('div', { class: 'banner' }, 'Battery saving can delay alarms. Tap "Battery: no limits" and allow it.'),
+      st.on && st.battery === false && h('div', { class: 'banner' }, 'Battery optimisation can delay alarms. Tap "Battery: no limits" and allow it.'),
+      st.on && st.restricted && h('div', { class: 'banner' }, 'Android stops this app in the background ("Restricted" battery use). Tap "App settings" → Battery → Unrestricted.'),
+      st.on && st.powerSave && h('div', { class: 'banner' }, 'Battery Saver is on. Alarms still come, but some phones delay them. Turn Battery Saver off for the fastest alarms.'),
+      st.on && st.dataSaver && h('div', { class: 'banner' }, 'Data Saver is on. Allow this app: App settings → Mobile data → Unrestricted data usage.'),
+      st.on && /xiaomi|redmi|poco|huawei|honor|oppo|realme|oneplus|vivo|samsung|meizu|asus/i.test(st.maker || '') && h('p', { class: 'muted small' }, `${st.maker.charAt(0).toUpperCase()}${st.maker.slice(1)} phones have their own battery limits. In App settings → Battery, choose "No restrictions" or "Unrestricted", and allow "Autostart" or "Run in background" where offered. On Samsung: Settings → Battery → Background usage limits → Never sleeping apps → add Gundil NVR.`),
       h('div', { class: 'form-actions', style: 'justify-content:flex-start;flex-wrap:wrap' },
         st.on
           ? btn('Turn off', 'danger', async () => {
@@ -819,7 +851,9 @@ function alarmsDialog() {
             await load();
           }),
         st.on && btn('Test notification', '', async () => { window.GundilApp.alarmsTest(); }),
-        st.on && st.battery === false && btn('Battery: no limits', '', async () => { window.GundilApp.alarmsBattery(); }))));
+        st.on && st.battery === false && btn('Battery: no limits', '', async () => { window.GundilApp.alarmsBattery(); }),
+        st.on && window.GundilApp.alarmsAppSettings && btn('App settings', '', async () => { window.GundilApp.alarmsAppSettings(); })),
+      st.on && h('p', { class: 'muted small' }, 'Power use: the phone keeps one quiet connection to the portal. It wakes the radio about every 2 minutes and for alarms, and waits without retries while there is no network.')));
   }
   async function load() {
     const phones = await api('GET', '/api/alarm-phones');

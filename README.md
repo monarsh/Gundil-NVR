@@ -223,6 +223,8 @@ portal and adds what a browser tab cannot do on a local address:
   This needs Android 11 or newer; on Android 7-10 the app signs in with the
   password only and hides the fingerprint buttons.
 - The microphone for talking through cameras; full-screen video.
+- Power: in the background, live video stops after 15 seconds and the page
+  stops after 30 seconds. Live video starts again when you open the app.
 - Alarm notifications (app 1.5.0 and newer): the phone rings when a person
   moves in a marked area. See [Alarm notifications](#alarm-notifications).
 
@@ -512,7 +514,19 @@ Turn them on or off on a phone (each account):
 
 The phone gets the alarms of the sites its account can see. While alarms are
 on, Android shows a quiet "Alarm notifications are on" notification: that
-keeps the app connected to the portal. When an admin changes the account's
+keeps the app connected to the portal.
+
+Power and battery saver (app 1.6.0 and newer):
+
+- The phone keeps one quiet connection to the portal. The radio wakes about
+  every 2 minutes and for alarms. With no network, the app waits for one and
+  does not retry; a new network (Wi-Fi to mobile data) reconnects at once.
+- **Alarm notifications** shows what can delay alarms: battery optimisation,
+  "Restricted" background use, Battery Saver, Data Saver, and the extra
+  battery limits of Samsung, Xiaomi, Huawei, Oppo, Vivo and other phones.
+  **App settings** opens the app's page in the phone settings.
+
+When an admin changes the account's
 password or role, deletes the account, or forgets its devices (**Users**), the
 alarms of that account stop; the phone shows "Alarm notifications stopped". The phone must reach the portal
 (the local network, a VPN or the public address).

@@ -147,6 +147,23 @@ errors (warnings for the trust code are known).
   - Page: left menu "Alarm notifications" (`alarmsDialog` in `public/app.js`).
   - Tests: `server/tests/alarms.test.js`, `alarm-api.test.js`, one in `automations.test.js`.
     Not tested on a real phone yet: the owner tests the pre-release.
+- **Power and battery saver (app 1.6.0-rc.1, versionCode 11; portal 1.20.0-rc.1; 2026-12-12).**
+  Owner's request: "make power management better and battery saver better".
+  - Portal: `GET /api/alarms?wait=<s>` (app 1.6+) waits up to 10 min (`MAX_WAIT_MS`), sends
+    the headers at once and a space every `BEAT_MS` (110 s; `ALARM_BEAT_MS` env for tests
+    only), then the JSON. No `wait` = 25 s as before (app 1.5.0). The wait is cancelled when
+    the phone closes the connection (`wait()` promise has `cancel()`).
+  - `AlarmService`: `wait=600`, read timeout 170 s (no space → dead connection). Default
+    network callback (`ACCESS_NETWORK_STATE`): no network → waits with no retries; network
+    change → drops the connection and reconnects at once (`dropped` flag, no backoff).
+    Backoff 2 s-5 min, woken early by a new network. Partial wake lock (30 s max) only while
+    alarms are shown. `state()` adds `powerSave`, `restricted` (Android 9+), `dataSaver`,
+    `maker`. Bridge: `alarmsAppSettings()` (the app's page in the phone settings).
+  - `MainActivity`: `web.onPause()` in `onPause` (not in split screen), `pauseTimers()` 30 s
+    after `onStop`, `resumeTimers()` in `onStart`.
+  - Page: `Player.sleep()/wake()`: 15 s after the page is hidden (and no talk), every player
+    closes its stream; it starts again when the page shows. Also in browsers (hidden tab).
+    The alarm dialog shows banners for each power limit and the phone maker hint.
 - **Fingerprint button (app 1.4, versionCode 8, 2026-12-07).** Owner's rule: show **Sign in
   with fingerprint** only in the app, and only when the phone has a fingerprint or face set up.
   `GundilApp.passkeysAvailable()` = Android 11+ and `Passkeys.hasBiometric()`
@@ -758,7 +775,7 @@ scripts/deploy.sh user@server
 
 Everything requested is done and pushed to `main`.
 
-**Portal releases:** newest production: `portal-v1.19.0` and `android-v1.5.0` (versionCode 10), 2026-12-11, owner asked. They conclude `portal-v1.19.0-rc.1` (pre-release channel, `releases.md`), `portal-v1.19.0-rc.2` and `android-v1.5.0-rc.1` (alarm notifications). No pre-release is open. Next work starts at `1.20.0-rc.1` (portal) and `1.6.0-rc.1` (app). Before: `portal-v1.18.0` is published (2026-12-10; GPU decoding retried after a failure, 60 s first wait). `portal-v1.17.0`: GPU memory per program, card decoder %. `portal-v1.16.0`: AI model GPU tile, ffmpeg messages on a GPU decoding failure. `portal-v1.15.0`: stream read GPU per camera. `portal-v1.14.0`: stream read CPU per camera, cameras watched only in their rules' hours. `portal-v1.13.0`: Detector CPU cores on the Automations page. `portal-v1.12.0`: GPU shrink. `portal-v1.11.0`: GPU video decoding. `portal-v1.10.0`: detector CPU and GPU on the dashboard. `portal-v1.9.0`: area AI every 1 s. `portal-v1.8.2`: Stays for from 1 s. `portal-v1.8.1`: rule name on detections, disabled rule ends its area. `portal-v1.8.0`: Ends after for area rules. `portal-v1.7.4`: parked car not moving. `portal-v1.7.3`: Enabled tick name. `portal-v1.7.2`: enable tick in the rules table. `portal-v1.7.1`: Copy a rule. `portal-v1.7.0`: no rule name, drag to reorder rules. `portal-v1.6.1`: rule hours All day / Day / Night / Choose hours. `portal-v1.6.0`: rule days (weekdays, weekend, chosen days). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
+**Portal releases:** newest production: `portal-v1.19.0` and `android-v1.5.0` (versionCode 10), 2026-12-11, owner asked. They conclude `portal-v1.19.0-rc.1` (pre-release channel, `releases.md`), `portal-v1.19.0-rc.2` and `android-v1.5.0-rc.1` (alarm notifications). Open pre-releases: `portal-v1.20.0-rc.1` and `android-v1.6.0-rc.1` (2026-12-12; power and battery saver). Next: `-rc.2`, or `1.20.0` / `1.6.0` when the owner asks for production. Before: `portal-v1.18.0` is published (2026-12-10; GPU decoding retried after a failure, 60 s first wait). `portal-v1.17.0`: GPU memory per program, card decoder %. `portal-v1.16.0`: AI model GPU tile, ffmpeg messages on a GPU decoding failure. `portal-v1.15.0`: stream read GPU per camera. `portal-v1.14.0`: stream read CPU per camera, cameras watched only in their rules' hours. `portal-v1.13.0`: Detector CPU cores on the Automations page. `portal-v1.12.0`: GPU shrink. `portal-v1.11.0`: GPU video decoding. `portal-v1.10.0`: detector CPU and GPU on the dashboard. `portal-v1.9.0`: area AI every 1 s. `portal-v1.8.2`: Stays for from 1 s. `portal-v1.8.1`: rule name on detections, disabled rule ends its area. `portal-v1.8.0`: Ends after for area rules. `portal-v1.7.4`: parked car not moving. `portal-v1.7.3`: Enabled tick name. `portal-v1.7.2`: enable tick in the rules table. `portal-v1.7.1`: Copy a rule. `portal-v1.7.0`: no rule name, drag to reorder rules. `portal-v1.6.1`: rule hours All day / Day / Night / Choose hours. `portal-v1.6.0`: rule days (weekdays, weekend, chosen days). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
 grouped log filter, area fix. 1.3.0 and 1.3.1 were never released.
 
 **Recorder releases:**

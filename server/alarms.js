@@ -12,7 +12,13 @@
 const crypto = require('crypto');
 
 const MAX_ALARMS = 50;
-const WAIT_MS = 25 * 1000;
+const WAIT_MS = 25 * 1000; // default wait (app 1.5.0)
+// App 1.6.0 and newer ask for a long wait (wait=<seconds>, at most MAX_WAIT_MS)
+// and get a space every BEAT_MS while they wait (the JSON follows). Fewer
+// requests wake the phone's radio less often, and the space keeps routers and
+// mobile networks from closing the quiet connection.
+const MAX_WAIT_MS = 10 * 60 * 1000;
+const BEAT_MS = Number(process.env.ALARM_BEAT_MS) || 110 * 1000; // ALARM_BEAT_MS: tests only
 const SNAPSHOT_MS = 60 * 60 * 1000; // a notification picture stays available this long
 
 function create({ now = () => Date.now() } = {}) {
@@ -36,12 +42,19 @@ function create({ now = () => Date.now() } = {}) {
 
   // The alarms after `after` that `allowed(alarm)` lets this phone see. Resolves
   // at once when there are some, else at the next allowed alarm or after waitMs.
+  // The promise has cancel(): the phone went away.
   function wait(after, allowed, waitMs = WAIT_MS) {
+    const p = waitFor(after, allowed, waitMs);
+    if (!p.cancel) p.cancel = () => {};
+    return p;
+  }
+  function waitFor(after, allowed, waitMs) {
     if (!Number.isInteger(after) || after < 0 || after > seq) return Promise.resolve({ seq, alarms: [] });
     const now1 = newer(after, allowed);
     if (now1.length || waitMs <= 0) return Promise.resolve({ seq, alarms: now1 });
-    return new Promise((resolve) => {
-      const w = {
+    let w;
+    const p = new Promise((resolve) => {
+      w = {
         done: () => {
           const got = newer(after, allowed);
           if (!got.length) return; // not for this phone: keep waiting
@@ -53,6 +66,8 @@ function create({ now = () => Date.now() } = {}) {
       w.cancel = () => finish([]);
       waiters.add(w);
     });
+    p.cancel = () => w.cancel();
+    return p;
   }
 
   // Server shutdown or a closed request: answer every waiting phone.
@@ -63,4 +78,4 @@ function create({ now = () => Date.now() } = {}) {
   return { boot, add, wait, find, cancelAll, snapshotAllowed, current: () => seq, waiting: () => waiters.size };
 }
 
-module.exports = { create, MAX_ALARMS, WAIT_MS };
+module.exports = { create, MAX_ALARMS, WAIT_MS, MAX_WAIT_MS, BEAT_MS };

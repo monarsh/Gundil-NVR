@@ -31,11 +31,11 @@ test('alarm notifications: phone key, long poll, picture, sites, turn off', asyn
   const rule = (id, cameraId, alarm) => ({ id, name: `Intruder ${id}`, cameraId, trigger: 'area', object: 'person', motion: 'move', activity: 'Intruder', zone, stayAfterSec: 0, endAfterSec: 120, actions: [], days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '00:00', offAfterSec: 300, minConfidence: 0.5, enabled: true, alarm });
   fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify({
     groups: [{ id: 'g1', name: 'Home' }, { id: 'g2', name: 'Shop' }],
-    cameras: [{ id: 'c1', groupId: 'g1', name: 'Gate', url: 'rtsp://cam/1' }, { id: 'c2', groupId: 'g2', name: 'Door', url: 'rtsp://cam/2' }],
+    cameras: [{ id: 'c1', groupId: 'g1', name: 'Gate', url: 'rtsp://cam/1' }, { id: 'c2', groupId: 'g2', name: 'Door', url: 'rtsp://cam/2' }, { id: 'c3', groupId: 'g1', name: 'Garage', url: 'rtsp://cam/3' }],
     detection: { enabled: true },
-    automations: [rule('r1', 'c1', true), rule('r2', 'c2', true)],
+    automations: [rule('r1', 'c1', true), rule('r2', 'c2', true), rule('r3', 'c3', true)],
   }));
-  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'index.js')], { env: { ...process.env, PORT: String(PORT), DATA_DIR: dir, ADMIN_PASSWORD: 'firstpass1', HTTP_BIND: '127.0.0.1', DETECTOR_TOKEN: TOKEN }, stdio: 'ignore' });
+  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'index.js')], { env: { ...process.env, PORT: String(PORT), DATA_DIR: dir, ADMIN_PASSWORD: 'firstpass1', HTTP_BIND: '127.0.0.1', DETECTOR_TOKEN: TOKEN, ALARM_BEAT_MS: '100' }, stdio: 'ignore' });
   t.after(() => { srv.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
   for (let i = 0; i < 50; i++) { try { await fetch(B + '/api/login/info'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
 
@@ -80,6 +80,17 @@ test('alarm notifications: phone key, long poll, picture, sites, turn off', asyn
   assert.strictEqual((await call('GET', '/api/alarms/2/snapshot', { key: vphone.body.key })).status, 404);
   // Another boot (the portal restarted): every alarm of this start.
   assert.strictEqual((await call('GET', '/api/alarms?after=7&boot=old', { key: phone.body.key })).body.alarms.length, 2);
+
+  // A long wait (app 1.6.0+): spaces while it waits, then the JSON.
+  const longWait = fetch(`${B}/api/alarms?after=2&boot=${boot}&wait=600`, { headers: { authorization: `Bearer ${phone.body.key}` } });
+  await new Promise((r) => setTimeout(r, 350));
+  assert.strictEqual((await event('c1')).status, 200); // the Gate activity still runs: no new alarm
+  const third = await fetch(`${B}/api/internal/detector/events`, { method: 'POST', headers: { 'x-requested-with': 'camwall', 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ cameraId: 'c3', confidence: 0.9, persons: [[0.6, 0.3, 0.8, 0.9, 0.9, 1]] }) });
+  assert.strictEqual(third.status, 200);
+  const lw = await longWait;
+  const text = await lw.text();
+  assert.match(text, /^ {2,}\{/, 'spaces before the JSON');
+  assert.deepStrictEqual(JSON.parse(text).alarms.map((a) => a.camera), ['Garage']);
 
   // The phone turns its alarms off: its key stops working.
   assert.strictEqual((await call('DELETE', '/api/alarms/phone', { key: phone.body.key })).status, 200);
