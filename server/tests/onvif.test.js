@@ -10,7 +10,8 @@ const { Camera, withLogin, fromRtsp } = require('../onvif');
 const USER = 'camuser';
 const PASS = 'cam pass&1';
 
-function fakeCamera({ relative = false } = {}) {
+// zoom: 'none' (no lens, like a Tapo C200), 'continuous' or 'relative'.
+function fakeCamera({ relative = false, zoom = 'none' } = {}) {
   const calls = [];
   const server = http.createServer((req, res) => {
     let body = '';
@@ -50,11 +51,13 @@ function fakeCamera({ relative = false } = {}) {
           return reply(200, `<trt:GetStreamUriResponse><trt:MediaUri><tt:Uri>rtsp://192.168.1.20:554/stream${n}</tt:Uri></trt:MediaUri></trt:GetStreamUriResponse>`);
         }
         case 'tptz:RelativeMove':
-          if (relative) return reply(200, '<tptz:RelativeMoveResponse/>');
+          if (body.includes('<tt:Zoom') && zoom === 'relative') return reply(200, '<tptz:RelativeMoveResponse/>');
+          if (relative && !body.includes('<tt:Zoom')) return reply(200, '<tptz:RelativeMoveResponse/>');
           return reply(500, '<env:Fault><env:Reason><env:Text xml:lang="en">Optional Action Not Implemented</env:Text></env:Reason></env:Fault>');
         case 'tds:GetDeviceInformation':
           return reply(200, '<tds:GetDeviceInformationResponse><tds:Manufacturer>tp-link</tds:Manufacturer><tds:Model>C200</tds:Model></tds:GetDeviceInformationResponse>');
         case 'tptz:ContinuousMove':
+          if (body.includes('<tt:Zoom') && zoom === 'none') return reply(500, '<env:Fault><env:Reason><env:Text xml:lang="en">No zoom</env:Text></env:Reason></env:Fault>');
           return reply(200, '<tptz:ContinuousMoveResponse/>');
         case 'tptz:Stop':
           return reply(200, '<tptz:StopResponse/>');
@@ -131,4 +134,33 @@ test('login put into the stream URL, and taken from the RTSP URL', () => {
   const url = withLogin('rtsp://192.168.1.20:554/stream1', login);
   assert.strictEqual(new URL(url).hostname, '10.0.0.5');
   assert.deepStrictEqual(fromRtsp(url), login);
+});
+
+test('optical zoom: RelativeMove, ContinuousMove + Stop, or no zoom lens', async () => {
+  const rel = await fakeCamera({ zoom: 'relative' });
+  try {
+    const cam = new Camera({ host: '127.0.0.1', port: rel.port, username: USER, password: PASS });
+    await cam.zoom(1);
+    const z = rel.calls.filter((c) => c.op.startsWith('tptz:'));
+    assert.deepStrictEqual(z.map((c) => c.op), ['tptz:RelativeMove']);
+    assert.match(z[0].body, /<tt:Zoom x="0.1"\/>/);
+  } finally { rel.server.close(); }
+  const cont = await fakeCamera({ zoom: 'continuous' });
+  try {
+    const cam = new Camera({ host: '127.0.0.1', port: cont.port, username: USER, password: PASS });
+    await cam.zoom(-1);
+    const z = cont.calls.filter((c) => c.op.startsWith('tptz:'));
+    assert.deepStrictEqual(z.map((c) => c.op), ['tptz:RelativeMove', 'tptz:ContinuousMove', 'tptz:Stop']);
+    assert.match(z[1].body, /<tt:Zoom x="-0.5"\/>/);
+    assert.match(z[2].body, /<tptz:Zoom>true<\/tptz:Zoom>/);
+  } finally { cont.server.close(); }
+  const none = await fakeCamera();
+  try {
+    const cam = new Camera({ host: '127.0.0.1', port: none.port, username: USER, password: PASS });
+    await assert.rejects(cam.zoom(1), /no optical zoom/);
+    const n = none.calls.length;
+    await assert.rejects(cam.zoom(1), /no optical zoom/);
+    assert.strictEqual(none.calls.length, n, 'not asked again');
+    await cam.move(1, 0); // pan & tilt still works
+  } finally { none.server.close(); }
 });

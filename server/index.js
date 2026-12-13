@@ -882,10 +882,13 @@ route('POST', '/api/cameras/:id/ptz', 'user', async (req, res, { user, params })
   const cam = cameraFor(user, params.id);
   if (!cam.ptz) throw new HttpError(409, 'Pan & tilt is off for this camera');
   const body = await readJson(req);
-  const x = Number(body.x), y = Number(body.y);
-  if (![x, y].every((n) => [-1, 0, 1].includes(n)) || (!x && !y)) throw new HttpError(400, 'Bad direction');
+  // { zoom: 1 | -1 }: optical zoom in or out; else { x, y }: pan & tilt.
+  const zoom = body.zoom === undefined ? 0 : Number(body.zoom);
+  const x = Number(body.x || 0), y = Number(body.y || 0);
+  if (zoom ? ![1, -1].includes(zoom) : ![x, y].every((n) => [-1, 0, 1].includes(n)) || (!x && !y)) throw new HttpError(400, 'Bad direction');
   try {
-    await onvif.forCamera(cam).move(x, y);
+    if (zoom) await onvif.forCamera(cam).zoom(zoom);
+    else await onvif.forCamera(cam).move(x, y);
   } catch (e) {
     throw new HttpError(502, e instanceof onvif.OnvifError ? e.message : 'The camera did not answer');
   }

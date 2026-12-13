@@ -13,6 +13,7 @@ const MAX_ANSWER = 1024 * 1024;
 const STEP = 0.1; // one press: pan/tilt step in the camera's -1..1 range
 const SPEED = 0.5; // ContinuousMove speed when the camera refuses RelativeMove
 const MOVE_MS = 300; // ContinuousMove time before Stop
+const ZOOM_STEP = 0.1; // one press: optical zoom step in the camera's 0..1 range
 
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const between = (s, a, b) => {
@@ -208,6 +209,40 @@ class Camera {
     await this.call(this.ptzUrl, `<tptz:ContinuousMove>${tok}<tptz:Velocity><tt:PanTilt x="${x * SPEED}" y="${y * SPEED}"/></tptz:Velocity></tptz:ContinuousMove>`);
     await new Promise((r) => setTimeout(r, MOVE_MS));
     await this.call(this.ptzUrl, `<tptz:Stop>${tok}<tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>false</tptz:Zoom></tptz:Stop>`);
+  }
+
+  // Optical zoom, one step: z +1 in, -1 out. Cameras without a zoom lens
+  // (most Tapo models) refuse it: then "This camera has no optical zoom".
+  zoom(z) {
+    const run = this.queue.then(() => this.zoomNow(z));
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  async zoomNow(z) {
+    await this.connect();
+    if (!this.ptzUrl || this.noZoom) throw new OnvifError('This camera has no optical zoom');
+    const profile = (this.profiles.find((p) => p.ptz) || this.profiles[0]).token;
+    const tok = `<tptz:ProfileToken>${xml(profile)}</tptz:ProfileToken>`;
+    const login = (e) => !(e instanceof OnvifError) || /username or password|did not answer|not reachable|refused the connection/.test(e.message);
+    if (!this.continuousZoom) {
+      try {
+        await this.call(this.ptzUrl, `<tptz:RelativeMove>${tok}<tptz:Translation><tt:Zoom x="${z * ZOOM_STEP}"/></tptz:Translation></tptz:RelativeMove>`);
+        return;
+      } catch (e) {
+        if (login(e)) throw e;
+        this.continuousZoom = true;
+      }
+    }
+    try {
+      await this.call(this.ptzUrl, `<tptz:ContinuousMove>${tok}<tptz:Velocity><tt:Zoom x="${z * SPEED}"/></tptz:Velocity></tptz:ContinuousMove>`);
+      await new Promise((r) => setTimeout(r, MOVE_MS));
+      await this.call(this.ptzUrl, `<tptz:Stop>${tok}<tptz:PanTilt>false</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>`);
+    } catch (e) {
+      if (login(e)) throw e;
+      this.noZoom = true;
+      throw new OnvifError('This camera has no optical zoom');
+    }
   }
 }
 

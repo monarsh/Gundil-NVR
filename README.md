@@ -687,6 +687,23 @@ Set this in the camera's own encoder settings. H.264 B-frames should be off
 sub-stream URL: 16 full-resolution streams are heavy for the *viewer's*
 browser and network.
 
+### Zoom
+
+Every camera tile has a digital zoom, 1× to 8×:
+
+- Fingers: pinch with two fingers to zoom in or out. Drag with one finger to
+  move a zoomed picture.
+- Mouse: turn the wheel over the picture to zoom at the pointer. Drag to move
+  a zoomed picture.
+- Buttons: the magnifier opens **−**, **+** and **1×** (no zoom).
+
+The digital zoom enlarges the picture in the browser; the camera does not
+change. For a sharper zoomed picture, use the main stream (1×1 layout).
+
+Cameras with pan & tilt and a zoom lens also zoom optically: in the pan &
+tilt buttons, **Lens −** and **Lens +**. A camera without a zoom lens (most
+Tapo models) says "This camera has no optical zoom" and hides those buttons.
+
 ### ONVIF: find streams, sound, pan & tilt (Tapo and others)
 
 - **Find streams.** In **Add camera** or **Edit camera**, fill in **Find with

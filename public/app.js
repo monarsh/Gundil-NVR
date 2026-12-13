@@ -266,6 +266,97 @@ class Talk {
   }
 }
 
+// Digital zoom of a tile's picture, for every camera: mouse wheel, two-finger
+// pinch, or the zoom buttons; drag to move a zoomed picture. 1x-8x, in the
+// browser only (the camera and its stream do not change).
+const MAX_ZOOM = 8;
+function digitalZoom(box, video, onChange) {
+  let s = 1; let tx = 0; let ty = 0;
+  const pts = new Map();
+  let pinch = 0; let start = null; let moved = false;
+  const apply = () => {
+    const w = box.clientWidth; const hh = box.clientHeight;
+    s = Math.min(MAX_ZOOM, Math.max(1, s));
+    if (s === 1) { tx = 0; ty = 0; }
+    tx = Math.min(0, Math.max(w * (1 - s), tx));
+    ty = Math.min(0, Math.max(hh * (1 - s), ty));
+    video.style.transform = s === 1 ? '' : `translate(${tx}px, ${ty}px) scale(${s})`;
+    box.classList.toggle('zoomed', s > 1);
+    onChange(s);
+  };
+  // Zoom by f around the point (px, py) of the tile: that point stays put.
+  const zoomAt = (f, px, py) => {
+    const s2 = Math.min(MAX_ZOOM, Math.max(1, s * f));
+    tx = px - ((px - tx) * s2) / s;
+    ty = py - ((py - ty) * s2) / s;
+    s = s2;
+    apply();
+  };
+  const at = (e) => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const onControl = (e) => !!e.target.closest('button, .ptz-pad, .zoom-pad, .tools');
+  box.addEventListener('wheel', (e) => {
+    if (onControl(e)) return;
+    e.preventDefault();
+    const [x, y] = at(e);
+    zoomAt(Math.exp(-e.deltaY * 0.0015), x, y);
+  }, { passive: false });
+  box.addEventListener('pointerdown', (e) => {
+    if (onControl(e)) return;
+    pts.set(e.pointerId, at(e));
+    if (pts.size === 1) { start = at(e); moved = false; }
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); }
+  });
+  box.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    const prev = pts.get(e.pointerId); const cur = at(e);
+    pts.set(e.pointerId, cur);
+    if (pts.size >= 2) {
+      const [a, b] = [...pts.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (pinch > 0 && d > 0) zoomAt(d / pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+      pinch = d;
+      moved = true;
+      return;
+    }
+    if (s > 1) {
+      tx += cur[0] - prev[0]; ty += cur[1] - prev[1];
+      if (start && Math.hypot(cur[0] - start[0], cur[1] - start[1]) > 6) moved = true;
+      apply();
+    }
+  });
+  const up = (e) => {
+    pts.delete(e.pointerId);
+    if (pts.size < 2) pinch = 0;
+    if (!pts.size) setTimeout(() => { moved = false; }, 0); // after this gesture's click
+  };
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) box.addEventListener(ev, up);
+  // A drag or a pinch is not a click or a double-click (the wall's focus).
+  const swallow = (e) => { if (moved && !onControl(e)) { e.stopPropagation(); e.preventDefault(); } };
+  box.addEventListener('click', swallow, true);
+  box.addEventListener('dblclick', swallow, true);
+  if (window.ResizeObserver) new ResizeObserver(() => { if (s > 1) apply(); }).observe(box);
+  return {
+    by: (f) => zoomAt(f, box.clientWidth / 2, box.clientHeight / 2),
+    reset: () => { s = 1; apply(); },
+  };
+}
+
+// The zoom buttons of a tile: digital zoom, and the camera's optical zoom
+// (pan & tilt cameras with a zoom lens).
+function zoomPad(zoom) {
+  const level = h('span', { class: 'zoom-level' }, '1×');
+  const b = (label, title, fn) => {
+    const x = h('button', { class: 'ptz-btn', type: 'button', title, 'aria-label': title }, label);
+    x.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+    x.addEventListener('dblclick', (e) => e.stopPropagation());
+    return x;
+  };
+  const pad = h('div', { class: 'zoom-pad', hidden: true },
+    b('−', 'Zoom out', () => zoom().by(1 / 1.5)), level, b('+', 'Zoom in', () => zoom().by(1.5)), b('1×', 'No zoom', () => zoom().reset()));
+  pad.addEventListener('dblclick', (e) => e.stopPropagation());
+  return { pad, show: (s) => { level.textContent = `${s < 10 ? s.toFixed(1) : Math.round(s)}×`; } };
+}
+
 // A tile = video + name + status + mute button. Returns {el, player}.
 function makeTile(cam, stream, extraTools) {
   const dot = h('span', { class: 'dot connecting' });
@@ -317,7 +408,21 @@ function makeTile(cam, stream, extraTools) {
       }
     });
   }
-  const tools = h('div', { class: 'tools' }, mute, talkBtn, ptzBtn, extraTools || []);
+  // Zoom: the magnifier opens the zoom buttons; the wheel and a pinch work at any time.
+  let zoom = null;
+  const zp = zoomPad(() => zoom);
+  const zoomBtn = h('button', { class: 'btn small', type: 'button', title: 'Zoom', 'aria-label': 'Zoom', 'aria-pressed': 'false' });
+  zoomBtn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M10.5 7.5v6M7.5 10.5h6"/></svg>';
+  let padOpen = false;
+  const syncZoom = (s) => {
+    zp.show(s);
+    zp.pad.hidden = !padOpen && s <= 1;
+    zoomBtn.classList.toggle('mute-on', padOpen);
+    zoomBtn.setAttribute('aria-pressed', String(padOpen));
+  };
+  zoomBtn.addEventListener('click', (e) => { e.stopPropagation(); padOpen = !padOpen; syncZoom(Number((zp.pad.querySelector('.zoom-level').textContent || '1').replace('×', '')) || 1); });
+  zoomBtn.addEventListener('dblclick', (e) => e.stopPropagation());
+  const tools = h('div', { class: 'tools' }, mute, talkBtn, zoomBtn, ptzBtn, extraTools || []);
   const player = new Player(cam, stream, (s, msg, p) => {
     dot.className = 'dot ' + s;
     note.textContent = msg;
@@ -331,7 +436,8 @@ function makeTile(cam, stream, extraTools) {
     document.querySelectorAll('.tile .tools .mute-on').forEach((b) => { b.textContent = '🔇'; b.classList.remove('mute-on'); b.parentNode.classList.remove('keep'); });
     if (unmute) { player.video.muted = false; mute.textContent = '🔊'; mute.classList.add('mute-on'); tools.classList.add('keep'); }
   });
-  const el = h('div', { class: 'tile' }, player.video, h('div', { class: 'label' }, dot, h('b', {}, cam.name)), tools, note, pad);
+  const el = h('div', { class: 'tile' }, player.video, h('div', { class: 'label' }, dot, h('b', {}, cam.name)), tools, note, zp.pad, pad);
+  zoom = digitalZoom(el, player.video, syncZoom);
   // Leaving the page or the tile ends the talk.
   const stopPlayer = player.stop.bind(player);
   player.stop = () => { if (talk) talk.stop(true); stopPlayer(); };
@@ -344,38 +450,44 @@ function panTiltPad(cam) {
   const msg = h('div', { class: 'ptz-msg', role: 'status' });
   let busy = false;
   let hold = null;
-  async function step(x, y) {
+  async function step(x, y, z) {
     if (busy) return;
     busy = true;
     try {
-      await api('POST', `/api/cameras/${cam.id}/ptz`, { x, y });
+      await api('POST', `/api/cameras/${cam.id}/ptz`, z ? { zoom: z } : { x, y });
       msg.textContent = '';
     } catch (e) {
       msg.textContent = e.message;
       stop();
+      // No zoom lens: hide the camera zoom buttons; the digital zoom stays.
+      if (z && /no optical zoom/.test(e.message)) { lens.hidden = true; msg.textContent = 'This camera has no optical zoom. Use the magnifier for digital zoom.'; }
     } finally { busy = false; }
   }
   function stop() { clearInterval(hold); hold = null; }
-  const dirBtn = (cls, label, x, y, arrow) => {
+  const dirBtn = (cls, label, x, y, arrow, z = 0) => {
     const b = h('button', { class: `ptz-btn ${cls}`, type: 'button', title: label, 'aria-label': label }, arrow);
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
       stop();
-      step(x, y);
-      hold = setInterval(() => step(x, y), 600);
+      step(x, y, z);
+      hold = setInterval(() => step(x, y, z), 600);
     });
     for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, stop);
     // Keyboard: Enter or Space gives one step.
-    b.addEventListener('click', (e) => { e.stopPropagation(); if (e.detail === 0) step(x, y); });
+    b.addEventListener('click', (e) => { e.stopPropagation(); if (e.detail === 0) step(x, y, z); });
     return b;
   };
+  // The camera's own (optical) zoom.
+  const lens = h('div', { class: 'ptz-zoom' },
+    dirBtn('', 'Camera zoom out', 0, 0, '−', -1), h('span', { class: 'zoom-level' }, 'Lens'), dirBtn('', 'Camera zoom in', 0, 0, '+', 1));
   const pad = h('div', { class: 'ptz-pad', hidden: true },
     h('div', { class: 'ptz-cross' },
       dirBtn('up', 'Tilt up', 0, 1, '▲'),
       dirBtn('left', 'Pan left', -1, 0, '◀'),
       dirBtn('right', 'Pan right', 1, 0, '▶'),
       dirBtn('down', 'Tilt down', 0, -1, '▼')),
+    lens,
     msg);
   pad.addEventListener('dblclick', (e) => e.stopPropagation());
   return pad;

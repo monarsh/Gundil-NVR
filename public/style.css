@@ -505,3 +505,14 @@ dialog.area-wide { width: min(1280px, calc(100vw - 24px)); max-height: calc(100v
 .enable-cell input { width: 18px; height: 18px; cursor: pointer; accent-color: var(--accent); }
 .rule-rows tr.rule-off td:not(.drag-cell):not(.enable-cell):not(.actions) { opacity: 0.45; }
 .check-row { display: flex; align-items: center; gap: 0.5em; }
+
+/* Digital zoom: the picture scales inside its tile. The tile takes every
+   finger: two fingers pinch to zoom, one finger drags a zoomed picture. */
+.tile video { transform-origin: 0 0; }
+.tile:not(.blank) { touch-action: none; }
+.tile.zoomed video { cursor: grab; }
+.zoom-pad, .ptz-zoom { display: flex; align-items: center; gap: 2px; }
+.zoom-pad { position: absolute; left: 10px; bottom: 10px; }
+.zoom-pad[hidden], .ptz-zoom[hidden] { display: none; }
+.zoom-pad .ptz-btn, .ptz-zoom .ptz-btn { width: 34px; height: 34px; }
+.zoom-level { min-width: 44px; text-align: center; font-size: 12px; font-weight: 600; background: rgba(30, 30, 29, 0.85); padding: 4px 6px; border-radius: 6px; }
