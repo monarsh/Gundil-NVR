@@ -506,10 +506,12 @@ dialog.area-wide { width: min(1280px, calc(100vw - 24px)); max-height: calc(100v
 .rule-rows tr.rule-off td:not(.drag-cell):not(.enable-cell):not(.actions) { opacity: 0.45; }
 .check-row { display: flex; align-items: center; gap: 0.5em; }
 
-/* Digital zoom: the picture scales inside its tile. The tile takes every
-   finger: two fingers pinch to zoom, one finger drags a zoomed picture. */
+/* Digital zoom: the picture scales inside its tile. Two fingers pinch to
+   zoom, one finger drags a zoomed picture. */
 .tile video { transform-origin: 0 0; }
-.tile:not(.blank) { touch-action: none; }
+/* One finger scrolls the page; a zoomed tile takes the drag to move the picture. */
+.tile:not(.blank) { touch-action: pan-x pan-y; }
+.tile.zoomed { touch-action: none; }
 .tile.zoomed video { cursor: grab; }
 .zoom-pad, .ptz-zoom { display: flex; align-items: center; gap: 2px; }
 .zoom-pad { position: absolute; left: 10px; bottom: 10px; }

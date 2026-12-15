@@ -324,6 +324,8 @@ function digitalZoom(box, video, onChange) {
     const [x, y] = at(e);
     zoomAt(Math.exp(-e.deltaY * 0.0015), x, y);
   }, { passive: false });
+  // Two fingers pinch the tile, not the page: no scroll while two fingers touch it.
+  box.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
   box.addEventListener('pointerdown', (e) => {
     if (onControl(e)) return;
     pts.set(e.pointerId, at(e));
