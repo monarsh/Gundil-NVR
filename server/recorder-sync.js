@@ -14,6 +14,8 @@ module.exports = function makeSync({ db, store, recorders, hasSite, onChange }) 
   const timers = new Map();    // recorder id -> pending debounce
   const running = new Map();   // recorder id -> promise of the sync in progress
 
+  // The sub-stream when chosen and the camera has one; else the main stream.
+  const recordUrl = (c) => (c.recordStream === 'sub' && c.subUrl ? c.subUrl : c.url);
   const transport = () => (db.settings.rtspTransport === 'udp' ? 'udp' : 'tcp');
   const wanted = (r) => db.cameras
     .filter((c) => c.groupId === r.groupId && c.record !== false)
@@ -50,7 +52,7 @@ module.exports = function makeSync({ db, store, recorders, hasSite, onChange }) 
       }
       // 2. Add or update the site's cameras.
       for (const cam of want) {
-        const body = { name: cam.name.slice(0, 60), url: cam.url, transport: transport(), enabled: cam.enabled !== false };
+        const body = { name: cam.name.slice(0, 60), url: recordUrl(cam), transport: transport(), enabled: cam.enabled !== false };
         let rc = map[cam.id] ? byId.get(map[cam.id]) : null;
         if (!rc) {
           const taken = mappedRec();

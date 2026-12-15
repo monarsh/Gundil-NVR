@@ -683,9 +683,24 @@ over WebRTC:
 | Audio | G.711 (PCMU/PCMA), Opus, G.722 | AAC: the video plays without sound |
 
 Set this in the camera's own encoder settings. H.264 B-frames should be off
-(most cameras never use them). For 3x2 and larger grids, give each camera a
-sub-stream URL: 16 full-resolution streams are heavy for the *viewer's*
-browser and network.
+(most cameras never use them). Give each camera a sub-stream URL: it cuts
+network and VPN bandwidth (see Bandwidth).
+
+### Bandwidth
+
+- **Connect on demand** (Settings, on by default): the portal pulls a camera
+  only while someone watches it or the detector needs it.
+- **Live quality** (Live View toolbar, kept on each device):
+  - *Quality: auto*: the sub-stream in grids of 2 or more cameras, and on a
+    metered or data-saver connection. Single view uses the main stream. A
+    tile zoomed to 2x or more changes to the main stream.
+  - *Data saver*: the sub-stream always. Use it over a VPN or mobile data.
+  - *Best quality*: the main stream always.
+- **Recorded stream** (camera Edit, admins): the site's recorder records the
+  main stream or the sub-stream. The sub-stream uses less local network
+  bandwidth and less disk, but the recordings are less sharp.
+- A camera without a sub-stream URL always uses the main stream.
+- Live view stops 15 s after the page goes to the background.
 
 ### Zoom
 

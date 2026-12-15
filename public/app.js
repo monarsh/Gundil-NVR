@@ -66,6 +66,20 @@ const prefs = {
   set(k, v) { try { localStorage.setItem('camwall.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
 
+// Live quality on this device: auto | saver | best. Auto uses the sub-stream
+// in grids and on a metered or data-saver connection, and the main stream in
+// single view. Data saver always uses the sub-stream. Best always uses the main stream.
+const liveQuality = () => prefs.get('liveQuality', 'auto');
+function liveStream(cam, single) {
+  if (!cam.hasSub) return 'main';
+  const q = liveQuality();
+  if (q === 'best') return 'main';
+  if (q === 'saver') return 'sub';
+  const c = navigator.connection;
+  if (c && (c.saveData || c.type === 'cellular')) return 'sub';
+  return single ? 'main' : 'sub';
+}
+
 const state = { user: null, settings: {}, layouts: [], maxCams: 64, branding: { custom: false, customIcon: false, showName: true, v: 0 } };
 const root = document.getElementById('app');
 let cleanup = null; // teardown for the current page (stop players, timers)
@@ -115,6 +129,16 @@ class Player {
     this.start();
   }
   set(s, msg) { if (!this.stopped) this.onState(s, msg || '', this); }
+  // Change to the other stream of the camera (sub <-> main).
+  setStream(stream) {
+    if (stream === this.stream) return;
+    this.stream = stream;
+    if (this.stopped || this.asleep) return;
+    clearTimeout(this.timer);
+    this.close();
+    this.retry = 0;
+    this.start();
+  }
   async start() {
     if (this.stopped || this.asleep) return;
     this.set('connecting', 'Connecting…');
@@ -416,6 +440,12 @@ function makeTile(cam, stream, extraTools) {
   let padOpen = false;
   const syncZoom = (s) => {
     zp.show(s);
+    // Auto quality: a sub-stream tile changes to the sharper main stream at
+    // zoom 2x and more, and back to the sub-stream at 1x.
+    if (stream === 'sub' && liveQuality() === 'auto' && player) {
+      if (s >= 2) player.setStream('main');
+      else if (s <= 1) player.setStream('sub');
+    }
     zp.pad.hidden = !padOpen && s <= 1;
     zoomBtn.classList.toggle('mute-on', padOpen);
     zoomBtn.setAttribute('aria-pressed', String(padOpen));
@@ -1209,6 +1239,8 @@ async function liveView(main) {
     groups.map((g) => h('option', { value: g.id, selected: g.id === s.groupId }, g.name)));
   const rotateSel = h('select', { 'aria-label': 'Auto-rotate pages', title: 'Auto-rotate pages', onchange: () => { s.rotate = Number(rotateSel.value); prefs.set('rotate', s.rotate); schedule(); } },
     [...new Set([0, 10, 15, 30, 60, s.rotate])].sort((a, b) => a - b).map((n) => h('option', { value: n, selected: n === s.rotate }, n ? `Rotate ${n}s` : 'Rotate off')));
+  const qualitySel = h('select', { 'aria-label': 'Live quality', title: 'Live quality on this device. Data saver uses less network and VPN bandwidth.', onchange: () => { prefs.set('liveQuality', qualitySel.value); draw(); } },
+    [['auto', 'Quality: auto'], ['saver', 'Data saver'], ['best', 'Best quality']].map(([v, l]) => h('option', { value: v, selected: v === liveQuality() }, l)));
   const wall = h('div', { class: 'live' },
     h('div', { class: 'toolbar' },
       siteSel,
@@ -1216,6 +1248,7 @@ async function liveView(main) {
       h('div', { class: 'spacer' }),
       h('div', { class: 'pager' }, prev, pageLabel, next),
       rotateSel,
+      qualitySel,
       h('button', { class: 'btn', onclick: () => (document.fullscreenElement ? document.exitFullscreen() : wall.requestFullscreen().catch(() => {})) }, 'Fullscreen')),
     grid);
   main.replaceChildren(wall);
@@ -1254,8 +1287,8 @@ async function liveView(main) {
     }
     const shown = s.focus ? s.cams.filter((c) => c.id === s.focus) : s.cams.slice(s.page * per, s.page * per + per);
     const tiles = shown.map((cam) => {
-      // Dense grids use the low-resolution sub-stream when the camera has one.
-      const t = makeTile(cam, per > 4 && cam.hasSub ? 'sub' : 'main');
+      // Grids use the low-resolution sub-stream when the camera has one (see liveStream).
+      const t = makeTile(cam, liveStream(cam, per === 1));
       t.el.title = s.focus ? 'Double-click to return to the grid' : 'Double-click to enlarge';
       t.el.addEventListener('dblclick', () => { s.focus = s.focus ? null : cam.id; draw(); });
       players.push(t.player);
@@ -1356,7 +1389,7 @@ async function camerasView(main) {
     { name: 'groupId', label: 'Site', type: 'select', options: siteOptions },
     { name: 'onvifFind', label: 'Find with ONVIF (optional)', type: 'custom', skip: true, render: () => onvifFinder(), hint: 'Tapo: the camera account from the Tapo app (Camera settings → Advanced settings → Camera account), port 2020. Fills in the stream URLs and pan & tilt.' },
     { name: 'url', label: 'RTSP URL (main stream)', required: true, placeholder: 'rtsp://user:pass@192.168.1.10:554/stream1', hint: 'Video must be H.264 (or VP8/VP9/AV1). Audio is passed through only if it is G.711 or Opus.' },
-    { name: 'subUrl', label: 'RTSP URL (sub-stream, optional)', placeholder: 'rtsp://user:pass@192.168.1.10:554/stream2', hint: 'Low-resolution stream used in 3x2 and larger grids.' },
+    { name: 'subUrl', label: 'RTSP URL (sub-stream, optional)', placeholder: 'rtsp://user:pass@192.168.1.10:554/stream2', hint: 'Low-resolution stream. Live view uses it in grids, and Data saver uses it always. It uses less network bandwidth.' },
     { name: 'ptz', label: 'Pan & tilt with ONVIF (uses the address and login of the main RTSP URL)', type: 'checkbox' },
     { name: 'onvifPort', label: 'ONVIF port', type: 'number', placeholder: '2020', hint: 'Tapo: 2020. Many other cameras: 80. The portal must reach this port, as it reaches the RTSP port.' },
     { name: 'reversePan', label: 'Reverse left and right (Tapo C200 family turns the other way)', type: 'checkbox' },
@@ -1365,7 +1398,8 @@ async function camerasView(main) {
     { name: 'talkPort', label: 'Talk port', type: 'number', placeholder: '8800', hint: 'Tapo: 8800. The portal must reach this port, as it reaches the RTSP port.' },
     { name: 'enabled', label: 'Enabled', type: 'checkbox' },
     // Admins only: whether the site's recorder records this camera.
-    isAdmin() && { name: 'record', label: 'Record on the site\'s recorder (Gundil Recorder records the main stream)', type: 'checkbox' },
+    isAdmin() && { name: 'record', label: 'Record on the site\'s recorder (Gundil Recorder)', type: 'checkbox' },
+    isAdmin() && { name: 'recordStream', label: 'Recorded stream', type: 'select', options: [{ value: 'main', label: 'Main stream (sharpest)' }, { value: 'sub', label: 'Sub-stream (less local network bandwidth and disk)' }], hint: 'The sub-stream needs a sub-stream URL. Without one, the recorder records the main stream.' },
   ].filter(Boolean);
   async function reload() {
     [cams, status] = await Promise.all([api('GET', '/api/cameras?groupId=' + groupId), getStatus()]);
@@ -1374,7 +1408,7 @@ async function camerasView(main) {
   const act = (fn) => async () => { try { await fn(); await reload(); } catch (e) { toast(e.message, 'err'); } };
 
   function preview(cam) {
-    const t = makeTile(cam, 'main');
+    const t = makeTile(cam, liveStream(cam, true));
     previewPlayer = t.player;
     const dlg = h('dialog', { class: 'preview' }, t.el,
       h('div', { class: 'bar' }, h('b', {}, cam.name), h('div', { class: 'spacer' }), h('button', { class: 'btn', onclick: () => dlg.close() }, 'Close')));
@@ -1397,7 +1431,7 @@ async function camerasView(main) {
           groups.map((g) => h('option', { value: g.id, selected: g.id === groupId }, g.name))),
         h('button', {
           class: 'btn primary', disabled: full, title: full ? 'This site is full' : '',
-          onclick: () => formDialog('Add camera', fields, { groupId, enabled: true, record: true, onvifPort: 2020, talkPort: 8800 }, async (v) => { await api('POST', '/api/cameras', v); toast('Camera added.', 'ok'); await reload(); }, 'Add camera'),
+          onclick: () => formDialog('Add camera', fields, { groupId, enabled: true, record: true, recordStream: 'main', onvifPort: 2020, talkPort: 8800 }, async (v) => { await api('POST', '/api/cameras', v); toast('Camera added.', 'ok'); await reload(); }, 'Add camera'),
         }, '+ Add camera')),
       status.gateway ? '' : h('div', { class: 'banner' }, 'The streaming gateway (MediaMTX) is not reachable. Cameras cannot be played until it is running.'),
       h('div', { class: 'table-wrap' }, cams.length
@@ -1405,14 +1439,14 @@ async function camerasView(main) {
           h('thead', {}, h('tr', {}, ['#', 'Name', 'Status', 'RTSP URL', ''].map((t) => h('th', {}, t)))),
           h('tbody', {}, cams.map((cam, i) => h('tr', {},
             h('td', { class: 'muted' }, String(i + 1)),
-            h('td', {}, cam.name, cam.subUrl ? h('span', { class: 'muted' }, '  + sub') : '', cam.record === false ? h('span', { class: 'muted', title: 'Not recorded by the site\'s recorder' }, '  · not recorded') : ''),
+            h('td', {}, cam.name, cam.subUrl ? h('span', { class: 'muted' }, '  + sub') : '', cam.record === false ? h('span', { class: 'muted', title: 'Not recorded by the site\'s recorder' }, '  · not recorded') : cam.recordStream === 'sub' && cam.subUrl ? h('span', { class: 'muted', title: 'The site\'s recorder records the sub-stream' }, '  · records sub') : ''),
             statusCell(cam),
             h('td', { class: 'url', title: maskUrl(cam.url) }, maskUrl(cam.url)),
             h('td', { class: 'actions' },
               h('button', { class: 'btn small', title: 'Move up', 'aria-label': 'Move up', disabled: i === 0, onclick: act(() => api('POST', `/api/cameras/${cam.id}/move`, { dir: -1 })) }, '↑'),
               h('button', { class: 'btn small', title: 'Move down', 'aria-label': 'Move down', disabled: i === cams.length - 1, onclick: act(() => api('POST', `/api/cameras/${cam.id}/move`, { dir: 1 })) }, '↓'),
               h('button', { class: 'btn small', disabled: !cam.enabled, onclick: () => preview(cam) }, 'Preview'),
-              h('button', { class: 'btn small', onclick: () => formDialog('Edit camera', fields, { ...cam, record: cam.record !== false, onvifPort: cam.onvifPort || 2020, talkPort: cam.talkPort || 8800 }, async (v) => { await api('PUT', '/api/cameras/' + cam.id, v); await reload(); }) }, 'Edit'),
+              h('button', { class: 'btn small', onclick: () => formDialog('Edit camera', fields, { ...cam, record: cam.record !== false, recordStream: cam.recordStream || 'main', onvifPort: cam.onvifPort || 2020, talkPort: cam.talkPort || 8800 }, async (v) => { await api('PUT', '/api/cameras/' + cam.id, v); await reload(); }) }, 'Edit'),
               h('button', { class: 'btn small danger', onclick: () => confirmDialog('Delete camera', `Delete "${cam.name}"? This cannot be undone.`, 'Delete', async () => { await api('DELETE', '/api/cameras/' + cam.id); await reload(); }) }, 'Delete'))))))
         : h('div', { class: 'table-empty' }, 'No cameras in this site yet.')));
   }

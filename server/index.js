@@ -691,6 +691,9 @@ function cameraFields(body, user, cam) {
     // Admins only: for operators a new camera is recorded and an existing
     // one keeps its setting, whatever they send.
     record: user.role === 'admin' ? body.record !== false : (cam ? cam.record !== false : true),
+    // Which stream the recorder records. The sub-stream uses less local
+    // network bandwidth and disk. Admins only, like record.
+    recordStream: (user.role === 'admin' ? body.recordStream : cam && cam.recordStream) === 'sub' ? 'sub' : 'main',
   };
 }
 route('POST', '/api/cameras', 'operator', async (req, res, { user }) => {
@@ -722,6 +725,7 @@ route('PUT', '/api/cameras/:id', 'operator', async (req, res, { user, params }) 
     f.talk && (f.tapoPassword !== (cam.tapoPassword || '') || f.talkPort !== (cam.talkPort || 8800)) && 'two-way audio settings changed',
     f.enabled !== cam.enabled && (f.enabled ? 'enabled' : 'disabled'),
     f.record !== (cam.record !== false) && (f.record ? 'recorded at the site' : 'not recorded at the site'),
+    f.recordStream !== (cam.recordStream || 'main') && `records the ${f.recordStream === 'sub' ? 'sub-stream' : 'main stream'}`,
   ].filter(Boolean);
   if (f.groupId !== cam.groupId) {
     assertRoom(f.groupId, cam.id);
