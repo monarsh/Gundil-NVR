@@ -656,7 +656,7 @@ route('GET', '/api/cameras', 'user', async (req, res, { user, query }) => {
   // Viewers never get the RTSP URLs: they contain the camera passwords.
   send(res, 200, cams.map((c) => (user.role !== 'viewer'
     ? camPublic(c)
-    : { id: c.id, groupId: c.groupId, name: c.name, enabled: c.enabled, order: c.order, hasSub: !!c.subUrl, ptz: !!c.ptz, talk: !!c.talk })));
+    : { id: c.id, groupId: c.groupId, name: c.name, enabled: c.enabled, order: c.order, hasSub: !!c.subUrl, ptz: !!c.ptz, talk: !!c.talk, rotation: c.rotation || 0, mirror: !!c.mirror })));
 });
 // A camera for admins and operators: never the TP-Link account password.
 function camPublic(c) {
@@ -693,6 +693,10 @@ function cameraFields(body, user, cam) {
     record: user.role === 'admin' ? body.record !== false : (cam ? cam.record !== false : true),
     // Which stream the recorder records. The sub-stream uses less local
     // network bandwidth and disk. Admins only, like record.
+    // How the camera is mounted: the picture turned clockwise, and mirrored.
+    // Live view and the detector show it upright.
+    rotation: [90, 180, 270].includes(Number(body.rotation)) ? Number(body.rotation) : 0,
+    mirror: body.mirror === true,
     recordStream: (user.role === 'admin' ? body.recordStream : cam && cam.recordStream) === 'sub' ? 'sub' : 'main',
   };
 }
@@ -725,11 +729,18 @@ route('PUT', '/api/cameras/:id', 'operator', async (req, res, { user, params }) 
     f.talk && (f.tapoPassword !== (cam.tapoPassword || '') || f.talkPort !== (cam.talkPort || 8800)) && 'two-way audio settings changed',
     f.enabled !== cam.enabled && (f.enabled ? 'enabled' : 'disabled'),
     f.record !== (cam.record !== false) && (f.record ? 'recorded at the site' : 'not recorded at the site'),
+    (f.rotation !== (cam.rotation || 0) || f.mirror !== !!cam.mirror) && `picture turned ${f.rotation}°${f.mirror ? ', mirrored' : ''}`,
     f.recordStream !== (cam.recordStream || 'main') && `records the ${f.recordStream === 'sub' ? 'sub-stream' : 'main stream'}`,
   ].filter(Boolean);
   if (f.groupId !== cam.groupId) {
     assertRoom(f.groupId, cam.id);
     cam.order = Math.max(0, ...db.cameras.filter((c) => c.groupId === f.groupId).map((c) => c.order)) + 1;
+  }
+  // A new turn: move the camera's areas with the picture, so they mark the same place.
+  const from = { rotation: cam.rotation || 0, mirror: !!cam.mirror };
+  const to = { rotation: f.rotation, mirror: f.mirror };
+  if (from.rotation !== to.rotation || from.mirror !== to.mirror) {
+    for (const a of db.automations) if (a.cameraId === cam.id && a.zone) a.zone = makeAutomations.turnZone(a.zone, from, to);
   }
   Object.assign(cam, f);
   store.save();
@@ -1971,7 +1982,7 @@ function detectorCameras(now) {
       if (!makeAutomations.inSchedule(a, new Date(now)) && !makeAutomations.inSchedule(a, new Date(now + 60_000))) { resting.add(c.id); continue; }
       let cur = cams.get(c.id);
       if (cur) cur.minConfidence = Math.min(cur.minConfidence, a.minConfidence);
-      else cams.set(c.id, (cur = { cameraId: c.id, name: c.name, path: mtx.pathName(c.id, c.subUrl && db.detection.stream !== 'main' ? 'sub' : 'main'), minConfidence: a.minConfidence, zones: [], areas: false, vehicles: false }));
+      else cams.set(c.id, (cur = { cameraId: c.id, name: c.name, path: mtx.pathName(c.id, c.subUrl && db.detection.stream !== 'main' ? 'sub' : 'main'), minConfidence: a.minConfidence, zones: [], areas: false, vehicles: false, rotation: c.rotation || 0, mirror: !!c.mirror }));
       if (a.trigger === 'area' && a.zone) {
         cur.zones.push(makeAutomations.zonePoints(a.zone)); // drawn on the pictures
         cur.areas = true; // report often, still persons too

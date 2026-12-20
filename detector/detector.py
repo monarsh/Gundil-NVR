@@ -354,6 +354,17 @@ class Analyzer:
         return (best[4] if moving else 0.0), best[:4], found, vehicles
 
 
+def orient(frame, rotation=0, mirror=False):
+    """The picture as the camera is mounted: mirrored first, then turned clockwise.
+    The AI then sees people upright, and areas match the portal's upright picture."""
+    if mirror:
+        frame = frame[:, ::-1]
+    k = {90: 3, 180: 2, 270: 1}.get(int(rotation or 0))  # np.rot90 turns counter-clockwise
+    if k:
+        frame = np.rot90(frame, k)
+    return np.ascontiguousarray(frame) if mirror or k else frame
+
+
 def persons_json(persons, frame_shape):
     """Boxes as 0-1 of the frame, for the portal: [x1, y1, x2, y2, score, n, ...],
     persons: n = 1/0 moving; vehicles: n = the COCO class, then 1/0 moving."""
@@ -764,6 +775,7 @@ class CameraWorker(threading.Thread):
                     else:
                         self.state, self.error = "error", "the stream stopped"
                     break
+                frame = orient(frame, self.cam.get("rotation"), self.cam.get("mirror"))
                 now = time.monotonic()
                 if gpu and self.decode_error:
                     self.gpu_works()

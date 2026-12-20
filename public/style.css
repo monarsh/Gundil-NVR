@@ -467,8 +467,8 @@ input[type="color"] { width: 64px; height: 34px; padding: 2px; background: var(-
 .area-part { display: grid; gap: 8px; }
 .area-part[hidden] { display: none; }
 .area-editor { display: grid; gap: 4px; }
-.area-stage { position: relative; background: #000; border-radius: 6px; overflow: hidden; touch-action: none; user-select: none; cursor: crosshair; min-height: 120px; }
-.area-stage video { display: block; width: 100%; height: auto; pointer-events: none; }
+.area-stage { position: relative; width: 100%; aspect-ratio: var(--ar, 1.7778); background: #000; border-radius: 6px; overflow: hidden; touch-action: none; user-select: none; cursor: crosshair; min-height: 120px; max-width: min(100%, calc(70vh * var(--ar, 1.7778))); margin: 0 auto; }
+.area-stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
 .area-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .area-shape { fill: rgba(255, 140, 0, 0.18); stroke: #ff8c00; stroke-width: 2.5; stroke-dasharray: 8 6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .area-shape.open { fill: none; }
@@ -508,11 +508,11 @@ dialog.area-wide { width: min(1280px, calc(100vw - 24px)); max-height: calc(100v
 
 /* Digital zoom: the picture scales inside its tile. Two fingers pinch to
    zoom, one finger drags a zoomed picture. */
-.tile video { transform-origin: 0 0; }
+.tile .view { position: absolute; inset: 0; transform-origin: 0 0; }
 /* One finger scrolls the page; a zoomed tile takes the drag to move the picture. */
 .tile:not(.blank) { touch-action: pan-x pan-y; }
 .tile.zoomed { touch-action: none; }
-.tile.zoomed video { cursor: grab; }
+.tile.zoomed .view { cursor: grab; }
 .zoom-pad, .ptz-zoom { display: flex; align-items: center; gap: 2px; }
 .zoom-pad { position: absolute; left: 10px; bottom: 10px; }
 .zoom-pad[hidden], .ptz-zoom[hidden] { display: none; }

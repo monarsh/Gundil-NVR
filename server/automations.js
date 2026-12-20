@@ -32,6 +32,28 @@ function zonePoints(zone) {
   if (!zone) return [];
   return [[zone.x, zone.y], [zone.x + zone.w, zone.y], [zone.x + zone.w, zone.y + zone.h], [zone.x, zone.y + zone.h]];
 }
+// The picture as the camera is mounted: mirrored first, then turned clockwise
+// (rotation 0, 90, 180 or 270). Areas are kept in the turned picture, as the
+// people see it. raw <-> shown, for points 0-1.
+function shownPoint([x, y], { rotation = 0, mirror = false } = {}) {
+  if (mirror) x = 1 - x;
+  if (rotation === 90) return [1 - y, x];
+  if (rotation === 180) return [1 - x, 1 - y];
+  if (rotation === 270) return [y, 1 - x];
+  return [x, y];
+}
+function rawPoint([u, v], { rotation = 0, mirror = false } = {}) {
+  let x = u; let y = v;
+  if (rotation === 90) { x = v; y = 1 - u; }
+  if (rotation === 180) { x = 1 - u; y = 1 - v; }
+  if (rotation === 270) { x = 1 - v; y = u; }
+  return [mirror ? 1 - x : x, y];
+}
+// An area drawn for the old turn, for the new turn: the same place in the scene.
+function turnZone(zone, from, to) {
+  const r4 = (n) => Math.round(n * 10000) / 10000;
+  return { points: zonePoints(zone).map((p) => shownPoint(rawPoint(p, from), to).map(r4)) };
+}
 function polyArea(pts) {
   let s = 0;
   for (let i = 0; i < pts.length; i++) {
@@ -451,4 +473,4 @@ function quietSeconds(rules, now = Date.now(), maxSec = 3600) {
   return maxSec;
 }
 
-module.exports = { create, quietSeconds, inHours, inSchedule, daysText, scheduleText, ALL_DAYS, minutes, duration, inArea, overlap, zonePoints, polyArea, OBJECTS, AREA_GAP_MS, areaGap };
+module.exports = { create, quietSeconds, inHours, inSchedule, daysText, scheduleText, ALL_DAYS, minutes, duration, inArea, overlap, zonePoints, polyArea, shownPoint, rawPoint, turnZone, OBJECTS, AREA_GAP_MS, areaGap };

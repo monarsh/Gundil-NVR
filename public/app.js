@@ -294,6 +294,26 @@ class Talk {
 // pinch, or the zoom buttons; drag to move a zoomed picture. 1x-8x, in the
 // browser only (the camera and its stream do not change).
 const MAX_ZOOM = 8;
+// How the camera is mounted: the picture turned clockwise and mirrored, shown
+// upright in its box. The video keeps its shape (object-fit: contain).
+function orientVideo(box, video, cam) {
+  const r = [90, 180, 270].includes(cam.rotation) ? cam.rotation : 0;
+  if (!r && !cam.mirror) return;
+  const side = r === 90 || r === 270;
+  const fit = () => {
+    const w = box.clientWidth; const hh = box.clientHeight;
+    Object.assign(video.style, {
+      position: 'absolute', width: `${side ? hh : w}px`, height: `${side ? w : hh}px`,
+      left: `${side ? (w - hh) / 2 : 0}px`, top: `${side ? (hh - w) / 2 : 0}px`,
+      transform: `rotate(${r}deg)${cam.mirror ? ' scaleX(-1)' : ''}`, transformOrigin: 'center',
+    });
+  };
+  fit();
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(box);
+}
+// The shape of the picture as shown: width / height, turned when 90 or 270.
+const shownRatio = (cam, video) => (cam.rotation === 90 || cam.rotation === 270 ? video.videoHeight / video.videoWidth : video.videoWidth / video.videoHeight);
+
 function digitalZoom(box, video, onChange) {
   let s = 1; let tx = 0; let ty = 0;
   const pts = new Map();
@@ -468,8 +488,11 @@ function makeTile(cam, stream, extraTools) {
     document.querySelectorAll('.tile .tools .mute-on').forEach((b) => { b.textContent = '🔇'; b.classList.remove('mute-on'); b.parentNode.classList.remove('keep'); });
     if (unmute) { player.video.muted = false; mute.textContent = '🔊'; mute.classList.add('mute-on'); tools.classList.add('keep'); }
   });
-  const el = h('div', { class: 'tile' }, player.video, h('div', { class: 'label' }, dot, h('b', {}, cam.name)), tools, note, zp.pad, pad);
-  zoom = digitalZoom(el, player.video, syncZoom);
+  // The view holds the video: the digital zoom moves the view, the camera's turn turns the video.
+  const view = h('div', { class: 'view' }, player.video);
+  const el = h('div', { class: 'tile' }, view, h('div', { class: 'label' }, dot, h('b', {}, cam.name)), tools, note, zp.pad, pad);
+  orientVideo(view, player.video, cam);
+  zoom = digitalZoom(el, view, syncZoom);
   // Leaving the page or the tile ends the talk.
   const stopPlayer = player.stop.bind(player);
   player.stop = () => { if (talk) talk.stop(true); stopPlayer(); };
@@ -1398,6 +1421,8 @@ async function camerasView(main) {
     { name: 'talk', label: 'Two-way audio (Tapo): talk through the camera\'s speaker', type: 'checkbox' },
     { name: 'tapoPassword', label: 'TP-Link account password (the Tapo app sign-in)', type: 'password', hint: 'For two-way audio only. Kept on the portal and never shown again. When editing, leave it empty to keep the saved one.' },
     { name: 'talkPort', label: 'Talk port', type: 'number', placeholder: '8800', hint: 'Tapo: 8800. The portal must reach this port, as it reaches the RTSP port.' },
+    { name: 'rotation', label: 'Picture turn (how the camera is mounted)', type: 'select', options: [{ value: '0', label: 'Not turned' }, { value: '90', label: 'Turn 90° right' }, { value: '180', label: 'Turn 180° (upside down)' }, { value: '270', label: 'Turn 90° left' }], hint: 'Live view and person detection show the picture upright. Areas move with the picture. Recordings keep the camera\'s picture.' },
+    { name: 'mirror', label: 'Mirror the picture (left and right)', type: 'checkbox' },
     { name: 'enabled', label: 'Enabled', type: 'checkbox' },
     // Admins only: whether the site's recorder records this camera.
     isAdmin() && { name: 'record', label: 'Record on the site\'s recorder (Gundil Recorder)', type: 'checkbox' },
@@ -1433,7 +1458,7 @@ async function camerasView(main) {
           groups.map((g) => h('option', { value: g.id, selected: g.id === groupId }, g.name))),
         h('button', {
           class: 'btn primary', disabled: full, title: full ? 'This site is full' : '',
-          onclick: () => formDialog('Add camera', fields, { groupId, enabled: true, record: true, recordStream: 'main', onvifPort: 2020, talkPort: 8800 }, async (v) => { await api('POST', '/api/cameras', v); toast('Camera added.', 'ok'); await reload(); }, 'Add camera'),
+          onclick: () => formDialog('Add camera', fields, { groupId, enabled: true, rotation: '0', mirror: false, record: true, recordStream: 'main', onvifPort: 2020, talkPort: 8800 }, async (v) => { await api('POST', '/api/cameras', v); toast('Camera added.', 'ok'); await reload(); }, 'Add camera'),
         }, '+ Add camera')),
       status.gateway ? '' : h('div', { class: 'banner' }, 'The streaming gateway (MediaMTX) is not reachable. Cameras cannot be played until it is running.'),
       h('div', { class: 'table-wrap' }, cams.length
@@ -1448,7 +1473,7 @@ async function camerasView(main) {
               h('button', { class: 'btn small', title: 'Move up', 'aria-label': 'Move up', disabled: i === 0, onclick: act(() => api('POST', `/api/cameras/${cam.id}/move`, { dir: -1 })) }, '↑'),
               h('button', { class: 'btn small', title: 'Move down', 'aria-label': 'Move down', disabled: i === cams.length - 1, onclick: act(() => api('POST', `/api/cameras/${cam.id}/move`, { dir: 1 })) }, '↓'),
               h('button', { class: 'btn small', disabled: !cam.enabled, onclick: () => preview(cam) }, 'Preview'),
-              h('button', { class: 'btn small', onclick: () => formDialog('Edit camera', fields, { ...cam, record: cam.record !== false, recordStream: cam.recordStream || 'main', onvifPort: cam.onvifPort || 2020, talkPort: cam.talkPort || 8800 }, async (v) => { await api('PUT', '/api/cameras/' + cam.id, v); await reload(); }) }, 'Edit'),
+              h('button', { class: 'btn small', onclick: () => formDialog('Edit camera', fields, { ...cam, rotation: String(cam.rotation || 0), mirror: !!cam.mirror, record: cam.record !== false, recordStream: cam.recordStream || 'main', onvifPort: cam.onvifPort || 2020, talkPort: cam.talkPort || 8800 }, async (v) => { await api('PUT', '/api/cameras/' + cam.id, v); await reload(); }) }, 'Edit'),
               h('button', { class: 'btn small danger', onclick: () => confirmDialog('Delete camera', `Delete "${cam.name}"? This cannot be undone.`, 'Delete', async () => { await api('DELETE', '/api/cameras/' + cam.id); await reload(); }) }, 'Delete'))))))
         : h('div', { class: 'table-empty' }, 'No cameras in this site yet.')));
   }
@@ -3270,9 +3295,12 @@ function areaEditor(zone) {
     note.textContent = 'Connecting…';
     player = new Player(cam, cam.hasSub ? 'sub' : 'main', (st, msg) => { note.textContent = st === 'live' ? 'Tap the picture to add corners around the area (any shape). Drag a corner to move it; double-tap or hold a corner to remove it.' : msg; });
     stage.prepend(player.video);
-    // The picture's shape, so the full-screen picture keeps it (and the marks stay in place).
+    // Marks are on the picture as shown: turned upright when the camera is mounted turned.
+    orientVideo(stage, player.video, cam);
+    // The picture's shape, so the stage keeps it (and the marks stay in place).
+    stage.style.removeProperty('--ar');
     player.video.addEventListener('loadedmetadata', () => {
-      if (player && player.video.videoWidth) stage.style.setProperty('--ar', String(player.video.videoWidth / player.video.videoHeight));
+      if (player && player.video.videoWidth) stage.style.setProperty('--ar', String(shownRatio(cam, player.video)));
     });
     const watch = setInterval(() => { if (!stage.isConnected) { stop(); clearInterval(watch); } }, 1000);
   };

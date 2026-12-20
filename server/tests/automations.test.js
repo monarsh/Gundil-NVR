@@ -542,3 +542,20 @@ test('alarm phones: quiet time until a rule is in its hours', () => {
   assert.strictEqual(quietSeconds([night], t(18, 58)), 0, 'within 2 minutes');
   assert.strictEqual(quietSeconds([night], t(7, 0)), 3600);
 });
+
+test('camera turn: points follow the picture, mirror first, then clockwise', () => {
+  const { shownPoint, rawPoint, turnZone } = require('../automations');
+  // The camera's top-left corner, as shown (same cases as the detector's orient test).
+  assert.deepStrictEqual(shownPoint([0, 0], { rotation: 90 }), [1, 0]);
+  assert.deepStrictEqual(shownPoint([0, 0], { rotation: 180 }), [1, 1]);
+  assert.deepStrictEqual(shownPoint([0, 0], { rotation: 270 }), [0, 1]);
+  assert.deepStrictEqual(shownPoint([0, 0], { mirror: true }), [1, 0]);
+  assert.deepStrictEqual(shownPoint([0, 0], { rotation: 90, mirror: true }), [1, 1]);
+  for (const o of [{}, { rotation: 90 }, { rotation: 180, mirror: true }, { rotation: 270, mirror: true }]) {
+    assert.deepStrictEqual(rawPoint(shownPoint([0.2, 0.7], o), o).map((n) => Math.round(n * 1000) / 1000), [0.2, 0.7]);
+  }
+  // An area drawn upright moves with a new turn to the same place in the scene.
+  const z = turnZone({ points: [[0.1, 0.2], [0.3, 0.2], [0.3, 0.4]] }, { rotation: 0 }, { rotation: 90 });
+  assert.deepStrictEqual(z.points, [[0.8, 0.1], [0.8, 0.3], [0.6, 0.3]]);
+  assert.deepStrictEqual(turnZone(z, { rotation: 90 }, { rotation: 0 }).points, [[0.1, 0.2], [0.3, 0.2], [0.3, 0.4]]);
+});

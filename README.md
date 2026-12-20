@@ -686,6 +686,14 @@ Set this in the camera's own encoder settings. H.264 B-frames should be off
 (most cameras never use them). Give each camera a sub-stream URL: it cuts
 network and VPN bandwidth (see Bandwidth).
 
+### Picture turn (camera mounted sideways or upside down)
+
+Cameras edit: **Picture turn** (not turned, 90° right, 180°, 90° left) and
+**Mirror the picture**. Live view, the area marking and person detection then
+show the picture upright. The AI sees people upright, so it finds them better.
+When you change the turn, the camera's areas move with the picture and mark the
+same place. Recordings keep the picture as the camera sends it.
+
 ### Bandwidth
 
 - **Connect on demand** (Settings, on by default): the portal pulls a camera

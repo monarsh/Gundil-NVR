@@ -562,3 +562,27 @@ class VideoDecodingTests(unittest.TestCase):
             self.assertIsNone(w.read_cpu)  # OpenCV or no stream: not known
         finally:
             v.close()
+
+
+class OrientTests(unittest.TestCase):
+    """orient() must match the portal's shownPoint(): mirror first, then turn clockwise."""
+
+    def corner(self, rotation, mirror):
+        f = frame(0, w=4, h=2)
+        f[0, 0] = 255  # the top-left pixel of the camera's picture
+        out = d.orient(f, rotation, mirror)
+        y, x = [int(v[0]) for v in np.nonzero(out[:, :, 0])]
+        return out.shape[:2], ("top" if y == 0 else "bottom") + "-" + ("left" if x == 0 else "right")
+
+    def test_turns_and_mirror(self):
+        self.assertEqual(self.corner(0, False), ((2, 4), "top-left"))
+        self.assertEqual(self.corner(90, False), ((4, 2), "top-right"))
+        self.assertEqual(self.corner(180, False), ((2, 4), "bottom-right"))
+        self.assertEqual(self.corner(270, False), ((4, 2), "bottom-left"))
+        self.assertEqual(self.corner(0, True), ((2, 4), "top-right"))
+        self.assertEqual(self.corner(90, True), ((4, 2), "bottom-right"))
+
+    def test_plain_picture_is_not_copied(self):
+        f = frame()
+        self.assertIs(d.orient(f, 0, False), f)
+        self.assertTrue(d.orient(f, 90, True).flags["C_CONTIGUOUS"])
