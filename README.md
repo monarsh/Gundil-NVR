@@ -692,7 +692,8 @@ Cameras edit: **Picture turn** (not turned, 90° right, 180°, 90° left) and
 **Mirror the picture**. Live view, the area marking and person detection then
 show the picture upright. The AI sees people upright, so it finds them better.
 When you change the turn, the camera's areas move with the picture and mark the
-same place. Recordings keep the picture as the camera sends it.
+same place. Pan & tilt follow the turn: ▲ moves the view up on the screen.
+Recordings keep the picture as the camera sends it.
 
 ### Bandwidth
 

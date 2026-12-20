@@ -903,7 +903,7 @@ route('POST', '/api/cameras/:id/ptz', 'user', async (req, res, { user, params })
   if (zoom ? ![1, -1].includes(zoom) : ![x, y].every((n) => [-1, 0, 1].includes(n)) || (!x && !y)) throw new HttpError(400, 'Bad direction');
   try {
     if (zoom) await onvif.forCamera(cam).zoom(zoom);
-    else await onvif.forCamera(cam).move(x, y);
+    else await onvif.forCamera(cam).move(...onvif.cameraDirection(x, y, { rotation: cam.rotation || 0, mirror: !!cam.mirror }));
   } catch (e) {
     throw new HttpError(502, e instanceof onvif.OnvifError ? e.message : 'The camera did not answer');
   }

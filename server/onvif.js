@@ -281,4 +281,16 @@ function forCamera(cam) {
 }
 function forget(id) { cache.delete(id); }
 
-module.exports = { Camera, OnvifError, forCamera, forget, fromRtsp, withLogin };
+// A pan & tilt direction on the picture as shown (x right, y up), for the
+// camera's own motors when the picture is turned (clockwise) and mirrored:
+// "up" on the screen moves the view up, whatever the turn.
+function cameraDirection(x, y, { rotation = 0, mirror = false } = {}) {
+  let cx = x; let cy = y;
+  if (rotation === 90) { cx = -y; cy = x; }
+  if (rotation === 180) { cx = -x; cy = -y; }
+  if (rotation === 270) { cx = y; cy = -x; }
+  if (mirror) cx = -cx;
+  return [cx + 0, cy + 0]; // no -0
+}
+
+module.exports = { cameraDirection, Camera, OnvifError, forCamera, forget, fromRtsp, withLogin };

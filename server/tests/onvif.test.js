@@ -164,3 +164,18 @@ test('optical zoom: RelativeMove, ContinuousMove + Stop, or no zoom lens', async
     await cam.move(1, 0); // pan & tilt still works
   } finally { none.server.close(); }
 });
+
+test('pan & tilt follow the picture turn: up on the screen moves the view up', () => {
+  const { cameraDirection: d } = require('../onvif');
+  const up = [0, 1]; const right = [1, 0];
+  assert.deepStrictEqual(d(...up), [0, 1]);
+  // Turned 90° right: the camera's left edge is at the top of the screen.
+  assert.deepStrictEqual(d(...up, { rotation: 90 }), [-1, 0]);
+  assert.deepStrictEqual(d(...right, { rotation: 90 }), [0, 1]);
+  assert.deepStrictEqual(d(...up, { rotation: 180 }), [0, -1]);
+  assert.deepStrictEqual(d(...right, { rotation: 180 }), [-1, 0]);
+  assert.deepStrictEqual(d(...up, { rotation: 270 }), [1, 0]);
+  assert.deepStrictEqual(d(...right, { rotation: 270 }), [0, -1]);
+  assert.deepStrictEqual(d(...right, { mirror: true }), [-1, 0]);
+  assert.deepStrictEqual(d(...up, { rotation: 90, mirror: true }), [1, 0]);
+});
