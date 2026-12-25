@@ -997,7 +997,6 @@ function alarmsDialog() {
     status.replaceChildren(h('div', {},
       h('p', {}, 'On this phone: ', st.on ? h('span', { class: 'chip ok' }, 'On') : h('span', { class: 'chip' }, 'Off'),
         st.on && h('span', { class: 'muted', style: 'margin-left:8px' }, st.status || '')),
-      st.on && st.sound && h('p', { class: 'muted small' }, `Sound: ${st.sound}. Tap "Notification sound" to choose another sound, or your own sound file where the phone offers it.`),
       st.on && st.permission === false && h('div', { class: 'banner' }, 'Android blocks the notifications of this app. Allow them: Phone settings → Apps → Gundil NVR → Notifications.'),
       st.on && st.battery === false && h('div', { class: 'banner' }, 'Battery optimisation can delay alarms. Tap "Battery: no limits" and allow it.'),
       st.on && st.restricted && h('div', { class: 'banner' }, 'Android stops this app in the background ("Restricted" battery use). Tap "App settings" → Battery → Unrestricted.'),
@@ -1018,7 +1017,6 @@ function alarmsDialog() {
           }),
         st.on && btn('Test notification', '', async () => { window.GundilApp.alarmsTest(); }),
         st.on && st.battery === false && btn('Battery: no limits', '', async () => { window.GundilApp.alarmsBattery(); }),
-        st.on && window.GundilApp.alarmsSound && btn('Notification sound', '', async () => { window.GundilApp.alarmsSound(); }),
         st.on && window.GundilApp.alarmsAppSettings && btn('App settings', '', async () => { window.GundilApp.alarmsAppSettings(); })),
       st.on && h('p', { class: 'muted small' }, 'Power use: outside the hours of the alarm rules, the phone has no connection to the portal. Inside them it keeps one quiet connection: the radio wakes about every 5 minutes on Wi-Fi, every 2 minutes on mobile data, and for alarms. With no network it waits without retries.')));
   }
@@ -1042,7 +1040,7 @@ function alarmsDialog() {
   }
   const dlg = h('dialog', {}, h('form', { onsubmit: (e) => e.preventDefault() },
     h('h2', {}, 'Alarm notifications'),
-    h('p', { class: 'muted' }, 'The phone shows a notification, with the sound you choose, when a person moves in a marked area. An admin chooses the rules: Automations → an area rule for a person → Alarm notification. You get the alarms of the sites your account can see.'),
+    h('p', { class: 'muted' }, 'The phone shows a notification, with the app\'s own warning sound, when a person moves in a marked area. An admin chooses the rules: Automations → an area rule for a person → Alarm notification. You get the alarms of the sites your account can see.'),
     status,
     h('h3', {}, 'Phones of your account'),
     list,

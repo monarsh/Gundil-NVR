@@ -11,8 +11,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.media.Ringtone;
-import android.media.RingtoneManager;
+import android.media.AudioAttributes;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
@@ -54,8 +53,9 @@ import java.util.Date;
 public class AlarmService extends Service {
     // The phone's notification sound (app 1.6.0-rc.2). A channel's sound cannot change once
     // made, so this is a new channel; the old one ("alarm", the alarm clock sound) is deleted.
-    static final String CH_ALARM = "alarm-notification";
-    private static final String CH_ALARM_OLD = "alarm";
+    // A channel's sound is fixed when it is made: a new sound needs a new channel id.
+    static final String CH_ALARM = "alarm-warning";
+    private static final String[] CH_ALARM_OLD = { "alarm", "alarm-notification" };
     static final String CH_WATCH = "alarm-watch";
     private static final int ID_WATCH = 1;
     private static final int ID_STOPPED = 2;
@@ -125,7 +125,6 @@ public class AlarmService extends Service {
                 o.put("restricted", am.isBackgroundRestricted());
             }
             o.put("maker", Build.MANUFACTURER);
-            o.put("sound", soundName(c));
         } catch (Exception ignored) { }
         return o;
     }
@@ -133,43 +132,22 @@ public class AlarmService extends Service {
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences("gundil", MODE_PRIVATE); }
 
     // ---------- the alarm sound ----------
-    // Android 8+: the sound of the "Alarms" channel, which the person chooses in the
-    // channel's settings (any phone sound, or their own file where the phone offers it).
-    // Android 7: no channels; the sound chosen in the app's sound picker.
+    // The app's own warning tone (res/raw/gundil_alarm.ogg, made by android/tools/make-alarm-sound.py).
     static Uri sound(Context c) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            channels(c);
-            NotificationChannel ch = ((NotificationManager) c.getSystemService(NOTIFICATION_SERVICE)).getNotificationChannel(CH_ALARM);
-            return ch == null ? null : ch.getSound();
-        }
-        String u = prefs(c).getString("alarmSound", null);
-        if (u == null) return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-        return u.isEmpty() ? null : Uri.parse(u);   // "" is silent
-    }
-
-    /** Android 7 only: the sound picked in the app (null: silent). */
-    static void setSound(Context c, Uri u) {
-        prefs(c).edit().putString("alarmSound", u == null ? "" : u.toString()).apply();
-    }
-
-    static String soundName(Context c) {
-        Uri u = sound(c);
-        if (u == null) return "Silent";
-        try {
-            Ringtone r = RingtoneManager.getRingtone(c, u);
-            String t = r == null ? null : r.getTitle(c);
-            if (t != null && !t.isEmpty()) return t;
-        } catch (Exception ignored) { }   // e.g. a file the app may not read
-        return "Custom sound";
+        return Uri.parse("android.resource://" + c.getPackageName() + "/" + R.raw.gundil_alarm);
     }
 
     // ---------- notifications ----------
     static void channels(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
-        nm.deleteNotificationChannel(CH_ALARM_OLD);
-        // The default notification sound and vibration (no setSound: the phone's own sound).
+        for (String old : CH_ALARM_OLD) nm.deleteNotificationChannel(old);
+        // The app's own warning tone, as a notification sound (follows the notification volume).
         NotificationChannel alarm = new NotificationChannel(CH_ALARM, "Alarms", NotificationManager.IMPORTANCE_HIGH);
+        alarm.setSound(sound(c), new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build());
         alarm.setDescription("A person moves in a marked area");
         alarm.enableVibration(true);
         alarm.enableLights(true);
@@ -213,8 +191,7 @@ public class AlarmService extends Service {
         if (Build.VERSION.SDK_INT < 26) {   // Android 7: no channels
             b.setPriority(Notification.PRIORITY_HIGH)
                     .setDefaults(Notification.DEFAULT_VIBRATE | Notification.DEFAULT_LIGHTS);
-            Uri s = sound(c);
-            if (s != null) b.setSound(s);
+            b.setSound(sound(c));
         }
         if (picture != null) {
             b.setLargeIcon(picture);

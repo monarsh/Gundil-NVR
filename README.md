@@ -489,15 +489,14 @@ portal does not switch it on: you do that.
 
 ### Alarm notifications
 
-The Android app shows a notification with the phone's notification sound when
+The Android app shows a notification with its own warning sound when
 a person moves in a marked area, with the camera's picture. It also rings when the app is closed and the
 screen is off.
 
-**Custom sound (app 1.6.0-rc.4+):** Alarm notifications → **Notification sound**.
-On Android 8+ this opens the "Alarms" notification settings: tap Sound and choose
-any phone sound, or your own sound file where the phone offers it (for example
-"Add" or "+" on Pixel and Samsung phones). On Android 7 the phone's sound picker
-opens. The dialog shows the sound in use.
+**Sound (app 1.6.0-rc.5+):** the app plays its own warning tone (low-high-low-high
+bell notes, 1.7 s), at the notification volume. Tap **Test notification** to hear it.
+The sound file is `android/app/src/main/res/raw/gundil_alarm.ogg`, made by
+`android/tools/make-alarm-sound.py`.
 
 Choose the rules (admin):
 
