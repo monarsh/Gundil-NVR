@@ -4,6 +4,34 @@ Production releases, newest first, with their fixes and changes. A production
 release concludes its pre-releases (`X.Y.Z-rc.N`). The portal's self update
 installs `portal-v*` releases; the app's update installs `android-v*` releases.
 
+## Portal 1.20.0, Android app 1.6.0 (2026-12-25)
+
+Concludes `portal-v1.20.0-rc.1` to `portal-v1.20.0-rc.11` and `android-v1.6.0-rc.1`
+to `android-v1.6.0-rc.5`.
+
+- Alarm sound: the app plays its own warning tone (low-high-low-high bell notes)
+  at the notification volume. Tap **Test notification** to hear it.
+- Power: the phone keeps one quiet connection to the portal only within the
+  hours of the alarm rules. Outside them it has no connection and wakes at the
+  next rule's hours. The radio wakes about every 5 minutes on Wi-Fi and every
+  2 minutes on mobile data. With no network the app waits and does not retry.
+  Live view stops 15 s after the app or page goes to the background.
+- Automations: an area rule's "Ends after" can be from 1 s.
+- Zoom: the magnifier, the mouse wheel and a two-finger pinch zoom a camera
+  tile up to 8x. One finger moves a zoomed picture. Pan & tilt cameras with a
+  zoom lens get Camera zoom in and out buttons.
+- One finger on a camera tile scrolls the page.
+- Bandwidth: Live View has a quality choice for each device. **Quality: auto**
+  uses the sub-stream in grids and on mobile data, and the main stream in
+  single view or at zoom 2x and more. **Data saver** always uses the
+  sub-stream, for VPN and mobile data. **Best quality** always uses the main
+  stream. Cameras have a **Recorded stream** choice (main or sub-stream), so
+  the site's recorder uses less local network bandwidth and disk.
+- Picture turn: cameras have **Picture turn** (90° right, 180°, 90° left) and
+  **Mirror**. Live view, area marking and person detection show the picture
+  upright. Areas move with a new turn. Pan & tilt follow the turn: ▲ moves the
+  view up on the screen. Recordings keep the camera's picture.
+
 ## Portal 1.19.0, Android app 1.5.0 (2026-12-11)
 
 Concludes `portal-v1.19.0-rc.1`, `portal-v1.19.0-rc.2` and `android-v1.5.0-rc.1`.
