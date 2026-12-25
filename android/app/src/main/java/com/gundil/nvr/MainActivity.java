@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
@@ -50,6 +51,7 @@ import java.security.cert.X509Certificate;
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 1;
     private static final int NOTIFY_REQUEST = 2;
+    private static final int REQ_SOUND = 3;
     private SharedPreferences prefs;
     private Trust trust;
     private Passkeys passkeys;
@@ -351,6 +353,16 @@ public class MainActivity extends Activity {
         idle.postDelayed(pauseTimers, 30_000);
     }
 
+    /** Android 7: the sound picked for alarm notifications. */
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == REQ_SOUND && result == RESULT_OK && data != null) {
+            AlarmService.setSound(this, data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI));
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -409,6 +421,29 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void alarmsTest() { AlarmService.showTest(MainActivity.this); }
+
+        /** Choose the alarm notification sound: Android 8+ opens the "Alarms" channel's
+         *  settings (Sound); Android 7 opens the phone's sound picker. */
+        @JavascriptInterface
+        public void alarmsSound() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        AlarmService.channels(MainActivity.this);
+                        startActivity(new Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName())
+                                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, AlarmService.CH_ALARM));
+                    } else {
+                        startActivityForResult(new Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+                                .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+                                .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Alarm notification sound")
+                                .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                                .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, AlarmService.sound(MainActivity.this)), REQ_SOUND);
+                    }
+                } catch (Exception ignored) { }
+            });
+        }
 
         /** The app's page in the phone settings: battery, background use, notifications. */
         @JavascriptInterface

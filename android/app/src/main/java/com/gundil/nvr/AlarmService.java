@@ -11,6 +11,8 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
@@ -123,11 +125,43 @@ public class AlarmService extends Service {
                 o.put("restricted", am.isBackgroundRestricted());
             }
             o.put("maker", Build.MANUFACTURER);
+            o.put("sound", soundName(c));
         } catch (Exception ignored) { }
         return o;
     }
 
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences("gundil", MODE_PRIVATE); }
+
+    // ---------- the alarm sound ----------
+    // Android 8+: the sound of the "Alarms" channel, which the person chooses in the
+    // channel's settings (any phone sound, or their own file where the phone offers it).
+    // Android 7: no channels; the sound chosen in the app's sound picker.
+    static Uri sound(Context c) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            channels(c);
+            NotificationChannel ch = ((NotificationManager) c.getSystemService(NOTIFICATION_SERVICE)).getNotificationChannel(CH_ALARM);
+            return ch == null ? null : ch.getSound();
+        }
+        String u = prefs(c).getString("alarmSound", null);
+        if (u == null) return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        return u.isEmpty() ? null : Uri.parse(u);   // "" is silent
+    }
+
+    /** Android 7 only: the sound picked in the app (null: silent). */
+    static void setSound(Context c, Uri u) {
+        prefs(c).edit().putString("alarmSound", u == null ? "" : u.toString()).apply();
+    }
+
+    static String soundName(Context c) {
+        Uri u = sound(c);
+        if (u == null) return "Silent";
+        try {
+            Ringtone r = RingtoneManager.getRingtone(c, u);
+            String t = r == null ? null : r.getTitle(c);
+            if (t != null && !t.isEmpty()) return t;
+        } catch (Exception ignored) { }   // e.g. a file the app may not read
+        return "Custom sound";
+    }
 
     // ---------- notifications ----------
     static void channels(Context c) {
@@ -178,7 +212,9 @@ public class AlarmService extends Service {
                 .setContentIntent(openApp(c));
         if (Build.VERSION.SDK_INT < 26) {   // Android 7: no channels
             b.setPriority(Notification.PRIORITY_HIGH)
-                    .setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE | Notification.DEFAULT_LIGHTS);
+                    .setDefaults(Notification.DEFAULT_VIBRATE | Notification.DEFAULT_LIGHTS);
+            Uri s = sound(c);
+            if (s != null) b.setSound(s);
         }
         if (picture != null) {
             b.setLargeIcon(picture);

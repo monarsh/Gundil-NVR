@@ -493,6 +493,12 @@ The Android app shows a notification with the phone's notification sound when
 a person moves in a marked area, with the camera's picture. It also rings when the app is closed and the
 screen is off.
 
+**Custom sound (app 1.6.0-rc.4+):** Alarm notifications → **Notification sound**.
+On Android 8+ this opens the "Alarms" notification settings: tap Sound and choose
+any phone sound, or your own sound file where the phone offers it (for example
+"Add" or "+" on Pixel and Samsung phones). On Android 7 the phone's sound picker
+opens. The dialog shows the sound in use.
+
 Choose the rules (admin):
 
 1. **Automations** → **Add** (or **Edit**) an area rule.
