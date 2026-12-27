@@ -340,7 +340,10 @@ switches smart devices (Tuya,
 Smart Life or Tuya Smart app) on or off: one rule can switch several devices.
 Devices it switched on go off again after a set number of seconds without a
 person; devices it switched off stay off. Admins set this up on the **Automations** page (sidebar); its **Detections** tab
-shows each detection with a picture and what the devices did. A device is a
+shows each detection with a picture and what the devices did. Tap a picture to
+see it larger: zoom with the − + buttons, the mouse wheel or two fingers, move a
+zoomed picture with one finger or the mouse, and tap **Enlarge** (or double-click)
+to fill the screen. A device is a
 light, a smart plug, a fan, a siren or another electrical appliance with an
 on/off switch in the app.
 

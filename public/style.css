@@ -401,7 +401,12 @@ body.auth-none { padding-left: 0; }
 .det-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .det-text ul { margin: 4px 0 0; padding-left: 16px; font-size: 12.5px; display: grid; gap: 2px; }
 dialog.snapshot { padding: 0; max-width: min(96vw, 1000px); }
-dialog.snapshot img { display: block; max-width: 100%; max-height: 80vh; }
+dialog.snapshot .snap-box { position: relative; width: fit-content; max-width: 100%; margin: 0 auto; overflow: hidden; background: #000; touch-action: none; user-select: none; }
+dialog.snapshot img { display: block; max-width: 100%; max-height: 80vh; margin: 0 auto; transform-origin: 0 0; }
+dialog.snapshot .snap-box.zoomed img { cursor: grab; }
+dialog.snapshot.big { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; margin: 0; border-radius: 0; display: flex; flex-direction: column; }
+dialog.snapshot.big .snap-box { flex: 1; min-height: 0; }
+dialog.snapshot.big img { width: 100%; height: 100%; max-height: none; object-fit: contain; }
 dialog.snapshot .bar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
 .act-list { display: grid; gap: 8px; justify-items: start; }
 .act-rows { display: grid; gap: 6px; width: 100%; }

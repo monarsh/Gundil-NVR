@@ -3382,10 +3382,25 @@ async function detectionsView(main) {
   const body = h('div', {});
   main.replaceChildren(body);
   const when = (t) => new Date(t).toLocaleString([], { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  // The picture: zoom with the buttons, the wheel or two fingers; one finger or the
+  // mouse moves a zoomed picture. Enlarge (or a double-click) fills the screen.
   function show(e) {
-    const dlg = h('dialog', { class: 'snapshot' },
-      h('img', { src: `/api/detections/${e.id}/snapshot`, alt: `Person on ${e.camera}` }),
-      h('div', { class: 'bar' }, h('b', {}, `${e.camera}, ${when(e.t)}`), h('div', { class: 'spacer' }), h('button', { class: 'btn', onclick: () => dlg.close() }, 'Close')));
+    const img = h('img', { src: `/api/detections/${e.id}/snapshot`, alt: `Person on ${e.camera}`, draggable: false });
+    let zoom = null;
+    const zp = zoomPad(() => zoom);
+    zp.pad.hidden = false;
+    const box = h('div', { class: 'snap-box' }, img, zp.pad);
+    const enlarge = h('button', { class: 'btn', type: 'button' }, 'Enlarge');
+    const setBig = (on) => {
+      dlg.classList.toggle('big', on);
+      enlarge.textContent = on ? 'Smaller' : 'Enlarge';
+      zoom.reset();
+    };
+    enlarge.addEventListener('click', () => setBig(!dlg.classList.contains('big')));
+    box.addEventListener('dblclick', (ev) => { if (!ev.target.closest('.zoom-pad')) setBig(!dlg.classList.contains('big')); });
+    const dlg = h('dialog', { class: 'snapshot' }, box,
+      h('div', { class: 'bar' }, h('b', {}, `${e.camera}, ${when(e.t)}`), h('div', { class: 'spacer' }), enlarge, h('button', { class: 'btn', onclick: () => dlg.close() }, 'Close')));
+    zoom = digitalZoom(box, img, zp.show);
     dlg.addEventListener('close', () => dlg.remove());
     document.body.append(dlg);
     dlg.showModal();
