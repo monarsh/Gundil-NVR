@@ -4,6 +4,7 @@ The model tests need the models (python fetch_model.py model; MODEL_DIR to use
 another folder) and, for the
 person checks, sample media named in the environment:
   TEST_PERSON_IMAGE  a photo with a person (e.g. OpenCV's samples/data/messi5.jpg)
+  TEST_CAT_IMAGE     a photo of one cat (e.g. Caffe's examples/images/cat.jpg)
   TEST_PERSON_VIDEO  a video of people walking (e.g. OpenCV's samples/data/vtest.avi)
 Without them those tests are skipped.
 """
@@ -184,8 +185,10 @@ class GpuRetryTests(unittest.TestCase):
 
 
 class FakeModel:
-    def __init__(self, persons, vehicles=()):
+    def __init__(self, persons, vehicles=(), animals=()):
         self.persons = persons
+        self.animals = list(animals)  # boxes that are animals in the second look
+        self.looks = 0
         self.vehicles = list(vehicles)
         self.runs = 0
 
@@ -195,6 +198,10 @@ class FakeModel:
 
     def detect_all(self, frame, min_score=0.3, vehicles=False):
         return self.detect(frame, min_score), [v for v in self.vehicles if vehicles and v[4] >= min_score]
+
+    def is_animal(self, frame, box):
+        self.looks += 1
+        return tuple(box[:4]) in self.animals
 
 
 class AnalyzerTests(unittest.TestCase):
@@ -222,6 +229,36 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual([[0.125, 0.4167, 0.3125, 0.8333, 0.9, 1], [0.6875, 0.0833, 0.9375, 0.5, 0.8, 0]], d.persons_json(persons, self.moving[0].shape))
         jpeg = d.snapshot_jpeg(self.moving[1], box, persons, [[0.1, 0.1, 0.5, 0.5]], [(150, 120, 300, 220, 0.8, 2)])
         self.assertEqual(b"\xff\xd8", jpeg[:2])
+
+    def test_cat_that_looks_like_a_person_gives_no_event(self):
+        cat = (40, 100, 100, 200)
+        for areas in (False, True):
+            self.t = 0.0
+            a = d.Analyzer(FakeModel([(*cat, 0.9)], animals=[cat]), 0.6, clock=lambda: self.t, areas=areas)
+            a.analyse(self.moving[0])
+            self.t = 2.0
+            self.assertIsNone(a.analyse(self.moving[1]))
+            self.assertGreaterEqual(a.model.looks, 1)
+
+    def test_person_next_to_a_cat_still_counts(self):
+        cat = (40, 100, 100, 200)
+        a = d.Analyzer(FakeModel([(*cat, 0.9), (60, 20, 100, 200, 0.8)], animals=[cat]), 0.6, clock=lambda: self.t)
+        a.analyse(self.moving[0])
+        conf, box, persons, _ = a.analyse(self.moving[1])
+        self.assertEqual((0.8, 1), (conf, len(persons)))
+
+    def test_confirmed_person_is_looked_at_again_after_a_while(self):
+        a = d.Analyzer(FakeModel([(40, 100, 100, 200, 0.9)]), 0.6, clock=lambda: self.t, areas=True)
+        for t, looks in ((0, 1), (1, 1), (9, 1), (11, 2)):
+            self.t = float(t)
+            self.assertIsNotNone(a.analyse(frame(30)))
+            self.assertEqual(looks, a.model.looks, t)
+
+    def test_second_looks_per_frame_are_limited(self):
+        crowd = [(i * 40, 100, i * 40 + 30, 200, 0.9) for i in range(7)]
+        a = d.Analyzer(FakeModel(crowd), 0.6, clock=lambda: self.t, areas=True)
+        self.assertEqual(7, len(a.analyse(frame(30))[2]))
+        self.assertEqual(d.LOOK_MAX, a.model.looks)
 
     def test_parked_vehicle_is_reported_without_motion(self):
         car = (150, 120, 300, 220, 0.8, 2)
@@ -360,6 +397,29 @@ class ModelTests(unittest.TestCase):
 
     def test_empty_scene_has_no_person(self):
         self.assertEqual([], self.model.detect(frame(120, 640, 480), 0.5))
+
+    @unittest.skipUnless(os.environ.get("TEST_CAT_IMAGE"), "TEST_CAT_IMAGE not set")
+    def test_second_look_sees_a_cat(self):
+        import cv2
+
+        img = cv2.resize(cv2.imread(os.environ["TEST_CAT_IMAGE"]), (240, 180))
+        scene = frame(90, 640, 480)
+        scene[300:480, 200:440] = img
+        cats = [v for v in self.model.detect_all(scene, 0.3, vehicles=True)[1] if v[5] == d.CAT]
+        self.assertTrue(cats)
+        self.assertTrue(self.model.is_animal(scene, cats[0][:4]))
+        self.assertFalse(self.model.is_animal(img, (0, 0, 240, 180)))  # fills the picture: no second look
+
+    @unittest.skipUnless(os.environ.get("TEST_PERSON_IMAGE"), "TEST_PERSON_IMAGE not set")
+    def test_second_look_keeps_a_person(self):
+        import cv2
+
+        scene = frame(90, 1100, 700)
+        img = cv2.imread(os.environ["TEST_PERSON_IMAGE"])
+        scene[100 : 100 + img.shape[0], 200 : 200 + img.shape[1]] = img
+        persons = self.model.detect(scene, 0.5)
+        self.assertTrue(persons)
+        self.assertFalse(any(self.model.is_animal(scene, p[:4]) for p in persons))
 
     @unittest.skipUnless(os.environ.get("TEST_PERSON_IMAGE"), "TEST_PERSON_IMAGE not set")
     def test_person_photo(self):

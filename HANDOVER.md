@@ -1,7 +1,7 @@
 # Handover
 
 Notes for the next work session (a person or a Claude Code session).
-Updated 2026-12-04. Gundil-NVR is a new project. The history of `main` starts from one initial
+Updated 2027-01-01. Gundil-NVR is a new project. The history of `main` starts from one initial
 commit, made on this date.
 
 ## Working rules
@@ -556,6 +556,21 @@ errors (warnings for the trust code are known).
   (main | sub, admins only); `recorder-sync.js` `recordUrl()` sends `subUrl` to the recorder
   when `sub` and a sub URL exist. No recorder change. Connect on demand was already the
   default. Test: `server/tests/recorder-sync.test.js`. Not tested with real cameras.
+- **Cat reported as a person (portal 1.21.0-rc.2, 2027-01-01).** Owner: "Sometimes a cat
+  detected as a person". `detector/detector.py`: `PersonModel.is_animal(frame, box)` runs the
+  model again on an enlarged crop (`LOOK_CROP` 2 x the box). The box is dropped when an animal
+  (COCO 14-23) scores >= `LOOK_SCORE` (0.3) and more than "person" there. `Analyzer.
+  without_animals()` calls it for at most `LOOK_MAX` (4) boxes per frame, best first; a
+  confirmed person is not checked again for `LOOK_MEMORY` (10 s). Big boxes get no second look.
+  - Comparing cat and person scores in the first run does NOT work: the false "person" boxes
+    have almost no cat score there (measured).
+  - Measured on COCO val2017 photos (plain, and shrunk to 0.25-0.5, grey and dim). Standard
+    model: removed 48 of 87 false animal boxes at 30% (9 of 21 at 60%), and 0 of 390 persons.
+    Large model: removed 5 of 8, and 1 of 69 persons (none at 60%). The large model makes
+    far fewer such errors. So some cats still pass: advise AI model Large or a higher minimum
+    confidence. Risk: a crawling person could be taken for an animal (not measured).
+  - Cost: up to 4 more model runs per frame with new persons. Not tested with the owner's
+    cameras. Possible next step: need two scans in a row before an event (slower alarm).
 - **Detection picture zoom (portal 1.21.0-rc.1, 2026-12-27).** Owner: "Images at detection
   page can zoom in, zoom out and enlarge using zoom button or gesture". `detectionsView`
   `show(e)`: the picture is in `.snap-box` with `zoomPad` (always shown) and `digitalZoom`
@@ -782,9 +797,10 @@ the README's Configuration table:
 node --test server/tests/*.test.js
 ```
 
-Detector unit tests (13, all pass). They need `pip install -r requirements.txt
+Detector unit tests (50, all pass). They need `pip install -r requirements.txt
 onnxruntime==1.32.0` and the model (`python fetch_model.py model`); the person tests also need
-`TEST_PERSON_IMAGE` and `TEST_PERSON_VIDEO` (OpenCV's `messi5.jpg` and `vtest.avi`):
+`TEST_PERSON_IMAGE` and `TEST_PERSON_VIDEO` (OpenCV's `messi5.jpg` and `vtest.avi`), the cat
+test `TEST_CAT_IMAGE` (Caffe's `examples/images/cat.jpg`):
 
 ```bash
 cd detector && python3 -m unittest discover -s tests
@@ -855,7 +871,7 @@ scripts/deploy.sh user@server
 
 Everything requested is done and pushed to `main`.
 
-**Portal releases:** newest production: `portal-v1.20.0` and `android-v1.6.0` (versionCode 16), 2026-12-25, owner asked. They conclude `portal-v1.20.0-rc.1` to `-rc.11` and `android-v1.6.0-rc.1` to `-rc.5` (power, notification sound, Ends after from 1 s, off hours and Wi-Fi beat, zoom, bandwidth, tile scroll, picture turn, pan & tilt with the turn, the app's own warning tone). Notes in `releases.md`. Open pre-releases: `portal-v1.21.0-rc.1` (2026-12-27; detection pictures: zoom buttons, wheel, pinch, drag, Enlarge). Next: `1.21.0-rc.2` (portal), `1.6.1-rc.1` / `1.7.0-rc.1` (app). Before: `portal-v1.19.0` and `android-v1.5.0` (versionCode 10), 2026-12-11 (alarm notifications). Before: `portal-v1.18.0` is published (2026-12-10; GPU decoding retried after a failure, 60 s first wait). `portal-v1.17.0`: GPU memory per program, card decoder %. `portal-v1.16.0`: AI model GPU tile, ffmpeg messages on a GPU decoding failure. `portal-v1.15.0`: stream read GPU per camera. `portal-v1.14.0`: stream read CPU per camera, cameras watched only in their rules' hours. `portal-v1.13.0`: Detector CPU cores on the Automations page. `portal-v1.12.0`: GPU shrink. `portal-v1.11.0`: GPU video decoding. `portal-v1.10.0`: detector CPU and GPU on the dashboard. `portal-v1.9.0`: area AI every 1 s. `portal-v1.8.2`: Stays for from 1 s. `portal-v1.8.1`: rule name on detections, disabled rule ends its area. `portal-v1.8.0`: Ends after for area rules. `portal-v1.7.4`: parked car not moving. `portal-v1.7.3`: Enabled tick name. `portal-v1.7.2`: enable tick in the rules table. `portal-v1.7.1`: Copy a rule. `portal-v1.7.0`: no rule name, drag to reorder rules. `portal-v1.6.1`: rule hours All day / Day / Night / Choose hours. `portal-v1.6.0`: rule days (weekdays, weekend, chosen days). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
+**Portal releases:** newest production: `portal-v1.20.0` and `android-v1.6.0` (versionCode 16), 2026-12-25, owner asked. They conclude `portal-v1.20.0-rc.1` to `-rc.11` and `android-v1.6.0-rc.1` to `-rc.5` (power, notification sound, Ends after from 1 s, off hours and Wi-Fi beat, zoom, bandwidth, tile scroll, picture turn, pan & tilt with the turn, the app's own warning tone). Notes in `releases.md`. Open pre-releases: `portal-v1.21.0-rc.1` (2026-12-27; detection pictures: zoom buttons, wheel, pinch, drag, Enlarge), `portal-v1.21.0-rc.2` (2027-01-01; second look: a cat is not a person). Next: `1.21.0-rc.3` (portal), `1.6.1-rc.1` / `1.7.0-rc.1` (app). Before: `portal-v1.19.0` and `android-v1.5.0` (versionCode 10), 2026-12-11 (alarm notifications). Before: `portal-v1.18.0` is published (2026-12-10; GPU decoding retried after a failure, 60 s first wait). `portal-v1.17.0`: GPU memory per program, card decoder %. `portal-v1.16.0`: AI model GPU tile, ffmpeg messages on a GPU decoding failure. `portal-v1.15.0`: stream read GPU per camera. `portal-v1.14.0`: stream read CPU per camera, cameras watched only in their rules' hours. `portal-v1.13.0`: Detector CPU cores on the Automations page. `portal-v1.12.0`: GPU shrink. `portal-v1.11.0`: GPU video decoding. `portal-v1.10.0`: detector CPU and GPU on the dashboard. `portal-v1.9.0`: area AI every 1 s. `portal-v1.8.2`: Stays for from 1 s. `portal-v1.8.1`: rule name on detections, disabled rule ends its area. `portal-v1.8.0`: Ends after for area rules. `portal-v1.7.4`: parked car not moving. `portal-v1.7.3`: Enabled tick name. `portal-v1.7.2`: enable tick in the rules table. `portal-v1.7.1`: Copy a rule. `portal-v1.7.0`: no rule name, drag to reorder rules. `portal-v1.6.1`: rule hours All day / Day / Night / Choose hours. `portal-v1.6.0`: rule days (weekdays, weekend, chosen days). `portal-v1.5.0`: Off when empty. `portal-v1.4.2`: "A Person" label. `portal-v1.4.1`: cat areas. `portal-v1.4.0`: any-shape areas, cars and motorcycles, moves in an area, full-screen marking. `portal-v1.3.7`: sidebar shows only Automations. `portal-v1.3.6`: Automations page with sub pages. `portal-v1.3.5` and `android-v1.4`: fingerprint button only in the app, with a fingerprint or face. `portal-v1.3.4`: switch off after 0 = never. `portal-v1.3.3`: area cameras every 2 s. `portal-v1.3.2`: scenes, detector fix,
 grouped log filter, area fix. 1.3.0 and 1.3.1 were never released.
 
 **Recorder releases:**

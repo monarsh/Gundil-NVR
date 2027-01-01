@@ -356,6 +356,10 @@ on/off switch in the app.
   Apache-2.0). It reports only "person on camera X" with a picture; the rules,
   the Tuya keys and the devices stay in the portal. Watched cameras stay
   connected all the time, so video flows from their site to the portal.
+- **Cats and other animals.** The AI checks a small person box a second time on
+  an enlarged picture, and drops it when it sees an animal there. Some animals
+  can still pass. If this occurs often, set **AI model** to Large, or raise the
+  minimum confidence of the rule.
 - **CPU or GPU.** **AI processing** is CPU by default; one CPU core handles
   about 4-6 cameras at 2 frames per second (**Detector CPU cores** on the
   Automations page limits it, default 1). An NVIDIA GPU handles many more cameras and frames: see

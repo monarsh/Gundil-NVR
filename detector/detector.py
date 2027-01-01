@@ -12,6 +12,8 @@ Per camera, a few frames per second:
      (416x416) or "large" YOLOX-S (640x640, finds smaller and farther people).
   3. A person counts only when the motion is inside the person's box
      ("human movement"): a poster or a parked person-shaped thing does not.
+     Before that, a small person box gets a second look: the model runs again on
+     an enlarged crop, and a cat or another animal there is not a person.
   4. The event lists every person box (0-1 of the frame, with "moving"), so
      the portal can count people and see who stays in an area.
   5. Cameras with an area (the portal sends "areas": true) report every
@@ -65,6 +67,15 @@ PERSON = 0  # COCO class ids
 VEHICLES = (2, 3, 5, 7)  # car, motorcycle, bus, truck
 CAT = 15
 OTHERS = VEHICLES + (CAT,)  # what area rules watch besides persons
+ANIMALS = tuple(range(14, 24))  # bird, cat, dog, horse, sheep, cow, elephant, bear, zebra, giraffe
+# The second look: a small cat can look like a person to the model. On an
+# enlarged crop around the box the model tells them apart much better.
+LOOK_CROP = 2.0  # crop side, as a multiple of the longer side of the box
+LOOK_GAIN = 1.2  # no second look when the crop is enlarged less than this
+LOOK_IOU = 0.4  # the same thing in the crop: its box overlaps the person box this much
+LOOK_SCORE = 0.3  # the animal score that can overrule "person"
+LOOK_MEMORY = 10.0  # seconds a confirmed person gets no new second look
+LOOK_MAX = 4  # second looks per frame at most (each one is a model run)
 
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 
@@ -264,6 +275,46 @@ class PersonModel:
             strides.append(np.full((n * n, 1), s))
         return np.concatenate(grids).astype(np.float32), np.concatenate(strides).astype(np.float32)
 
+    def _run(self, frame):
+        """One model run: (raw output, boxes as x, y, w, h in frame pixels)."""
+        h, w = frame.shape[:2]
+        size = self.size
+        r = min(size / h, size / w)
+        nw, nh = max(1, round(w * r)), max(1, round(h * r))
+        img = np.full((size, size, 3), 114, dtype=np.uint8)
+        img[:nh, :nw] = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_LINEAR)
+        blob = img.transpose(2, 0, 1)[None].astype(np.float32)
+        with self.lock:
+            out = self.session.run(None, {self.input_name: blob})[0][0]
+        xy = (out[:, :2] + self.grids) * self.strides
+        wh = np.exp(out[:, 2:4]) * self.strides
+        return out, np.concatenate([xy - wh / 2, wh], 1) / r
+
+    def is_animal(self, frame, box):
+        """The second look at a person box: True when the model sees an animal
+        there, more surely than a person, in an enlarged crop around the box."""
+        h, w = frame.shape[:2]
+        x1, y1, x2, y2 = (float(v) for v in box[:4])
+        side = max(x2 - x1, y2 - y1) * LOOK_CROP
+        if side < 2 or max(h, w) < side * LOOK_GAIN:
+            return False  # a big box: the crop shows nothing new
+        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        left, top = max(0, int(cx - side / 2)), max(0, int(cy - side / 2))
+        crop = frame[top : min(h, int(cy + side / 2)), left : min(w, int(cx + side / 2))]
+        if not crop.size:
+            return False
+        out, b = self._run(crop)
+        bx1, by1 = b[:, 0] + left, b[:, 1] + top
+        iw = np.minimum(x2, bx1 + b[:, 2]) - np.maximum(x1, bx1)
+        ih = np.minimum(y2, by1 + b[:, 3]) - np.maximum(y1, by1)
+        inter = np.clip(iw, 0, None) * np.clip(ih, 0, None)
+        same = inter / ((x2 - x1) * (y2 - y1) + b[:, 2] * b[:, 3] - inter) >= LOOK_IOU
+        if not np.any(same):
+            return False
+        o = out[same]
+        animal = float((o[:, 4] * o[:, [5 + c for c in ANIMALS]].max(1)).max())
+        return animal >= LOOK_SCORE and animal > float((o[:, 4] * o[:, 5 + PERSON]).max())
+
     def detect(self, frame, min_score=0.3):
         """[(x1, y1, x2, y2, score)] of persons, in frame pixels."""
         return self.detect_all(frame, min_score)[0]
@@ -272,16 +323,7 @@ class PersonModel:
         """(persons, vehicles), one model run. Persons: (x1, y1, x2, y2, score);
         vehicles: (x1, y1, x2, y2, score, COCO class), in frame pixels."""
         h, w = frame.shape[:2]
-        size = self.size
-        r = min(size / h, size / w)
-        img = np.full((size, size, 3), 114, dtype=np.uint8)
-        img[: round(h * r), : round(w * r)] = cv2.resize(frame, (round(w * r), round(h * r)), interpolation=cv2.INTER_LINEAR)
-        blob = img.transpose(2, 0, 1)[None].astype(np.float32)
-        with self.lock:
-            out = self.session.run(None, {self.input_name: blob})[0][0]
-        xy = (out[:, :2] + self.grids) * self.strides
-        wh = np.exp(out[:, 2:4]) * self.strides
-        boxes = np.concatenate([xy - wh / 2, wh], 1) / r  # x, y, w, h in frame pixels
+        out, boxes = self._run(frame)
 
         def pick(score, cls=None):
             keep = score >= min_score
@@ -321,6 +363,22 @@ class Analyzer:
         self.last_event = -1e9
         self.last_scan = -1e9
         self.seen_vehicles = []  # (time, box): vehicle boxes of the last VEHICLE_MEMORY seconds
+        self.confirmed = []  # (time, box): persons that passed the second look
+
+    def without_animals(self, frame, persons, now):
+        """The persons, without those that are animals in the second look. A
+        confirmed person gets the next look after LOOK_MEMORY seconds."""
+        self.confirmed = [(t, b) for t, b in self.confirmed if now - t <= LOOK_MEMORY]
+        known = [b for _, b in self.confirmed]
+        kept, looks = [], 0
+        for p in sorted(persons, key=lambda p: -p[4]):
+            if looks < LOOK_MAX and not any(iou(p[:4], b) >= LOOK_IOU for b in known):
+                looks += 1
+                if self.model.is_animal(frame, p[:4]):
+                    continue
+                self.confirmed.append((now, tuple(p[:4])))
+            kept.append(p)
+        return kept
 
     def analyse(self, frame):
         """Returns (confidence, box, persons, vehicles) when an event should be sent, else None.
@@ -341,6 +399,8 @@ class Analyzer:
         else:
             persons, vehicles = self.model.detect(frame, min_score=self.min_confidence), []
         found = [(*p[:5], moving_in_box(mask, p[:4], frame.shape)) for p in persons]
+        if self.areas or any(p[5] for p in found):  # else there is no event to check for
+            found = self.without_animals(frame, found, now)
         # Vehicles: (x1, y1, x2, y2, score, class, moving).
         self.seen_vehicles = [(t, b) for t, b in self.seen_vehicles if now - t <= VEHICLE_MEMORY]
         seen = [b for _, b in self.seen_vehicles]
